@@ -1,0 +1,16 @@
+services:
+  testa-agent:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3001:3000"
+    volumes:
+      - screenshots:/app/storage/screenshots
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - BASE_URL=${BASE_URL}
+      - PORT=3000
+    mem_limit: 2g
+
+volumes:
+  screenshots:

@@ -1,0 +1,207 @@
+import type { RawPageRecord } from "../schemas.js";
+
+/**
+ * Safety ceiling on the number of DISTINCT screenshot states we'll
+ * capture for a single URL. The real dedupe key is (url, contentHash),
+ * so this only bites on pathological SPAs that mutate their DOM on
+ * every scroll/mouse move and produce an unbounded stream of unique
+ * hashes at the same URL.
+ *
+ * Set to 3: covers initial view, post-interaction state, and one buffer.
+ * Quiz funnels with many steps at the same URL now progress via LLM
+ * rather than accumulating duplicate states — the LLM picks an option
+ * and advances, producing genuinely new URLs/states rather than re-capturing
+ * the same quiz step with minor DOM differences.
+ */
+const MAX_STATES_PER_URL = 3;
+
+/** Default total page budget per crawl session. */
+const DEFAULT_MAX_PAGES = 50;
+
+export interface CrawlSessionStats {
+  readonly pagesCaptured: number;
+  readonly pagesRemaining: number;
+  readonly terminalsFound: number;
+  readonly maxPages: number;
+}
+
+/**
+ * Mutable per-run state that outlives a single request handler invocation.
+ *
+ * Matches the `globalSeenHashes`, `globalVisitedUrls`, `collectedScreenshots`,
+ * `screenshotCounter`, and `screenshotsPerUrl` variables from the original
+ * funnel-crawler main.js, but lives in an instance rather than module scope
+ * so concurrent crawls (or repeated runs in the same process) stay isolated.
+ *
+ * Screenshot cap semantics: keyed by `(url, contentHash)` pair, not URL
+ * alone, so SPA state progression on stable URLs is captured fully. A
+ * safety ceiling of `maxStatesPerUrl` distinct hashes per URL guards
+ * against pathological infinite-DOM-mutation pages.
+ */
+export class CrawlSession {
+  readonly maxStatesPerUrl: number;
+  readonly maxPages: number;
+
+  private readonly globalSeenHashes = new Set<string>();
+  private readonly globalVisitedUrls = new Set<string>();
+  /**
+   * Per-URL set of content hashes we've already screenshotted.
+   * The outer Map keys by normalized URL; the inner Set stores the
+   * distinct content hashes captured for that URL.
+   */
+  private readonly screenshotStatesPerUrl = new Map<string, Set<string>>();
+  private readonly collectedPages: RawPageRecord[] = [];
+  private pageSeq = 0;
+  private terminalCount = 0;
+
+  constructor(
+    maxStatesPerUrl = MAX_STATES_PER_URL,
+    maxPages = DEFAULT_MAX_PAGES,
+  ) {
+    this.maxStatesPerUrl = maxStatesPerUrl;
+    this.maxPages = maxPages;
+  }
+
+  hasSeenHash(hash: string): boolean {
+    return this.globalSeenHashes.has(hash);
+  }
+
+  markHashSeen(hash: string): void {
+    this.globalSeenHashes.add(hash);
+  }
+
+  hasVisitedUrl(normalizedUrl: string): boolean {
+    return this.globalVisitedUrls.has(normalizedUrl);
+  }
+
+  markUrlVisited(normalizedUrl: string): void {
+    this.globalVisitedUrls.add(normalizedUrl);
+  }
+
+  /**
+   * Snapshot of URLs the crawler has visited so far. Returned as a
+   * read-only array so the LLM orchestrator can use it as context
+   * (informational only — the session is the source of truth for
+   * dedupe on enqueue).
+   */
+  getVisitedUrls(): readonly string[] {
+    return Array.from(this.globalVisitedUrls);
+  }
+
+  /**
+   * Number of DISTINCT content hashes captured for this URL.
+   * This is the semantic replacement for the old per-URL counter —
+   * it now reflects how many unique states we've screenshotted, not
+   * raw call count.
+   */
+  countScreenshotsForUrl(normalizedUrl: string): number {
+    return this.screenshotStatesPerUrl.get(normalizedUrl)?.size ?? 0;
+  }
+
+  /**
+   * Eligibility check for capturing a screenshot of a given state.
+   *
+   * Returns `false` if:
+   *   1. This exact `(url, contentHash)` pair was already captured
+   *      (per-state dedupe — we already have this screenshot), OR
+   *   2. The number of distinct states already captured for this URL
+   *      has reached `maxStatesPerUrl` (safety ceiling against
+   *      pathological infinite SPAs).
+   *
+   * Otherwise returns `true`.
+   */
+  canScreenshot(normalizedUrl: string, contentHash: string): boolean {
+    const states = this.screenshotStatesPerUrl.get(normalizedUrl);
+    if (!states) return true;
+    if (states.has(contentHash)) return false;
+    if (states.size >= this.maxStatesPerUrl) return false;
+    return true;
+  }
+
+  /**
+   * Record that we've captured a screenshot for this `(url, contentHash)`
+   * state. Idempotent — recording the same pair twice is a no-op.
+   */
+  recordScreenshot(normalizedUrl: string, contentHash: string): void {
+    const existing = this.screenshotStatesPerUrl.get(normalizedUrl);
+    if (existing) {
+      existing.add(contentHash);
+      return;
+    }
+    this.screenshotStatesPerUrl.set(normalizedUrl, new Set([contentHash]));
+  }
+
+  nextPageSeq(): number {
+    this.pageSeq += 1;
+    return this.pageSeq;
+  }
+
+  /** Returns true when the current page count has reached the session budget. */
+  hasReachedPageCap(): boolean {
+    return this.collectedPages.length >= this.maxPages;
+  }
+
+  /** Budget / progress snapshot for surfacing to the agent. */
+  getStats(): CrawlSessionStats {
+    return {
+      pagesCaptured: this.collectedPages.length,
+      pagesRemaining: Math.max(0, this.maxPages - this.collectedPages.length),
+      terminalsFound: this.terminalCount,
+      maxPages: this.maxPages,
+    };
+  }
+
+  addPage(page: RawPageRecord): void {
+    this.collectedPages.push(page);
+    if (page.isTerminal) {
+      this.terminalCount += 1;
+    }
+  }
+
+  /**
+   * Remove a previously captured page by its sequence number, freeing
+   * one slot in the page budget. The content hash remains tracked in
+   * `screenshotStatesPerUrl` so the same content won't be re-captured.
+   *
+   * Returns the removed record, or `undefined` if not found.
+   */
+  removePage(pageSeq: number): RawPageRecord | undefined {
+    const idx = this.collectedPages.findIndex((p) => p.seq === pageSeq);
+    if (idx === -1) return undefined;
+    const [removed] = this.collectedPages.splice(idx, 1);
+    if (removed!.isTerminal) {
+      this.terminalCount = Math.max(0, this.terminalCount - 1);
+    }
+    return removed;
+  }
+
+  getPages(): readonly RawPageRecord[] {
+    return this.collectedPages;
+  }
+
+  // ── Spin/loop detection ──
+
+  /**
+   * Track consecutive failures per selector. Key is a normalized
+   * `tool:selector` string, value is the failure count.
+   */
+  private readonly failureCounts = new Map<string, number>();
+
+  /** Record a failed action. Returns the new failure count. */
+  recordFailure(tool: string, selector: string): number {
+    const key = `${tool}:${selector}`;
+    const count = (this.failureCounts.get(key) ?? 0) + 1;
+    this.failureCounts.set(key, count);
+    return count;
+  }
+
+  /** Clear the failure counter for a selector (call on success). */
+  clearFailure(tool: string, selector: string): void {
+    this.failureCounts.delete(`${tool}:${selector}`);
+  }
+
+  /** Recent consecutive failures for a selector. */
+  getFailureCount(tool: string, selector: string): number {
+    return this.failureCounts.get(`${tool}:${selector}`) ?? 0;
+  }
+}
