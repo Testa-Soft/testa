@@ -11,22 +11,41 @@ import { waitForSettle } from "../browser/page-utils.js";
  * Strategy: if the selector starts with `#` and contains chars outside
  * the CSS ident grammar ([a-zA-Z0-9_-]), rewrite it to an attribute
  * selector `[id="..."]` which doesn't require escaping.
+ *
+ * Also handles CSS-escaped ident sequences (e.g. `#foo\ bar\?`) by
+ * un-escaping them before rewriting to `[id="foo bar?"]`.
  */
 const sanitizeSelector = (selector: string): string => {
   // Handle jQuery :contains() — not valid CSS.
-  // Return a selector that won't match, forcing text-based fallback.
   if (selector.includes(":contains(")) {
     return "[data-sanitized-invalid]";
   }
 
-  // Match a bare ID selector: #someId or #someId > child
-  const idMatch = selector.match(/^#([^\s>+~,[\]]+)(.*)/);
-  if (!idMatch) return selector;
-  const [, idValue, rest] = idMatch;
-  // If the ID contains only valid CSS ident chars, it's fine as-is
-  if (/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(idValue!)) return selector;
-  // Rewrite to attribute selector
-  return `[id="${idValue}"]${rest}`;
+  if (!selector.startsWith("#")) return selector;
+
+  // Walk the CSS ident after # (respecting backslash escape sequences)
+  let i = 1; // skip #
+  while (i < selector.length) {
+    if (selector[i] === "\\" && i + 1 < selector.length) {
+      i += 2; // escaped char is part of the ident
+    } else if (/[a-zA-Z0-9_-]/.test(selector[i]!)) {
+      i++;
+    } else {
+      break; // end of ident (combinator, space, etc.)
+    }
+  }
+
+  const cssIdent = selector.slice(1, i);
+  const rest = selector.slice(i);
+
+  // Simple ident with no escapes — return as-is
+  if (/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(cssIdent)) return selector;
+
+  // Un-escape CSS sequences (\X → X) to recover the raw ID value,
+  // then rewrite as an attribute selector where only " and \ need escaping
+  const rawId = cssIdent.replace(/\\(.)/g, "$1");
+  const escaped = rawId.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return `[id="${escaped}"]${rest}`;
 };
 
 /**

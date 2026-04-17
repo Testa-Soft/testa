@@ -46,7 +46,12 @@ export async function detectSections(page: Page): Promise<SectionInfo[]> {
 
     const buildSelector = (el: Element): string => {
       const htmlEl = el as HTMLElement;
-      if (htmlEl.id) return `#${CSS.escape(htmlEl.id)}`;
+      if (htmlEl.id) {
+        if (/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(htmlEl.id)) {
+          return `#${htmlEl.id}`;
+        }
+        return `[id="${htmlEl.id.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`;
+      }
 
       const dataTestId =
         htmlEl.getAttribute("data-testid") ||

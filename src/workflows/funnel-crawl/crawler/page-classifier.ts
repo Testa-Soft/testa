@@ -21,8 +21,9 @@ export interface PageClassification {
 // ─── Signal helpers ───
 
 const PROGRESS_RE = /step\s*\d+|question\s*\d+|\d+\s*\/\s*\d+|\d+\s*of\s*\d+/i;
-const QUESTION_RE = /\?$/;
 const CONTINUE_NEXT_RE = /^(continue|next|proceed|go|submit|get\s*started)$/i;
+const QUIZ_KEYWORD_RE = /\bquiz\b|\bassessment\b|\bsurvey\b/i;
+const QUIZ_URL_RE = /\/(quiz|survey|onboarding)\b/i;
 
 /** Matches cookie consent / privacy dialog button text in any language.
  *  Uses (?:^|[\s,;:]) instead of \b because \b doesn't work with
@@ -55,7 +56,7 @@ export function classifyPage(snapshot: PageSnapshot, url?: string): PageClassifi
   };
 
   scoreCheckout(snapshot, scores.checkout!, url);
-  scoreQuiz(snapshot, scores.quiz!);
+  scoreQuiz(snapshot, scores.quiz!, url);
   scoreForm(snapshot, scores.form!);
   scorePricing(snapshot, scores.pricing!);
   scoreInterstitial(snapshot, scores.interstitial!);
@@ -177,6 +178,7 @@ function scoreCheckout(
 function scoreQuiz(
   snapshot: PageSnapshot,
   out: { score: number; signals: string[] },
+  url?: string,
 ): void {
   // Progress indicator
   const allText = [
@@ -188,16 +190,18 @@ function scoreQuiz(
     out.signals.push("progress indicator");
   }
 
-  // 2-6 short-label buttons without href (option buttons)
-  // Exclude cookie/consent dialog buttons — they look like quiz options
-  // but are unrelated to funnel progression.
+  // 2-8 short-label buttons without external href (option buttons).
+  // Includes <a> tags with hash/internal hrefs — SPA quiz frameworks
+  // (makeheadway, etc.) often render quiz options as <a> tags.
+  // Exclude cookie/consent dialog buttons.
   const optionButtons = (snapshot.elements ?? []).filter(
     (el) =>
       (el.tag === "button" ||
         el.tag === "div" ||
         el.tag === "label" ||
-        el.tag === "span") &&
-      !el.href &&
+        el.tag === "span" ||
+        el.tag === "a") &&
+      (!el.href || el.href === "#" || el.href.startsWith("javascript:")) &&
       el.text.length > 0 &&
       el.text.length <= 60 &&
       !CONTINUE_NEXT_RE.test(el.text.trim()) &&
@@ -208,9 +212,12 @@ function scoreQuiz(
     out.signals.push(`${optionButtons.length} option buttons`);
   }
 
-  // Question heading
+  // Question heading — ends with "?" or is a directive quiz prompt
+  // ("Select your gender", "Choose your plan"). Keep narrow to avoid
+  // false-positiving marketing headlines like "What are the benefits...".
+  const QUIZ_HEADING_RE = /\?$|^(select|choose|pick)\s+(your|a|an|the)\b/i;
   const hasQuestion = (snapshot.headings ?? []).some((h) =>
-    QUESTION_RE.test(h.trim()),
+    QUIZ_HEADING_RE.test(h.trim()),
   );
   if (hasQuestion) {
     out.score += 0.20;
@@ -224,6 +231,25 @@ function scoreQuiz(
   if (continueBtn) {
     out.score += 0.15;
     out.signals.push(`continue button: "${continueBtn.text}"`);
+  }
+
+  // Quiz keyword in body text or headings ("3-minute quiz", "Take our quiz", etc.)
+  if (QUIZ_KEYWORD_RE.test(allText)) {
+    out.score += 0.15;
+    out.signals.push("quiz keyword in text");
+  }
+
+  // URL pathname contains /quiz, /survey, or /onboarding
+  if (url) {
+    try {
+      const pathname = new URL(url).pathname;
+      if (QUIZ_URL_RE.test(pathname)) {
+        out.score += 0.15;
+        out.signals.push("quiz/survey URL");
+      }
+    } catch {
+      // malformed URL — skip signal
+    }
   }
 }
 

@@ -11,6 +11,7 @@ import {
 import { CrawlSession } from "../crawler/crawl-session.js";
 import { ScreenshotStore, resolveRunId } from "../storage/screenshot-store.js";
 import { runHeuristicCrawl } from "../crawler/heuristic-crawl-loop.js";
+import { TranscriptCollector } from "../crawler/transcript.js";
 import { setTestEmail } from "../crawler/field-matcher.js";
 import type { CrawlerLogger } from "../types.js";
 
@@ -105,6 +106,8 @@ export function createCrawlFunnelStep(options?: {
           }
         `);
 
+        const transcript = new TranscriptCollector();
+
         await runHeuristicCrawl(input.startUrl, {
           page,
           store,
@@ -117,7 +120,15 @@ export function createCrawlFunnelStep(options?: {
           },
           claude,
           maxIterations: 80,
+          transcript,
         });
+
+        // Save transcript alongside manifest
+        const transcriptEntries = transcript.toJSON();
+        if (transcriptEntries.length > 0) {
+          await store.writeTranscript(transcriptEntries);
+          logger.info(`Saved transcript with ${transcriptEntries.length} entries`);
+        }
 
         // Build output from session state
         const pages = [...session.getPages()];

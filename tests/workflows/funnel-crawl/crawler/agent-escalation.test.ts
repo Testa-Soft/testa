@@ -224,8 +224,31 @@ describe("escalateToAgent", () => {
     expect(claude.complete).toHaveBeenCalledOnce();
     const [, options] = (claude.complete as ReturnType<typeof vi.fn>).mock.calls[0]!;
     expect(options.system).toBe("You are a test crawler.");
-    expect(options.maxRounds).toBe(15);
+    expect(options.maxRounds).toBe(3);
     expect(options.tools).toBe(mockToolRegistry);
+  });
+
+  it("passes onRound callback through to claude.complete", async () => {
+    const claude = makeMockClaude();
+    const page = makeMockPage("https://example.com/page1");
+    const session = makeMockSession([], []);
+    const onRound = vi.fn();
+
+    await escalateToAgent({
+      claude,
+      page,
+      store: makeMockStore(),
+      session,
+      logger: makeMockLogger(),
+      config: defaultConfig,
+      url: "https://example.com/page1",
+      failedActions: [],
+      onRound,
+    });
+
+    expect(claude.complete).toHaveBeenCalledOnce();
+    const [, options] = (claude.complete as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(options.onRound).toBe(onRound);
   });
 
   it("includes failedActions and visitedUrls in prompt", async () => {
@@ -253,6 +276,89 @@ describe("escalateToAgent", () => {
     expect(prompt).toContain("click:Begin");
     expect(prompt).toContain("https://example.com");
     expect(prompt).toContain("https://example.com/start");
+  });
+
+  it("returns madeProgress=false on timeout when no progress was made", async () => {
+    const claude = makeMockClaude();
+    // Simulate a slow agent that takes longer than the 15s timeout
+    (claude.complete as ReturnType<typeof vi.fn>).mockImplementation(
+      () => new Promise((resolve) => setTimeout(resolve, 60_000)),
+    );
+
+    const page = makeMockPage("https://example.com/page1");
+    const logger = makeMockLogger();
+    const session = makeMockSession([], []);
+
+    vi.useFakeTimers();
+    const resultPromise = escalateToAgent({
+      claude,
+      page,
+      store: makeMockStore(),
+      session,
+      logger,
+      config: defaultConfig,
+      url: "https://example.com/page1",
+      failedActions: [],
+    });
+
+    // Advance past the 15s timeout
+    await vi.advanceTimersByTimeAsync(16_000);
+    const result = await resultPromise;
+    vi.useRealTimers();
+
+    expect(result.madeProgress).toBe(false);
+    expect(logger.warning).toHaveBeenCalledWith(
+      expect.stringContaining("Agent timeout"),
+    );
+  });
+
+  it("includes tier2Attempts in prompt when provided", async () => {
+    const claude = makeMockClaude();
+    const page = makeMockPage("https://example.com/quiz");
+    const session = makeMockSession([], []);
+
+    await escalateToAgent({
+      claude,
+      page,
+      store: makeMockStore(),
+      session,
+      logger: makeMockLogger(),
+      config: defaultConfig,
+      url: "https://example.com/quiz",
+      failedActions: [],
+      tier2Attempts: [
+        { actionSummary: "click:Option A", reasoning: "Selected first option" },
+        { actionSummary: "click:Continue, fill:email=test@test.com", reasoning: "Tried filling email" },
+      ],
+    });
+
+    const [prompt] = (claude.complete as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(prompt).toContain("The LLM tried 2 different approaches, all failed:");
+    expect(prompt).toContain("Attempt 1: [click:Option A]");
+    expect(prompt).toContain("Attempt 2: [click:Continue, fill:email=test@test.com]");
+    expect(prompt).toContain("Try a completely different approach");
+  });
+
+  it("omits tier2Attempts section when empty", async () => {
+    const claude = makeMockClaude();
+    const page = makeMockPage("https://example.com/quiz");
+    const session = makeMockSession([], []);
+
+    await escalateToAgent({
+      claude,
+      page,
+      store: makeMockStore(),
+      session,
+      logger: makeMockLogger(),
+      config: defaultConfig,
+      url: "https://example.com/quiz",
+      failedActions: [],
+      tier2Attempts: [],
+    });
+
+    const [prompt] = (claude.complete as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(prompt).not.toContain("The LLM tried");
+    expect(prompt).not.toContain("completely different approach");
   });
 
   it("creates BrowserToolContext with correct config", async () => {

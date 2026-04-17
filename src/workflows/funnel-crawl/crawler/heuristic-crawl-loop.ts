@@ -17,22 +17,38 @@ import {
 import { detectOverlay } from "./detect-overlay.js";
 import { classifyPage } from "./page-classifier.js";
 import { getRecipe, scoreLink, type PlannedAction } from "./action-recipes.js";
-import { capturePage } from "./capture-page.js";
+import { capturePage, type CaptureResult } from "./capture-page.js";
 import { askLlm } from "./llm-fallback.js";
-import { escalateToAgent } from "./agent-escalation.js";
+import { escalateToAgent, type Tier2Attempt } from "./agent-escalation.js";
+import type { TranscriptCollector } from "./transcript.js";
 import type { LlmAction } from "../schemas.js";
 
 /** Max consecutive stuck iterations before popping branch or ending. */
 const MAX_CONSECUTIVE_STUCK = 3;
 
+/** Max LLM re-consult attempts in a single Tier 2 chain. */
+const MAX_TIER2_ATTEMPTS = 5;
+
 /** Max agent loop escalations per crawl (each costs ~$0.05-0.20). */
-const MAX_AGENT_ESCALATIONS = 5;
+const MAX_AGENT_ESCALATIONS = 3;
 
 /** Max iterations without capturing a new page before bailing. */
 const MAX_ITERATIONS_WITHOUT_CAPTURE = 10;
 
 /** Max times the same URL can be visited before we consider it a loop. */
 const MAX_URL_VISITS = 3;
+
+/** Start thinning quiz captures after this many consecutive quiz pages. */
+const QUIZ_PRUNE_AFTER = 3;
+
+/** In a quiz run, capture every Nth page (1st, 6th, 11th, ...). */
+const QUIZ_SAMPLE_EVERY = 5;
+
+/** Minimum quiz pages in session before budget recovery pruning kicks in. */
+const QUIZ_PRUNE_MIN = 5;
+
+/** How many of the most recent quiz pages to always preserve during pruning. */
+const QUIZ_KEEP_LAST = 2;
 
 export interface HeuristicCrawlOptions {
   readonly page: Page;
@@ -46,6 +62,7 @@ export interface HeuristicCrawlOptions {
   };
   readonly claude?: ClaudeClient;
   readonly maxIterations?: number;
+  readonly transcript?: TranscriptCollector;
 }
 
 interface BranchEntry {
@@ -84,6 +101,7 @@ export async function runHeuristicCrawl(
   let llmCallCount = 0;
   let agentCallCount = 0;
   let lastCaptureIteration = 0;
+  let quizRunLength = 0;
   const failedActions: string[] = [];
 
   // Same-recipe-at-same-URL detection: if we generate the exact same
@@ -100,7 +118,10 @@ export async function runHeuristicCrawl(
   // URLs where we found terminal pages — skip immediately on revisit
   const terminalUrls = new Set<string>();
   // Per-URL visit counter — breaks cross-URL loops (e.g. checkout→payment→plan→checkout)
+  // Only incremented when headings match the previous visit (real loop).
+  // When headings differ (SPA quiz advancing), we see a different state — not a loop.
   const urlVisitCount = new Map<string, number>();
+  const urlLastHeadings = new Map<string, string>();
 
   // Navigate to start URL
   logger.info(`Navigating to ${startUrl}`);
@@ -113,6 +134,25 @@ export async function runHeuristicCrawl(
     iteration++;
 
     if (session.hasReachedPageCap()) {
+      // ─── LAYER 2: BUDGET RECOVERY PRUNING ───
+      // If page cap is hit but no terminals found, prune redundant quiz
+      // pages to free budget for reaching checkout/payment pages.
+      const stats = session.getStats();
+      if (stats.terminalsFound === 0) {
+        const quizCount = session.getPages().filter(
+          (p) => p.pageType === "quiz" && !p.isTerminal,
+        ).length;
+        if (quizCount > QUIZ_PRUNE_MIN) {
+          const pruned = session.pruneQuizPages(QUIZ_SAMPLE_EVERY, QUIZ_KEEP_LAST);
+          if (pruned > 0) {
+            logger.info(
+              `Page cap reached with 0 terminals — pruned ${pruned} quiz pages, freed ${pruned} slots — continuing`,
+            );
+            continue; // Re-enter loop with freed budget
+          }
+        }
+      }
+
       logger.info(`Page cap reached after ${iteration} iterations`);
       break;
     }
@@ -147,22 +187,33 @@ export async function runHeuristicCrawl(
       continue;
     }
 
-    // ─── URL LOOP DETECTION ───
-    // Break out if we keep revisiting the same URL (cross-URL loop).
-    const visitCount = (urlVisitCount.get(url) ?? 0) + 1;
-    urlVisitCount.set(url, visitCount);
-    if (visitCount > MAX_URL_VISITS) {
-      terminalUrls.add(url); // Prevent future visits via terminal fast-path + branch skip
-      logger.info(`[iter ${iteration}] URL visited ${visitCount} times — marking saturated`);
-      if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
-        break;
-      }
-      consecutiveStuck = 0;
-      continue;
-    }
-
     // ─── SNAPSHOT ───
+    // Taken before URL loop detection so we can compare headings
+    // to distinguish SPA progress from real loops.
     const snapshot = await extractPageSnapshot(page);
+
+    // ─── URL LOOP DETECTION ───
+    // Break out if we keep revisiting the same URL with the SAME content.
+    // SPA quizzes (makeheadway, etc.) reuse a single URL but change headings
+    // on each step — those are genuine progress, not loops.
+    const currentHeadings = snapshot.headings.join("|");
+    const lastHeadings = urlLastHeadings.get(url);
+    const isStaleRevisit = lastHeadings !== undefined && lastHeadings === currentHeadings;
+    urlLastHeadings.set(url, currentHeadings);
+
+    if (isStaleRevisit) {
+      const visitCount = (urlVisitCount.get(url) ?? 0) + 1;
+      urlVisitCount.set(url, visitCount);
+      if (visitCount > MAX_URL_VISITS) {
+        terminalUrls.add(url); // Prevent future visits via terminal fast-path + branch skip
+        logger.info(`[iter ${iteration}] URL visited ${visitCount} times with same content — marking saturated`);
+        if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
+          break;
+        }
+        consecutiveStuck = 0;
+        continue;
+      }
+    }
 
     // ─── CAPTURE (always try to capture the current state) ───
     const classification = classifyPage(snapshot, url);
@@ -176,18 +227,58 @@ export async function runHeuristicCrawl(
       classification.pageType === "checkout" ||
       paymentOverlay?.type === "payment_iframe";
 
-    const captureResult = await capturePage({
-      page,
-      store,
-      session,
-      logger,
-      config,
-      pageType: isTerminal ? "checkout" : classification.pageType,
-      isTerminal,
-      reasoning: isTerminal && paymentOverlay?.type === "payment_iframe"
-        ? `Payment iframe detected: ${paymentOverlay.text}`
-        : `Heuristic: ${classification.signals.join(", ")}`,
-    });
+    // ─── LAYER 1: QUIZ THINNING ───
+    // Track consecutive quiz pages. After a threshold, skip captures for
+    // redundant quiz pages — the quiz still advances (actions execute below),
+    // we just don't burn a page slot on every question.
+    if (classification.pageType === "quiz") {
+      quizRunLength++;
+    } else {
+      quizRunLength = 0;
+    }
+
+    // Only thin quiz captures when the budget is running low (≥70% consumed).
+    // Under 70% budget: every quiz page is captured.
+    // At 70%+: sample every Nth quiz page to preserve budget for checkout/payment.
+    // At 100%: Layer 2 reactive pruning kicks in as a last resort.
+    const budgetUsedFraction = session.getPages().length / session.maxPages;
+    const nearBudgetLimit = budgetUsedFraction >= 0.7;
+
+    const shouldSkipQuizCapture =
+      nearBudgetLimit &&
+      classification.pageType === "quiz" &&
+      quizRunLength > QUIZ_PRUNE_AFTER &&
+      quizRunLength % QUIZ_SAMPLE_EVERY !== 1 && // keep 1st, 6th, 11th, ...
+      !isTerminal;
+
+    let captureResult: CaptureResult;
+
+    if (shouldSkipQuizCapture) {
+      logger.info(
+        `[iter ${iteration}] Quiz page ${quizRunLength} in run — skipping capture (sampling every ${QUIZ_SAMPLE_EVERY}th)`,
+      );
+      captureResult = { captured: false, alreadyCaptured: false, capReached: false };
+    } else {
+      try {
+        captureResult = await capturePage({
+          page,
+          store,
+          session,
+          logger,
+          config,
+          pageType: isTerminal ? "checkout" : classification.pageType,
+          isTerminal,
+          reasoning: isTerminal && paymentOverlay?.type === "payment_iframe"
+            ? `Payment iframe detected: ${paymentOverlay.text}`
+            : `Heuristic: ${classification.signals.join(", ")}`,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        logger.warning(`[iter ${iteration}] Screenshot failed, skipping page: ${msg}`);
+        consecutiveStuck++;
+        continue;
+      }
+    }
 
     if (captureResult.capReached) {
       logger.info("Page cap reached during capture");
@@ -217,8 +308,7 @@ export async function runHeuristicCrawl(
     }
 
     // ─── TIER 1: HEURISTIC RECIPE ───
-    let actions: readonly PlannedAction[] = getRecipe(snapshot, classification);
-    let tier: "heuristic" | "llm" | "agent" = "heuristic";
+    const actions: readonly PlannedAction[] = getRecipe(snapshot, classification);
 
     if (actions.length > 0) {
       logger.info(`[iter ${iteration}] Recipe (${actions.length} actions): ${actions.map((a) => `${a.type}:${a.label}${a.value ? `="${a.value}"` : ""}`).join(", ")}`);
@@ -229,23 +319,23 @@ export async function runHeuristicCrawl(
       logger.info(`[iter ${iteration}] Empty recipe — forms: ${snapshot.forms.length} (${formFieldCount} fields), input elements: ${inputElements}, elements total: ${snapshot.elements.length}`);
     }
 
-    // ─── TIER 1 → TIER 2 escalation (empty recipe) ───
-    if (actions.length === 0 && claude) {
-      tier = "llm";
-      logger.info(`[iter ${iteration}] No heuristic recipe — asking LLM (Tier 2)`);
-      llmCallCount++;
-      const llmResult = await askLlm(
-        claude,
-        snapshot,
-        url,
-        failedActions,
-        [...session.getVisitedUrls()],
-        logger,
-      );
+    // ─── TIER 1 → TIER 2 ESCALATION ───
+    let tier2Attempts: readonly Tier2Attempt[] = [];
 
-      if (llmResult.isTerminal) {
-        terminalUrls.add(url);
-        logger.info(`[iter ${iteration}] LLM says terminal — popping branch`);
+    if (actions.length === 0 && claude) {
+      // No heuristic recipe → run Tier 2 chain from scratch
+      logger.info(`[iter ${iteration}] No heuristic recipe — running Tier 2 chain`);
+      const t2 = await runTier2Chain({
+        claude, page, snapshot, pageType: classification.pageType,
+        priorAttempts: [], failedActions, session, logger, config,
+        transcript: opts.transcript, iteration,
+      });
+      llmCallCount += t2.attempts.length;
+      tier2Attempts = t2.attempts;
+
+      if (t2.isTerminal) {
+        terminalUrls.add(page.url());
+        logger.info(`[iter ${iteration}] Tier 2 chain says terminal — popping branch`);
         if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
           break;
         }
@@ -253,173 +343,143 @@ export async function runHeuristicCrawl(
         continue;
       }
 
-      actions = llmResult.actions;
-    }
+      if (t2.madeProgress) {
+        consecutiveStuck = 0;
+        sameRecipeRepeatCount = 0;
+        lastRecipeFingerprint = "";
+        continue;
+      }
+      // Fall through to Tier 3
 
-    // ─── Push alternate branches to stack (any page type, heuristic tier only) ───
-    // Skip quiz pages: quiz option buttons are answers to the current question,
-    // not alternate funnel paths. Pushing them as branches causes 37+ useless pops.
-    if (tier === "heuristic" && actions.length > 0 && classification.pageType !== "quiz") {
-      collectBranches(snapshot, url, actions, branchStack, everStackedSelectors, session, logger);
-    }
-
-    // ─── SAME-RECIPE LOOP DETECTION ───
-    // If we're generating the same recipe at the same URL repeatedly,
-    // the actions aren't working (e.g., missing a required checkbox,
-    // validation failing silently). Skip action execution and go
-    // straight to Tier 3 instead of wasting iterations.
-    const recipeFingerprint = actions
-      .map((a) => `${a.type}:${a.label}:${a.value ?? ""}`)
-      .join("|");
-
-    if (
-      url === lastRecipeUrl &&
-      recipeFingerprint === lastRecipeFingerprint &&
-      recipeFingerprint !== ""
-    ) {
-      sameRecipeRepeatCount++;
-    } else {
-      sameRecipeRepeatCount = 0;
-    }
-    lastRecipeFingerprint = recipeFingerprint;
-    lastRecipeUrl = url;
-
-    if (sameRecipeRepeatCount >= 2) {
-      logger.info(
-        `[iter ${iteration}] Same recipe at same URL ${sameRecipeRepeatCount + 1} times — skipping to Tier 3`,
-      );
-      // Jump directly to Tier 3 (below), skipping action execution
-      // by clearing actions so the execute block is skipped
-      actions = [];
-    }
-
-    // ─── EXECUTE ACTIONS (Tier 1 or Tier 2) ───
-    if (actions.length > 0) {
-      const snapshotBefore = snapshot;
-      const urlBefore = page.url();
-      let anySuccess = false;
-
-      for (const action of actions) {
-        const success = await executeAction(page, action, config, logger);
-        if (success) {
-          anySuccess = true;
-        } else {
-          failedActions.push(`${action.type}:${action.label}`);
-          session.recordFailure(action.type, action.selector);
-        }
+    } else if (actions.length > 0) {
+      // ─── Push alternate branches to stack (not quiz — quiz options are answers, not branches) ───
+      if (classification.pageType !== "quiz") {
+        collectBranches(snapshot, url, actions, branchStack, everStackedSelectors, session, logger);
       }
 
-      if (anySuccess) {
-        await waitForSettle(page, config.waitAfterClick);
-        await preparePageForCrawling(page);
+      // ─── SAME-RECIPE LOOP DETECTION ───
+      const recipeFingerprint = actions
+        .map((a) => `${a.type}:${a.label}:${a.value ?? ""}`)
+        .join("|");
 
-        const urlAfter = page.url();
-        const snapshotAfter = await extractPageSnapshot(page);
-        const diff = snapshotDiff(snapshotBefore, snapshotAfter);
-        const overlay = await detectOverlay(page);
+      if (
+        url === lastRecipeUrl &&
+        recipeFingerprint === lastRecipeFingerprint &&
+        recipeFingerprint !== ""
+      ) {
+        sameRecipeRepeatCount++;
+      } else {
+        sameRecipeRepeatCount = 0;
+      }
+      lastRecipeFingerprint = recipeFingerprint;
+      lastRecipeUrl = url;
 
-        const pageChanged =
-          urlBefore !== urlAfter || diff.structureChanged || overlay !== null;
+      if (sameRecipeRepeatCount >= 2) {
+        logger.info(
+          `[iter ${iteration}] Same recipe at same URL ${sameRecipeRepeatCount + 1} times — skipping to Tier 3`,
+        );
+        // Skip action execution entirely — fall through to Tier 3
+      } else {
+        // ─── EXECUTE TIER 1 ACTIONS ───
+        const snapshotBefore = snapshot;
+        const urlBefore = page.url();
+        let anySuccess = false;
 
-        if (pageChanged) {
-          if (overlay) {
-            logger.info(`[iter ${iteration}] Overlay detected: ${overlay.type}`);
+        for (const action of actions) {
+          const success = await executeAction(page, action, config, logger);
+          if (success) {
+            anySuccess = true;
+          } else {
+            failedActions.push(`${action.type}:${action.label}`);
+            session.recordFailure(action.type, action.selector);
           }
-          await dismissPopups(page);
-          consecutiveStuck = 0;
-          continue; // Progress! Next iteration captures the new state
         }
 
-        // Fill+click with no page change: the submit button may still be
-        // disabled (React state update timing). Wait and retry the clicks.
-        const hadFill = actions.some((a) => a.type === "fill");
-        const clickActions = actions.filter((a) => a.type === "click");
-        if (hadFill && clickActions.length > 0) {
-          let retrySuccess = false;
-          for (let retry = 1; retry <= 3; retry++) {
-            logger.info(`[iter ${iteration}] Retrying clicks after fill (attempt ${retry}/3)`);
-            await page.waitForTimeout(1000);
-            for (const ca of clickActions) {
-              await executeAction(page, ca, config, logger);
+        if (anySuccess) {
+          await waitForSettle(page, config.waitAfterClick);
+          await preparePageForCrawling(page);
+
+          const urlAfter = page.url();
+          const snapshotAfter = await extractPageSnapshot(page);
+          const diff = snapshotDiff(snapshotBefore, snapshotAfter);
+          const overlay = await detectOverlay(page);
+
+          const pageChanged =
+            urlBefore !== urlAfter || diff.structureChanged || overlay !== null;
+
+          if (pageChanged) {
+            if (overlay) {
+              logger.info(`[iter ${iteration}] Overlay detected: ${overlay.type}`);
             }
-            await waitForSettle(page, config.waitAfterClick);
-            const retrySnap = await extractPageSnapshot(page);
-            const retryDiff = snapshotDiff(snapshotBefore, retrySnap);
-            const retryOverlay = await detectOverlay(page);
-            if (page.url() !== urlBefore || retryDiff.structureChanged || retryOverlay !== null) {
-              logger.info(`[iter ${iteration}] Click retry ${retry} succeeded`);
-              if (retryOverlay) {
-                logger.info(`[iter ${iteration}] Overlay detected on retry: ${retryOverlay.type}`);
+            await dismissPopups(page);
+            consecutiveStuck = 0;
+            continue; // Progress! Next iteration captures the new state
+          }
+
+          // Fill+click with no page change: submit button may still be disabled
+          const hadFill = actions.some((a) => a.type === "fill");
+          const clickActions = actions.filter((a) => a.type === "click");
+          if (hadFill && clickActions.length > 0) {
+            let retrySuccess = false;
+            for (let retry = 1; retry <= 3; retry++) {
+              logger.info(`[iter ${iteration}] Retrying clicks after fill (attempt ${retry}/3)`);
+              await page.waitForTimeout(1000);
+              for (const ca of clickActions) {
+                await executeAction(page, ca, config, logger);
               }
-              await dismissPopups(page);
-              consecutiveStuck = 0;
-              retrySuccess = true;
+              await waitForSettle(page, config.waitAfterClick);
+              const retrySnap = await extractPageSnapshot(page);
+              const retryDiff = snapshotDiff(snapshotBefore, retrySnap);
+              const retryOverlay = await detectOverlay(page);
+              if (page.url() !== urlBefore || retryDiff.structureChanged || retryOverlay !== null) {
+                logger.info(`[iter ${iteration}] Click retry ${retry} succeeded`);
+                if (retryOverlay) {
+                  logger.info(`[iter ${iteration}] Overlay detected on retry: ${retryOverlay.type}`);
+                }
+                await dismissPopups(page);
+                consecutiveStuck = 0;
+                retrySuccess = true;
+                break;
+              }
+            }
+            if (retrySuccess) continue;
+          }
+        }
+
+        // Tier 1 actions failed to produce change → run Tier 2 chain with context
+        if (claude) {
+          const actionSummary = actions
+            .map((a) => `${a.type}:${a.label}${a.value ? `="${a.value}"` : ""}`)
+            .join(", ");
+          logger.info(`[iter ${iteration}] Tier 1 actions produced no change — running Tier 2 chain`);
+
+          const t2 = await runTier2Chain({
+            claude, page, snapshot, pageType: classification.pageType,
+            priorAttempts: [{ actionSummary, reasoning: "heuristic recipe" }],
+            failedActions, session, logger, config,
+            transcript: opts.transcript, iteration,
+          });
+          llmCallCount += t2.attempts.length;
+          tier2Attempts = t2.attempts;
+
+          if (t2.isTerminal) {
+            terminalUrls.add(page.url());
+            logger.info(`[iter ${iteration}] Tier 2 chain says terminal — popping branch`);
+            if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
               break;
             }
-          }
-          if (retrySuccess) continue;
-        }
-      }
-
-      // Actions executed but no page change — try Tier 2 LLM before Tier 3
-      if (tier === "heuristic" && claude) {
-        logger.info(`[iter ${iteration}] Tier 1 actions produced no change — trying LLM (Tier 2)`);
-        llmCallCount++;
-        const actionSummary = actions
-          .map((a) => `${a.type}:${a.label}${a.value ? `="${a.value}"` : ""}`)
-          .join(", ");
-        const freshSnapshot = await extractPageSnapshot(page);
-        const llmResult = await askLlm(
-          claude,
-          freshSnapshot,
-          page.url(),
-          failedActions,
-          [...session.getVisitedUrls()],
-          logger,
-          `Heuristic recipe [${actionSummary}] was executed but produced no visible page change. Suggest different actions.`,
-        );
-
-        if (llmResult.isTerminal) {
-          terminalUrls.add(page.url());
-          logger.info(`[iter ${iteration}] LLM (Tier 2 re-consult) says terminal — popping branch`);
-          if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
-            break;
-          }
-          consecutiveStuck = 0;
-          continue;
-        }
-
-        if (llmResult.actions.length > 0) {
-          const urlBeforeLlm = page.url();
-          let llmAnySuccess = false;
-          for (const action of llmResult.actions) {
-            const success = await executeAction(page, action, config, logger);
-            if (success) llmAnySuccess = true;
-            else {
-              failedActions.push(`${action.type}:${action.label}`);
-              session.recordFailure(action.type, action.selector);
-            }
+            consecutiveStuck = 0;
+            continue;
           }
 
-          if (llmAnySuccess) {
-            await waitForSettle(page, config.waitAfterClick);
-            await preparePageForCrawling(page);
-            const urlAfterLlm = page.url();
-            const snapAfterLlm = await extractPageSnapshot(page);
-            const diffLlm = snapshotDiff(freshSnapshot, snapAfterLlm);
-            const overlayLlm = await detectOverlay(page);
-            const llmPageChanged =
-              urlBeforeLlm !== urlAfterLlm || diffLlm.structureChanged || overlayLlm !== null;
-
-            if (llmPageChanged) {
-              logger.info(`[iter ${iteration}] Tier 2 LLM actions produced progress`);
-              await dismissPopups(page);
-              consecutiveStuck = 0;
-              continue;
-            }
+          if (t2.madeProgress) {
+            consecutiveStuck = 0;
+            sameRecipeRepeatCount = 0;
+            lastRecipeFingerprint = "";
+            continue;
           }
         }
-        // Tier 2 also failed — fall through to Tier 3
+        // Fall through to Tier 3
       }
     }
 
@@ -427,6 +487,7 @@ export async function runHeuristicCrawl(
     if (claude && agentCallCount < MAX_AGENT_ESCALATIONS) {
       logger.info(`[iter ${iteration}] Escalating to agent loop (Tier 3, call ${agentCallCount + 1}/${MAX_AGENT_ESCALATIONS})`);
       agentCallCount++;
+      const t3Entry = opts.transcript?.startEntry(3, iteration, url);
       const agentResult = await escalateToAgent({
         claude,
         page,
@@ -436,7 +497,10 @@ export async function runHeuristicCrawl(
         config,
         url,
         failedActions,
+        onRound: t3Entry?.onRound,
+        tier2Attempts,
       });
+      t3Entry?.finish();
 
       if (agentResult.madeProgress) {
         consecutiveStuck = 0;
@@ -472,6 +536,222 @@ export async function runHeuristicCrawl(
   logger.info(
     `Heuristic crawl done: ${iteration} iterations, ${llmCallCount} LLM calls, ${agentCallCount} agent calls, ${session.getPages().length} pages captured`,
   );
+}
+
+// ─── Tier 2 re-consult chain ───
+
+/**
+ * Stricter progress check for the Tier 2 chain. Unlike snapshotDiff
+ * (which triggers on ANY label/link/form change), this only detects
+ * changes that indicate real page navigation:
+ *   - URL changed
+ *   - Overlay appeared (payment iframe, popup)
+ *   - Headings changed (indicates SPA page transition: quiz step, form step)
+ *
+ * Element count shifts are NOT checked — they produce false positives
+ * from React re-renders, animation state, and CSS toggle effects
+ * (e.g., clicking "Male" on a 10-element page shifts enough nodes).
+ */
+function isSignificantChange(
+  baseline: PageSnapshot,
+  current: PageSnapshot,
+  baselineUrl: string,
+  currentUrl: string,
+  overlay: { readonly type: string } | null,
+  logger?: CrawlerLogger,
+): boolean {
+  if (currentUrl !== baselineUrl) {
+    logger?.info(`    progress: URL changed ${baselineUrl} → ${currentUrl}`);
+    return true;
+  }
+  if (overlay !== null) {
+    logger?.info(`    progress: overlay detected: ${overlay.type}`);
+    return true;
+  }
+
+  const baseHeadings = baseline.headings.join("|");
+  const currHeadings = current.headings.join("|");
+  if (baseHeadings !== currHeadings) {
+    logger?.info(`    progress: headings changed "${baseHeadings}" → "${currHeadings}"`);
+    return true;
+  }
+
+  const countDiff = Math.abs(current.elements.length - baseline.elements.length);
+  logger?.info(`    progress: no significant change (element Δ=${countDiff})`);
+  return false;
+}
+
+interface Tier2ChainResult {
+  readonly madeProgress: boolean;
+  readonly isTerminal: boolean;
+  readonly attempts: readonly Tier2Attempt[];
+}
+
+/**
+ * Run up to MAX_TIER2_ATTEMPTS LLM calls in a chain, where each call
+ * learns from all previous failures. Returns as soon as progress is
+ * detected or the budget is exhausted.
+ */
+async function runTier2Chain(opts: {
+  readonly claude: ClaudeClient;
+  readonly page: Page;
+  readonly snapshot: PageSnapshot;
+  readonly pageType: string;
+  readonly priorAttempts: readonly Tier2Attempt[];
+  readonly failedActions: string[];
+  readonly session: CrawlSession;
+  readonly logger: CrawlerLogger;
+  readonly config: { readonly waitAfterClick: number };
+  readonly transcript?: TranscriptCollector;
+  readonly iteration: number;
+}): Promise<Tier2ChainResult> {
+  const {
+    claude, page, pageType, failedActions, session, logger, config,
+    transcript, iteration,
+  } = opts;
+
+  const attempts: Tier2Attempt[] = [...opts.priorAttempts];
+  const baselineUrl = page.url();
+  const baselineSnapshot = opts.snapshot;
+
+  for (let i = 0; i < MAX_TIER2_ATTEMPTS; i++) {
+    // Build context string from all prior attempts
+    const context = attempts.length > 0
+      ? attempts
+          .map((a, idx) => `Attempt ${idx + 1}: [${a.actionSummary}] — no progress. ${a.reasoning}`)
+          .join("\n") +
+        "\nAll the above failed. Try a completely different approach."
+      : undefined;
+
+    // Fresh snapshot each call — the page may have subtly changed
+    const freshSnapshot = await extractPageSnapshot(page);
+    const t2Entry = transcript?.startEntry(2, iteration, page.url());
+
+    const llmResult = await askLlm(
+      claude,
+      freshSnapshot,
+      page.url(),
+      failedActions,
+      [...session.getVisitedUrls()],
+      logger,
+      context,
+      t2Entry?.onRound,
+      pageType,
+    );
+    t2Entry?.finish();
+
+    if (llmResult.isTerminal) {
+      return { isTerminal: true, madeProgress: false, attempts };
+    }
+
+    if (llmResult.actions.length === 0) {
+      // Loading/spinner pages: wait for auto-redirect instead of retrying immediately
+      if (llmResult.pageType === "loading") {
+        logger.info(`[iter ${iteration}] Tier 2 chain: loading page detected — waiting for auto-redirect`);
+        try {
+          await page.waitForURL((url) => url.toString() !== baselineUrl, { timeout: 10_000 });
+          logger.info(`[iter ${iteration}] Tier 2 chain: loading page redirected → ${page.url()}`);
+          await waitForSettle(page, config.waitAfterClick);
+          await preparePageForCrawling(page);
+          return { madeProgress: true, isTerminal: false, attempts };
+        } catch {
+          // URL didn't change — check if headings changed (SPA transition)
+          const postWaitSnap = await extractPageSnapshot(page);
+          if (isSignificantChange(baselineSnapshot, postWaitSnap, baselineUrl, page.url(), null, logger)) {
+            return { madeProgress: true, isTerminal: false, attempts };
+          }
+          // Still no change — continue retrying
+        }
+      }
+      attempts.push({
+        actionSummary: "(no actions returned)",
+        reasoning: llmResult.reasoning,
+      });
+      continue;
+    }
+
+    // Execute the actions
+    let anySuccess = false;
+
+    for (const action of llmResult.actions) {
+      const success = await executeAction(page, action, config, logger);
+      if (success) {
+        anySuccess = true;
+      } else {
+        failedActions.push(`${action.type}:${action.label}`);
+        session.recordFailure(action.type, action.selector);
+      }
+    }
+
+    if (!anySuccess) {
+      const actionSummary = llmResult.actions
+        .map((a) => `${a.type}:${a.label}${a.value ? `="${a.value}"` : ""}`)
+        .join(", ");
+      attempts.push({ actionSummary, reasoning: llmResult.reasoning });
+      continue;
+    }
+
+    await waitForSettle(page, config.waitAfterClick);
+    await preparePageForCrawling(page);
+
+    // SPA guard: if URL changed, wait briefly and verify it's stable
+    // (some SPAs flash a transient URL during route transitions)
+    if (page.url() !== baselineUrl) {
+      await page.waitForTimeout(500);
+    }
+
+    const snapshotAfter = await extractPageSnapshot(page);
+    const overlay = await detectOverlay(page);
+
+    // Use strict progress check: URL change, overlay, or heading change.
+    if (isSignificantChange(baselineSnapshot, snapshotAfter, baselineUrl, page.url(), overlay, logger)) {
+      if (overlay) {
+        logger.info(`[iter ${iteration}] Tier 2 chain: overlay detected: ${overlay.type}`);
+      }
+      await dismissPopups(page);
+      return { madeProgress: true, isTerminal: false, attempts };
+    }
+
+    // Fill+click retry: submit button may be disabled until React processes
+    const hadFill = llmResult.actions.some((a) => a.type === "fill");
+    const clickActions = llmResult.actions.filter((a) => a.type === "click");
+    if (hadFill && clickActions.length > 0) {
+      let retryWorked = false;
+      for (let retry = 1; retry <= 3; retry++) {
+        logger.info(`[iter ${iteration}] Tier 2 chain: retrying clicks after fill (attempt ${retry}/3)`);
+        await page.waitForTimeout(1000);
+        for (const ca of clickActions) {
+          await executeAction(page, ca, config, logger);
+        }
+        await waitForSettle(page, config.waitAfterClick);
+        const retrySnap = await extractPageSnapshot(page);
+        const retryOverlay = await detectOverlay(page);
+        if (isSignificantChange(baselineSnapshot, retrySnap, baselineUrl, page.url(), retryOverlay, logger)) {
+          logger.info(`[iter ${iteration}] Tier 2 chain: click retry ${retry} succeeded`);
+          if (retryOverlay) {
+            logger.info(`[iter ${iteration}] Tier 2 chain: overlay on retry: ${retryOverlay.type}`);
+          }
+          await dismissPopups(page);
+          retryWorked = true;
+          break;
+        }
+      }
+      if (retryWorked) {
+        return { madeProgress: true, isTerminal: false, attempts };
+      }
+    }
+
+    // No progress — record attempt and continue chain
+    const actionSummary = llmResult.actions
+      .map((a) => `${a.type}:${a.label}${a.value ? `="${a.value}"` : ""}`)
+      .join(", ");
+    attempts.push({ actionSummary, reasoning: llmResult.reasoning });
+    logger.info(
+      `[iter ${iteration}] Tier 2 chain attempt ${attempts.length}: no progress — [${actionSummary}]`,
+    );
+  }
+
+  return { madeProgress: false, isTerminal: false, attempts };
 }
 
 // ─── Helpers ───

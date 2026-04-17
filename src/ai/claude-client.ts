@@ -32,6 +32,18 @@ export interface ApiCallEvent {
   readonly outputTokens: number;
 }
 
+export interface RoundCompleteEvent {
+  readonly round: number;
+  readonly messages: Anthropic.Messages.MessageParam[];
+  readonly response: {
+    readonly content: Anthropic.Messages.ContentBlock[];
+    readonly stopReason: string | null;
+    readonly inputTokens: number;
+    readonly outputTokens: number;
+  };
+  readonly durationMs: number;
+}
+
 export interface CompletionOptions {
   readonly system?: string;
   readonly tools?: ToolRegistry;
@@ -48,6 +60,7 @@ export interface CompletionOptions {
   readonly onToolCall?: (event: ToolCallEvent) => void;
   readonly onToolResult?: (event: ToolResultEvent) => void;
   readonly onApiCall?: (event: ApiCallEvent) => void;
+  readonly onRound?: (event: RoundCompleteEvent) => void;
 }
 
 export class ClaudeClient {
@@ -98,11 +111,23 @@ export class ClaudeClient {
         tools: tools?.length ? tools : undefined,
         temperature: options.temperature,
       });
+      const roundDurationMs = Date.now() - apiStart;
       options.onApiCall?.({
         round,
-        durationMs: Date.now() - apiStart,
+        durationMs: roundDurationMs,
         inputTokens: response.usage.input_tokens,
         outputTokens: response.usage.output_tokens,
+      });
+      options.onRound?.({
+        round,
+        messages: windowedMessages,
+        response: {
+          content: response.content,
+          stopReason: response.stop_reason,
+          inputTokens: response.usage.input_tokens,
+          outputTokens: response.usage.output_tokens,
+        },
+        durationMs: roundDurationMs,
       });
 
       // Extract text and tool_use blocks

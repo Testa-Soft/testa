@@ -130,6 +130,12 @@ export class ScreenshotStore {
     return this.writeFile(relativePath, buffer);
   }
 
+  async writeTranscript(json: unknown): Promise<ScreenshotRef> {
+    const relativePath = "transcript.json";
+    const buffer = Buffer.from(JSON.stringify(json, null, 2), "utf8");
+    return this.writeFile(relativePath, buffer);
+  }
+
   private async writeFile(
     relativePath: string,
     buffer: Buffer,

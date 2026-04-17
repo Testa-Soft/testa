@@ -204,4 +204,46 @@ export class CrawlSession {
   getFailureCount(tool: string, selector: string): number {
     return this.failureCounts.get(`${tool}:${selector}`) ?? 0;
   }
+
+  /**
+   * Budget recovery: prune redundant quiz pages to free slots.
+   *
+   * Keeps: the first quiz page, every `sampleEvery`th quiz page, and the
+   * last `keepLast` quiz pages. Removes the rest. Only touches non-terminal
+   * pages with `pageType === "quiz"`.
+   *
+   * Returns the number of pages removed.
+   */
+  pruneQuizPages(sampleEvery: number, keepLast: number): number {
+    const quizPages = this.collectedPages.filter(
+      (p) => p.pageType === "quiz" && !p.isTerminal,
+    );
+    if (quizPages.length <= keepLast + 1) return 0; // nothing worth pruning
+
+    // Determine which quiz pages to keep
+    const keepSeqs = new Set<number>();
+
+    // Always keep the first quiz page
+    keepSeqs.add(quizPages[0]!.seq);
+
+    // Keep every Nth (0-indexed: 0, sampleEvery, 2*sampleEvery, ...)
+    for (let i = 0; i < quizPages.length; i++) {
+      if (i % sampleEvery === 0) {
+        keepSeqs.add(quizPages[i]!.seq);
+      }
+    }
+
+    // Always keep the last N quiz pages
+    for (let i = Math.max(0, quizPages.length - keepLast); i < quizPages.length; i++) {
+      keepSeqs.add(quizPages[i]!.seq);
+    }
+
+    // Remove pages not in the keep set
+    const toRemove = quizPages.filter((p) => !keepSeqs.has(p.seq));
+    for (const page of toRemove) {
+      this.removePage(page.seq);
+    }
+
+    return toRemove.length;
+  }
 }

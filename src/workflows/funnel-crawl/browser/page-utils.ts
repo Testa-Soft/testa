@@ -182,7 +182,15 @@ export async function extractPageSnapshot(page: Page): Promise<PageSnapshot> {
 
     const buildSelector = (el: Element): string => {
       const htmlEl = el as HTMLElement;
-      if (htmlEl.id) return `#${CSS.escape(htmlEl.id)}`;
+      if (htmlEl.id) {
+        // Simple IDs: use fast #id form
+        if (/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(htmlEl.id)) {
+          return `#${htmlEl.id}`;
+        }
+        // IDs with special chars (spaces, ?, %, etc.): use attribute selector
+        // to avoid CSS ident escaping that downstream Node.js code can't parse
+        return `[id="${htmlEl.id.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`;
+      }
 
       const dataTestId =
         htmlEl.getAttribute("data-testid") ||
@@ -320,6 +328,11 @@ export async function extractPageSnapshot(page: Page): Promise<PageSnapshot> {
       }
 
       const aboveFold = isAboveFold(node);
+      // CTA/navigation buttons get top priority so they're never cut by MAX
+      const isCTA =
+        /^(continue|next|submit|proceed|buy\s*now|add\s*to\s*cart|subscribe|sign\s*up|get\s*started|check\s*out|complete|finish|select\s*all)$/i.test(
+          text.trim(),
+        );
       candidates.push({
         tag,
         type,
@@ -330,7 +343,7 @@ export async function extractPageSnapshot(page: Page): Promise<PageSnapshot> {
         required,
         selector: buildSelector(node),
         aboveFold,
-        _priority: (aboveFold ? 0 : 1000) + (text ? 0 : 500),
+        _priority: (isCTA ? -2000 : 0) + (aboveFold ? 0 : 1000) + (text ? 0 : 500),
       });
     };
 
