@@ -8,6 +8,7 @@ import type { FunnelCrawlOutput } from "./schemas.js";
  * {
  *   "runId": "string",
  *   "startUrl": "string",
+ *   "manifestUrl": "string",
  *   "screenshots": [{ "screenshot_url": "...", "page_url": "..." }],
  *   "count": 2,
  *   "timestamp": "2026-03-14T10:30:45.123Z"
@@ -17,6 +18,7 @@ import type { FunnelCrawlOutput } from "./schemas.js";
 export interface CrawlWebhookPayload {
   readonly runId: string;
   readonly startUrl: string;
+  readonly manifestUrl: string;
   readonly screenshots: ReadonlyArray<{
     readonly screenshot_url: string;
     readonly page_url: string;
@@ -30,7 +32,9 @@ export interface CrawlWebhookPayload {
  *
  * Each page's full-page screenshot is included. The `screenshot_url` is an
  * absolute URL formed by joining `baseUrl` (e.g. `http://host:3000`) with
- * the screenshot's API path (`/screenshots/{runId}/pages/.../full.jpg`).
+ * the `/screenshots/{runId}/` prefix and the page's relative path.
+ *
+ * `manifestUrl` is the absolute URL to the crawl manifest JSON.
  */
 export function buildWebhookPayload(
   output: FunnelCrawlOutput,
@@ -39,13 +43,14 @@ export function buildWebhookPayload(
   const base = baseUrl.replace(/\/+$/, "");
 
   const screenshots = output.pages.map((page) => ({
-    screenshot_url: `${base}${page.fullPageScreenshot}`,
+    screenshot_url: `${base}/screenshots/${output.runId}/${page.fullPageScreenshot}`,
     page_url: page.url,
   }));
 
   return {
     runId: output.runId,
     startUrl: output.startUrl,
+    manifestUrl: `${base}${output.manifestUrl}`,
     screenshots,
     count: screenshots.length,
     timestamp: new Date().toISOString(),
