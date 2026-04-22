@@ -14,6 +14,8 @@ import { createApp } from "./api/server.js";
 import { createCli } from "./cli/index.js";
 import { echoWorkflow } from "./workflows/echo.js";
 import { buildFunnelCrawlWorkflow } from "./workflows/funnel-crawl/index.js";
+import { buildVariationGeneratorWorkflow } from "./workflows/variation-generator/index.js";
+import { createCroRoutes } from "./cro/index.js";
 
 // ─── Bootstrap ───
 
@@ -35,6 +37,7 @@ const claudeCrawl = new ClaudeClient({ model: crawlModel });
 // Register built-in workflows
 registry.register(echoWorkflow);
 registry.register(buildFunnelCrawlWorkflow({ claude: claudeCrawl }));
+registry.register(buildVariationGeneratorWorkflow());
 
 // Webhook router
 const webhookRouter = new WebhookRouter(registry, engine, {
@@ -45,8 +48,25 @@ const webhookRouter = new WebhookRouter(registry, engine, {
 // Alias for API routes (Haiku for cost-efficient section search)
 const claude = claudeHaiku;
 
+// CRO module (optional — gated behind GEMINI_API_KEY_NEW)
+const geminiApiKey = process.env["GEMINI_API_KEY_NEW"]?.trim().replace(/['"]/g, "");
+const croApp = geminiApiKey
+  ? createCroRoutes({
+      geminiApiKey,
+      apiKeySecret: process.env["CRO_API_KEY"] ?? "cro-secret-123",
+      dbPath: process.env["CRO_DB_PATH"],
+      appUrl: process.env["APP_URL"],
+    })
+  : undefined;
+
+if (geminiApiKey) {
+  console.log("CRO module enabled (GEMINI_API_KEY_NEW detected)");
+} else {
+  console.log("CRO module disabled (no GEMINI_API_KEY_NEW)");
+}
+
 // API app
-const app = createApp({ registry, engine, webhookRouter, claude });
+const app = createApp({ registry, engine, webhookRouter, claude, croApp });
 
 // CLI
 const cli = createCli(registry, engine, app);

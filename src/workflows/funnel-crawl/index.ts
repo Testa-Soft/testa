@@ -3,6 +3,7 @@ import type { Workflow } from "../../core/types.js";
 import type { ClaudeClient } from "../../ai/claude-client.js";
 import { FunnelCrawlInputSchema } from "./schemas.js";
 import { createCrawlFunnelStep } from "./steps/crawl-funnel-step.js";
+import { dedupeScreenshotsStep } from "./steps/dedupe-screenshots-step.js";
 import { createClassifySectionsStep } from "./steps/classify-sections-step.js";
 import { writeManifestStep } from "./steps/write-manifest-step.js";
 import type { CrawlerLogger } from "./types.js";
@@ -29,10 +30,11 @@ export {
 } from "./webhook.js";
 
 /**
- * Build the "funnel-crawl" workflow — a three-step DAG:
- *   Layer 0: crawl-funnel       (drives browser, captures screenshots)
- *   Layer 1: classify-sections  (assigns semantic slugs to every section)
- *   Layer 2: write-manifest     (serializes manifest.json with slug index)
+ * Build the "funnel-crawl" workflow — a four-step DAG:
+ *   Layer 0: crawl-funnel         (drives browser, captures screenshots)
+ *   Layer 1: dedupe-screenshots   (removes visually duplicate pages via dHash)
+ *   Layer 2: classify-sections    (assigns semantic slugs to every section)
+ *   Layer 3: write-manifest       (serializes manifest.json with slug index)
  *
  * The final output exposes stable API URLs (`/screenshots/{runId}/...`)
  * for every full-page and per-section screenshot, plus a single
@@ -50,6 +52,7 @@ export function buildFunnelCrawlWorkflow(options?: {
     )
     .input(FunnelCrawlInputSchema)
     .step(createCrawlFunnelStep(options))
+    .step(dedupeScreenshotsStep)
     .step(
       createClassifySectionsStep(
         options?.apiKey !== undefined ? { apiKey: options.apiKey } : {},

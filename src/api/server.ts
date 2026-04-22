@@ -9,12 +9,14 @@ import { createWorkflowRoutes } from "./routes/workflows.js";
 import { createWebhookRoutes } from "./routes/webhooks.js";
 import { screenshotRoutes } from "./routes/screenshots.js";
 import { createSectionsRoutes } from "./routes/sections.js";
+import { variationRoutes } from "./routes/variations.js";
 
 export interface ServerDeps {
   readonly registry: WorkflowRegistry;
   readonly engine: WorkflowEngine;
   readonly webhookRouter: WebhookRouter;
   readonly claude: ClaudeClient;
+  readonly croApp?: Hono;
 }
 
 export function createApp(deps: ServerDeps): Hono {
@@ -27,6 +29,12 @@ export function createApp(deps: ServerDeps): Hono {
   app.route("/", createWebhookRoutes(deps.webhookRouter));
   app.route("/", screenshotRoutes);
   app.route("/", createSectionsRoutes({ claude: deps.claude }));
+  app.route("/", variationRoutes);
+
+  // CRO routes (optional — only mounted when GEMINI_API_KEY_NEW is set)
+  if (deps.croApp) {
+    app.route("/", deps.croApp);
+  }
 
   return app;
 }

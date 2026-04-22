@@ -3,7 +3,7 @@
  * semantic slugs via one Haiku call per page.
  *
  * Contract:
- *   - Input: `crawl-funnel` step's `CrawlStepOutput` (raw pages).
+ *   - Input: `dedupe-screenshots` step's `CrawlStepOutput` (deduped raw pages).
  *   - Output: `ClassifyStepOutput` — pages become `PageRecord`s with
  *     `pageRole` + per-section `{sectionRole, hook, semanticSlug,
  *     classifiedBy}` fields, plus a keyed `sectionIndex` and
@@ -82,16 +82,16 @@ export function createClassifySectionsStep(
     name: "Classify Sections",
     description:
       "Assigns semantic slugs (pageRole/sectionRole__hook) to every captured section via Haiku classification",
-    dependencies: ["crawl-funnel"],
+    dependencies: ["dedupe-screenshots"],
     inputSchema: z.record(z.string(), z.unknown()),
     outputSchema: ClassifyStepOutputSchema,
 
     async execute(_input, context) {
-      const crawl = context.getStepOutput<CrawlStepOutput>("crawl-funnel");
+      const crawl = context.getStepOutput<CrawlStepOutput>("dedupe-screenshots");
       if (!crawl) {
         throw new StepError(
           "classify-sections",
-          "crawl-funnel step produced no output",
+          "dedupe-screenshots step produced no output",
         );
       }
 

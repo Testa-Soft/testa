@@ -73,8 +73,8 @@ function contextWithCrawlOutput(output: CrawlStepOutput) {
   return createAgentContext({
     runId: output.runId,
     workflowName: "funnel-crawl",
-  }).withStepResult("crawl-funnel", {
-    stepId: "crawl-funnel",
+  }).withStepResult("dedupe-screenshots", {
+    stepId: "dedupe-screenshots",
     status: "completed",
     output,
     startedAt: new Date(),
@@ -82,7 +82,7 @@ function contextWithCrawlOutput(output: CrawlStepOutput) {
 }
 
 describe("createClassifySectionsStep", () => {
-  it("throws StepError when crawl-funnel output is missing", async () => {
+  it("throws StepError when dedupe-screenshots output is missing", async () => {
     const { client } = makeFakeAnthropic(() =>
       toolUseBlock(CLASSIFY_PAGE_TOOL_NAME, {
         pageRole: "home",
@@ -95,7 +95,7 @@ describe("createClassifySectionsStep", () => {
       workflowName: "funnel-crawl",
     });
     await expect(step.execute({}, ctx)).rejects.toThrow(
-      /crawl-funnel step produced no output/,
+      /dedupe-screenshots step produced no output/,
     );
   });
 

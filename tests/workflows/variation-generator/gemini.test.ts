@@ -1,0 +1,161 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  generateVariation,
+  generateBatch,
+  DEFAULT_VARIATION_MODEL,
+  _setBaseDelayMs,
+} from "../../../src/workflows/variation-generator/gemini.js";
+
+/** Helper to build a mock GoogleGenAI client. */
+function makeMockClient(
+  generateContentFn: (...args: unknown[]) => unknown,
+) {
+  return {
+    models: { generateContent: generateContentFn },
+  } as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+}
+
+const FAKE_BASE64 = "AAAA";
+const FAKE_MIME = "image/jpeg";
+const MODEL = DEFAULT_VARIATION_MODEL;
+
+describe("generateVariation", () => {
+  beforeEach(() => {
+    // Zero out delays for fast tests
+    _setBaseDelayMs(0);
+  });
+
+  afterEach(() => {
+    _setBaseDelayMs(2_000);
+  });
+
+  it("returns the generated image on success", async () => {
+    const client = makeMockClient(
+      vi.fn().mockResolvedValue({
+        candidates: [
+          {
+            content: {
+              parts: [{ inlineData: { data: "IMG_BASE64" } }],
+            },
+          },
+        ],
+      }),
+    );
+
+    const result = await generateVariation(
+      client,
+      MODEL,
+      FAKE_BASE64,
+      FAKE_MIME,
+      "Make the CTA red",
+    );
+
+    expect(result).toEqual({
+      hypothesis: "Make the CTA red",
+      imageBase64: "IMG_BASE64",
+    });
+  });
+
+  it("throws when Gemini returns no image data", async () => {
+    const client = makeMockClient(
+      vi.fn().mockResolvedValue({
+        candidates: [{ content: { parts: [{ text: "sorry" }] } }],
+      }),
+    );
+
+    await expect(
+      generateVariation(client, MODEL, FAKE_BASE64, FAKE_MIME, "Test"),
+    ).rejects.toThrow("Gemini returned no image");
+  });
+
+  it("retries on 503 with exponential backoff and succeeds", async () => {
+    const genFn = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("503 Service Unavailable"))
+      .mockResolvedValueOnce({
+        candidates: [
+          {
+            content: {
+              parts: [{ inlineData: { data: "RETRY_IMG" } }],
+            },
+          },
+        ],
+      });
+
+    const client = makeMockClient(genFn);
+
+    const result = await generateVariation(
+      client,
+      MODEL,
+      FAKE_BASE64,
+      FAKE_MIME,
+      "Retry test",
+    );
+
+    expect(result.imageBase64).toBe("RETRY_IMG");
+    expect(genFn).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries on 429 and throws after max attempts", async () => {
+    const genFn = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("429 Too Many Requests"))
+      .mockRejectedValueOnce(new Error("429 Too Many Requests"))
+      .mockRejectedValueOnce(new Error("429 Too Many Requests"));
+
+    const client = makeMockClient(genFn);
+
+    await expect(
+      generateVariation(client, MODEL, FAKE_BASE64, FAKE_MIME, "Rate limit"),
+    ).rejects.toThrow("429");
+
+    expect(genFn).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not retry on non-retryable errors", async () => {
+    const genFn = vi
+      .fn()
+      .mockRejectedValue(new Error("INVALID_ARGUMENT"));
+
+    const client = makeMockClient(genFn);
+
+    await expect(
+      generateVariation(client, MODEL, FAKE_BASE64, FAKE_MIME, "Bad input"),
+    ).rejects.toThrow("INVALID_ARGUMENT");
+
+    expect(genFn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("generateBatch", () => {
+  it("calls generateVariation for each hypothesis in parallel", async () => {
+    let callCount = 0;
+    const client = makeMockClient(
+      vi.fn().mockImplementation(() => {
+        callCount++;
+        return Promise.resolve({
+          candidates: [
+            {
+              content: {
+                parts: [{ inlineData: { data: `IMG_${callCount}` } }],
+              },
+            },
+          ],
+        });
+      }),
+    );
+
+    const results = await generateBatch(client, MODEL, FAKE_BASE64, FAKE_MIME, [
+      "Hypothesis A",
+      "Hypothesis B",
+      "Hypothesis C",
+    ]);
+
+    expect(results).toHaveLength(3);
+    expect(results.map((r) => r.hypothesis)).toEqual([
+      "Hypothesis A",
+      "Hypothesis B",
+      "Hypothesis C",
+    ]);
+  });
+});

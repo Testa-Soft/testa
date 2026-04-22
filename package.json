@@ -22,8 +22,10 @@
   "license": "MIT",
   "dependencies": {
     "@anthropic-ai/sdk": "^0.86.1",
+    "@google/genai": "^1.50.1",
     "@hono/node-server": "^1.19.13",
     "@modelcontextprotocol/sdk": "^1.29.0",
+    "better-sqlite3": "^12.9.0",
     "commander": "^14.0.3",
     "dotenv": "^17.4.1",
     "hono": "^4.12.12",
@@ -32,11 +34,19 @@
     "zod": "^4.3.6"
   },
   "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
     "@types/jsdom": "^28.0.1",
     "@types/node": "^25.5.2",
     "jsdom": "^29.0.2",
     "tsx": "^4.21.0",
     "typescript": "^6.0.2",
     "vitest": "^4.1.4"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "better-sqlite3",
+      "esbuild",
+      "sharp"
+    ]
   }
 }
