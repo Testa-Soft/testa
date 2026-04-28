@@ -1,0 +1,220 @@
+/**
+ * BackgroundTaskManager — tracks, retries, and awaits background agent work.
+ *
+ * Each task is a fire-and-forget promise with:
+ *  - Exponential backoff retry (default 2 retries)
+ *  - Status tracking per analysis (pending/running/done/failed)
+ *  - waitForAgent() to block on a specific agent completing
+ *  - allSettled() / hasFailed() for roadmap-phase polling
+ */
+
+import type { CrawlerLogger } from "../../workflows/funnel-crawl/types.js";
+
+// ── Types ──
+
+export interface BackgroundTaskStatus {
+  readonly id: string;
+  readonly analysisId: string;
+  readonly agentName: string;
+  readonly status: "pending" | "running" | "done" | "failed";
+  readonly startedAt: Date;
+  readonly completedAt?: Date;
+  readonly error?: string;
+  readonly retryCount: number;
+  readonly maxRetries: number;
+}
+
+interface MutableTaskState {
+  readonly id: string;
+  readonly analysisId: string;
+  readonly agentName: string;
+  status: "pending" | "running" | "done" | "failed";
+  readonly startedAt: Date;
+  completedAt?: Date;
+  error?: string;
+  retryCount: number;
+  readonly maxRetries: number;
+  readonly resolve: () => void;
+  readonly promise: Promise<void>;
+}
+
+export interface EnqueueOptions<T> {
+  readonly analysisId: string;
+  readonly agentName: string;
+  readonly fn: () => Promise<T>;
+  readonly onComplete: (result: T) => void;
+  readonly maxRetries?: number;
+}
+
+// ── Manager ──
+
+export class BackgroundTaskManager {
+  private readonly tasks = new Map<string, MutableTaskState>();
+  private readonly logger: CrawlerLogger;
+  private nextId = 1;
+
+  constructor(logger?: CrawlerLogger) {
+    this.logger = logger ?? {
+      info: (msg: string) => console.log(`[bg-tasks] ${msg}`),
+      warning: (msg: string) => console.warn(`[bg-tasks] ${msg}`),
+      error: (msg: string) => console.error(`[bg-tasks] ${msg}`),
+    };
+  }
+
+  /**
+   * Enqueue a background task. Starts immediately, retries on failure.
+   * Returns the task ID.
+   */
+  enqueue<T>(opts: EnqueueOptions<T>): string {
+    const id = `bg-${this.nextId++}`;
+    let resolve: () => void;
+    const promise = new Promise<void>((r) => {
+      resolve = r;
+    });
+
+    const state: MutableTaskState = {
+      id,
+      analysisId: opts.analysisId,
+      agentName: opts.agentName,
+      status: "running",
+      startedAt: new Date(),
+      retryCount: 0,
+      maxRetries: opts.maxRetries ?? 2,
+      resolve: resolve!,
+      promise,
+    };
+
+    this.tasks.set(id, state);
+    this.run(state, opts.fn, opts.onComplete);
+    return id;
+  }
+
+  /** Get all task statuses for an analysis. */
+  getByAnalysisId(analysisId: string): readonly BackgroundTaskStatus[] {
+    const results: BackgroundTaskStatus[] = [];
+    for (const task of this.tasks.values()) {
+      if (task.analysisId === analysisId) {
+        results.push(toStatus(task));
+      }
+    }
+    return results;
+  }
+
+  /** True when every task for an analysis is done or failed. */
+  allSettled(analysisId: string): boolean {
+    for (const task of this.tasks.values()) {
+      if (task.analysisId === analysisId) {
+        if (task.status === "pending" || task.status === "running") {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /** True if any task for an analysis has permanently failed. */
+  hasFailed(analysisId: string): boolean {
+    for (const task of this.tasks.values()) {
+      if (task.analysisId === analysisId && task.status === "failed") {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Wait for a specific agent to settle (done or failed).
+   * Resolves when the agent's task completes or rejects if not found.
+   */
+  async waitForAgent(analysisId: string, agentName: string): Promise<void> {
+    for (const task of this.tasks.values()) {
+      if (task.analysisId === analysisId && task.agentName === agentName) {
+        await task.promise;
+        return;
+      }
+    }
+    // Agent not enqueued yet — should not happen in normal flow
+    this.logger.warning(
+      `waitForAgent: no task found for ${agentName} in ${analysisId}`,
+    );
+  }
+
+  /** Wait for all tasks for an analysis to settle. */
+  async waitForAll(analysisId: string): Promise<void> {
+    const promises: Promise<void>[] = [];
+    for (const task of this.tasks.values()) {
+      if (task.analysisId === analysisId) {
+        promises.push(task.promise);
+      }
+    }
+    await Promise.all(promises);
+  }
+
+  // ── Private ──
+
+  private async run<T>(
+    state: MutableTaskState,
+    fn: () => Promise<T>,
+    onComplete: (result: T) => void,
+  ): Promise<void> {
+    while (true) {
+      try {
+        this.logger.info(
+          `[${state.agentName}] attempt ${state.retryCount + 1}/${state.maxRetries + 1}`,
+        );
+        const result = await fn();
+        state.status = "done";
+        state.completedAt = new Date();
+        this.logger.info(`[${state.agentName}] completed`);
+
+        try {
+          onComplete(result);
+        } catch (err) {
+          this.logger.error(
+            `[${state.agentName}] onComplete error: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+
+        state.resolve();
+        return;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+
+        if (state.retryCount < state.maxRetries) {
+          state.retryCount++;
+          // Exponential backoff with jitter: 3s, 6s, 12s ...
+          const delay = 3000 * Math.pow(2, state.retryCount - 1);
+          const jitter = Math.random() * 1000;
+          this.logger.warning(
+            `[${state.agentName}] failed (attempt ${state.retryCount}/${state.maxRetries + 1}): ${msg}. ` +
+              `Retrying in ${Math.round(delay + jitter)}ms`,
+          );
+          await new Promise((r) => setTimeout(r, delay + jitter));
+        } else {
+          state.status = "failed";
+          state.completedAt = new Date();
+          state.error = msg;
+          this.logger.error(
+            `[${state.agentName}] permanently failed after ${state.maxRetries + 1} attempts: ${msg}`,
+          );
+          state.resolve(); // resolve (not reject) so waitForAgent doesn't throw
+          return;
+        }
+      }
+    }
+  }
+}
+
+function toStatus(task: MutableTaskState): BackgroundTaskStatus {
+  return {
+    id: task.id,
+    analysisId: task.analysisId,
+    agentName: task.agentName,
+    status: task.status,
+    startedAt: task.startedAt,
+    completedAt: task.completedAt,
+    error: task.error,
+    retryCount: task.retryCount,
+    maxRetries: task.maxRetries,
+  };
+}

@@ -56,6 +56,7 @@ const croApp = geminiApiKey
       apiKeySecret: process.env["CRO_API_KEY"] ?? "cro-secret-123",
       dbPath: process.env["CRO_DB_PATH"],
       appUrl: process.env["APP_URL"],
+      anthropicApiKey: process.env["ANTHROPIC_API_KEY"],
     })
   : undefined;
 

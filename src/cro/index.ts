@@ -7,6 +7,7 @@
  */
 
 import { Hono } from "hono";
+import Anthropic from "@anthropic-ai/sdk";
 import { createGeminiClient } from "./shared/gemini.js";
 import { createCroDatabase, startCleanupInterval } from "./shared/db.js";
 import { croAuthMiddleware } from "./middleware.js";
@@ -23,22 +24,54 @@ import { createFeedbackRoutes } from "./feedback/routes.js";
 import { createIterateRoutes } from "./iterate/routes.js";
 import { createOutcomeRoutes } from "./outcome/routes.js";
 import { createQuizRoutes } from "./quiz/routes.js";
-import type { CroConfig } from "./shared/types.js";
+import { createAuditRoutes } from "./audit/routes.js";
+import { AuditOrchestrator } from "./orchestrator.js";
+import { ClaudeClient } from "../ai/claude-client.js";
+import type { CroConfig, CroProvider } from "./shared/types.js";
 
 export function createCroRoutes(config: CroConfig): Hono {
   const ai = createGeminiClient(config.geminiApiKey);
   const db = createCroDatabase(config.dbPath);
-  const appUrl = config.appUrl ?? "http://localhost:3000";
+  const appUrl = config.appUrl ?? "http://localhost:3005";
+
+  // Resolve Anthropic client + provider
+  const anthropic = config.anthropicApiKey
+    ? new Anthropic({ apiKey: config.anthropicApiKey })
+    : undefined;
+
+  const provider: CroProvider =
+    config.provider ??
+    (process.env["CRO_PROVIDER"] as CroProvider | undefined) ??
+    (anthropic ? "claude" : "gemini");
+
+  if (anthropic) {
+    console.log(`CRO provider: ${provider} (Anthropic client available, Gemini fallback ready)`);
+  } else {
+    console.log("CRO provider: gemini (no ANTHROPIC_API_KEY)");
+  }
 
   // Start TTL cleanup interval
   startCleanupInterval(db);
 
   // Services
-  const analysisService = createAnalysisService(ai, db, appUrl);
-  const roadmapService = createRoadmapService(ai, db, appUrl);
+  const analysisService = createAnalysisService(ai, db, appUrl, anthropic, provider);
+  const roadmapService = createRoadmapService(ai, db, appUrl, anthropic, provider);
   const feedbackService = createFeedbackService(db);
   const iterateService = createIterateService(ai);
   const outcomeService = createOutcomeService(ai);
+
+  // Audit orchestrator (requires both Anthropic + Gemini)
+  const orchestrator = anthropic
+    ? new AuditOrchestrator({
+        anthropic,
+        gemini: ai,
+        db,
+        appUrl,
+        claude: new ClaudeClient({
+          model: process.env["FUNNEL_CRAWL_MODEL"] ?? "claude-haiku-4-5-20251001",
+        }),
+      })
+    : undefined;
 
   // Auth middleware
   const auth = croAuthMiddleware(config.apiKeySecret);
@@ -79,6 +112,8 @@ export function createCroRoutes(config: CroConfig): Hono {
   app.use("/api/roadmaps/save", auth);
   app.use("/api/analyze-outcome", auth);
   app.use("/api/quiz/*", auth);
+  app.use("/api/audit", auth);
+  app.use("/api/audit/*", auth);
 
   // Mount all domain routes
   app.route("/", analysisRoutes);
@@ -87,6 +122,12 @@ export function createCroRoutes(config: CroConfig): Hono {
   app.route("/", iterateRoutes);
   app.route("/", outcomeRoutes);
   app.route("/", quizRoutes);
+
+  // Mount audit routes (only if orchestrator is available)
+  if (orchestrator) {
+    const auditRoutes = createAuditRoutes(orchestrator, db, appUrl);
+    app.route("/", auditRoutes);
+  }
 
   return app;
 }

@@ -1,0 +1,36 @@
+{
+  "variationRunId": "audit-var-1777362677135",
+  "generatedAt": "2026-04-28T07:56:08.880Z",
+  "variations": [
+    {
+      "testSlug": "compress-quiz-to-7-core-questions",
+      "sectionSlug": "other/form__body_type_quiz",
+      "variationUrl": "http://localhost:3000/variations/audit-var-1777362677135/001-if_we_reduce_the_quiz_from_20_questions_.png",
+      "hypothesis": "If we reduce the quiz from 20 questions to 7 essential questions (goal, body type, current weight, target weight, age, activity level, dietary restrictions) and move secondary questions (sleep, water intake, ingredient preferences) to post-purchase onboarding, we will reduce abandonment by 40-50% because users will experience lower friction and fatigue while still providing enough data for a credible personalized plan."
+    },
+    {
+      "testSlug": "preview-plan-before-email-capture",
+      "sectionSlug": "product/form__personal_summary",
+      "variationUrl": "http://localhost:3000/variations/audit-var-1777362677135/002-if_we_show_a_3_point_personalized_plan_s.png",
+      "hypothesis": "If we show a 3-point personalized plan summary (e.g., 'Your custom meal approach,' 'Your workout intensity,' 'Your timeline: 150 lbs by June 2026') immediately before asking for email on page 22, we will increase email capture conversion by 25-35% because users will see tangible value delivered first, justifying the email request after their 21-question time investment."
+    },
+    {
+      "testSlug": "test-transparent-recurring-pricing",
+      "sectionSlug": "product/pricing__jane_smith_it_only_takes_a_4_week_weight_loss_plan_to_make_a",
+      "variationUrl": "http://localhost:3000/variations/audit-var-1777362677135/003-if_we_replace_the_opaque_eur_20_17_initi.png",
+      "hypothesis": "If we replace the opaque EUR 20.17 initial / EUR 54.61 renewal model with a clear upfront price of EUR 29.99/month ('Cancel anytime') OR a discounted 3-month prepay at EUR 69.99 (EUR 23.33/month, save 57%), we will increase payment page conversion by 40-60% and reduce refund/chargeback rates by 30% because the 2.7x hidden price increase (page 25 observations) destroys trust at the final step and triggers buyer's remorse."
+    },
+    {
+      "testSlug": "add-trust-signals-to-payment-page",
+      "sectionSlug": "home/hero__real_results_food_simple",
+      "variationUrl": "http://localhost:3000/variations/audit-var-1777362677135/004-if_we_add_a_trust_stack_to_the_payment_p.png",
+      "hypothesis": "If we add a trust stack to the payment page (page 25) consisting of (1) visible payment method logos (Visa, Mastercard, PayPal, Apple Pay), (2) a '256-bit SSL encryption' badge, (3) a 30-day money-back guarantee badge, and (4) a single 5-star testimonial with a real user photo and result ('Lost 18 lbs in 4 weeks'), we will increase payment completion by 20-30% because the current page has zero trust signals at the highest-friction conversion point."
+    },
+    {
+      "testSlug": "reframe-homepage-hero-with-specific-outcome",
+      "sectionSlug": "home/hero__real_results_food_simple",
+      "variationUrl": "http://localhost:3000/variations/audit-var-1777362677135/005-if_we_replace_the_vague_real_results_rea.png",
+      "hypothesis": "If we replace the vague 'Real results, real food, real simple' homepage headline (page 1) with a specific, benefit-driven headline like 'Your Personalized Plan to Lose 10-30 lbs in 90 Days (Without Restrictive Diets)' and add a subheadline with a micro-commitment ('Answer 7 quick questions'), we will increase quiz start rate by 15-25% because the current headline lacks specificity and the value proposition is unclear to cold traffic."
+    }
+  ]
+}

@@ -76,6 +76,7 @@ export interface DecisionTreeNode {
   readonly rationale: string;
   readonly estimatedConversionUplift: string;
   readonly estimatedRevenueImpact: string;
+  readonly variationUrl?: string;
   readonly branches: {
     readonly win: DecisionTreeBranch;
     readonly loss: DecisionTreeBranch;
@@ -152,6 +153,19 @@ export interface StoredAnalysis {
   readonly imageUrls?: readonly string[];
 }
 
+// ── Roadmap variation ──
+
+export interface RoadmapVariation {
+  readonly testSlug: string;
+  readonly sectionSlug: string;
+  readonly variationUrl: string;
+  readonly hypothesis: string;
+}
+
+// ── CRO provider ──
+
+export type CroProvider = "claude" | "gemini";
+
 // ── CRO config ──
 
 export interface CroConfig {
@@ -159,4 +173,6 @@ export interface CroConfig {
   readonly apiKeySecret: string;
   readonly dbPath?: string;
   readonly appUrl?: string;
+  readonly anthropicApiKey?: string;
+  readonly provider?: CroProvider;
 }

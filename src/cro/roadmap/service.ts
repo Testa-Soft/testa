@@ -1,24 +1,306 @@
 /**
- * Roadmap service — generates strategic CRO roadmaps via Gemini.
+ * Roadmap service — generates strategic CRO roadmaps via Claude (preferred) or Gemini (fallback).
  */
 
 import type Database from "better-sqlite3";
 import type { GoogleGenAI } from "@google/genai";
+import type Anthropic from "@anthropic-ai/sdk";
+import { z } from "zod";
 import {
   withRetry,
   roadmapResponseSchema,
-  ThinkingLevel,
 } from "../shared/gemini.js";
-import { buildRoadmapPrompt } from "../shared/prompts.js";
-import { parseRangeToNumber, addSlugsToTestIdeas } from "../shared/utils.js";
+import {
+  buildRoadmapPrompt,
+  buildDecisionTreePrompt,
+  buildInsightsPrompt,
+  buildCompetitivePrompt,
+  type RoadmapPromptInputs,
+} from "../shared/prompts.js";
+import { parseRangeToNumber, addSlugsToTestIdeas, generateSlug } from "../shared/utils.js";
 import { analysisRepo, roadmapRepo } from "../shared/db.js";
-import { fetchImageAsBase64 } from "../shared/image-utils.js";
+import { matchTestsToSections } from "../shared/section-matcher.js";
+import { generateVariationsForMatches } from "../shared/variation-runner.js";
+import { generateWithClaude } from "../shared/claude-cro.js";
+import {
+  formatObservationsAsText,
+  buildAnalysisContextText,
+} from "../shared/batch-analysis.js";
+import type { SectionIndexEntry } from "../../workflows/funnel-crawl/schemas.js";
 import type {
   ImagePart,
   RoadmapResult,
+  RoadmapVariation,
   RoadmapOptions,
   TestIdea,
+  CroProvider,
 } from "../shared/types.js";
+
+const branchSchema = z.object({
+  recommendation: z.string(),
+  interpretation: z.string(),
+  nextNodeId: z.string(),
+});
+
+const roadmapZodSchema = z.object({
+  id: z.string(),
+  summary: z.string(),
+  totalRevenueImpact: z.string(),
+  rpvImprovement: z.string(),
+  heuristicAnalysis: z.object({
+    usability: z.string(),
+    usabilityScore: z.number().default(5),
+    clarity: z.string(),
+    clarityScore: z.number().default(5),
+    friction: z.string(),
+    frictionScore: z.number().default(5),
+    trust: z.string(),
+    trustScore: z.number().default(5),
+    style: z.string(),
+    styleScore: z.number().default(5),
+  }),
+  designSystemInsights: z.string(),
+  copywritingInsights: z.string(),
+  businessModelAnalysis: z.string(),
+  holisticStrategy: z.array(
+    z.object({
+      id: z.string(),
+      channel: z.string(),
+      recommendation: z.string(),
+    }),
+  ),
+  decisionTree: z.object({
+    rootNodeId: z.string(),
+    nodes: z.array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        hypothesis: z.string(),
+        impactScore: z.number(),
+        rationale: z.string(),
+        estimatedConversionUplift: z.string(),
+        estimatedRevenueImpact: z.string(),
+        branches: z.object({
+          win: branchSchema,
+          loss: branchSchema,
+          inconclusive: branchSchema,
+        }),
+      }),
+    ),
+  }),
+  competitivePositioning: z.object({
+    description: z.string(),
+    competitors: z.array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        philosophy: z.string(),
+        freeTier: z.string(),
+        entryPaidPrice: z.string(),
+        valueMetric: z.string(),
+        enterpriseApproach: z.string(),
+        keyStrength: z.string(),
+        keyVulnerability: z.string(),
+        scores: z.object({
+          usability: z.number(),
+          clarity: z.number(),
+          friction: z.number(),
+          trust: z.number(),
+          style: z.number(),
+        }),
+      }),
+    ),
+    insight: z.string(),
+  }),
+}).passthrough();
+
+const ROADMAP_SYSTEM = `You are a world-class CRO Strategist and Business Consultant. You specialize in A/B testing roadmaps, conversion optimization, competitive analysis, and business growth strategy. Respond with structured JSON only.`;
+
+// ── Partial schemas for parallel roadmap calls ──
+
+export const decisionTreePartialSchema = z.object({
+  id: z.string(),
+  summary: z.string(),
+  totalRevenueImpact: z.string(),
+  rpvImprovement: z.string(),
+  decisionTree: z.object({
+    rootNodeId: z.string(),
+    nodes: z.array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        hypothesis: z.string(),
+        impactScore: z.number(),
+        rationale: z.string(),
+        estimatedConversionUplift: z.string(),
+        estimatedRevenueImpact: z.string(),
+        branches: z.object({
+          win: branchSchema,
+          loss: branchSchema,
+          inconclusive: branchSchema,
+        }),
+      }),
+    ),
+  }),
+  holisticStrategy: z.array(
+    z.object({
+      id: z.string(),
+      channel: z.string(),
+      recommendation: z.string(),
+    }),
+  ),
+}).passthrough();
+
+export const insightsPartialSchema = z.object({
+  heuristicAnalysis: z.object({
+    usability: z.string(),
+    usabilityScore: z.number().default(5),
+    clarity: z.string(),
+    clarityScore: z.number().default(5),
+    friction: z.string(),
+    frictionScore: z.number().default(5),
+    trust: z.string(),
+    trustScore: z.number().default(5),
+    style: z.string(),
+    styleScore: z.number().default(5),
+  }),
+  designSystemInsights: z.string(),
+  copywritingInsights: z.string(),
+  businessModelAnalysis: z.string(),
+}).passthrough();
+
+export const competitivePartialSchema = z.object({
+  competitivePositioning: z.object({
+    description: z.string(),
+    competitors: z.array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        philosophy: z.string(),
+        freeTier: z.string(),
+        entryPaidPrice: z.string(),
+        valueMetric: z.string(),
+        enterpriseApproach: z.string(),
+        keyStrength: z.string(),
+        keyVulnerability: z.string(),
+        scores: z.object({
+          usability: z.number(),
+          clarity: z.number(),
+          friction: z.number(),
+          trust: z.number(),
+          style: z.number(),
+        }),
+      }),
+    ),
+    insight: z.string(),
+  }),
+}).passthrough();
+
+// ── Schema hints (exported for reuse by agents) ──
+
+export const ROADMAP_SCHEMA_HINT = `{
+  "id": "string",
+  "summary": "string",
+  "totalRevenueImpact": "string",
+  "rpvImprovement": "string",
+  "heuristicAnalysis": {
+    "usability": "string", "usabilityScore": 0,
+    "clarity": "string", "clarityScore": 0,
+    "friction": "string", "frictionScore": 0,
+    "trust": "string", "trustScore": 0,
+    "style": "string", "styleScore": 0
+  },
+  "designSystemInsights": "string",
+  "copywritingInsights": "string",
+  "businessModelAnalysis": "string",
+  "holisticStrategy": [
+    { "id": "string", "channel": "string", "recommendation": "string" }
+  ],
+  "decisionTree": {
+    "rootNodeId": "string",
+    "nodes": [
+      {
+        "id": "string",
+        "name": "string",
+        "hypothesis": "string",
+        "impactScore": 0,
+        "rationale": "string",
+        "estimatedConversionUplift": "string",
+        "estimatedRevenueImpact": "string",
+        "branches": {
+          "win": { "recommendation": "string", "interpretation": "string", "nextNodeId": "string" },
+          "loss": { "recommendation": "string", "interpretation": "string", "nextNodeId": "string" },
+          "inconclusive": { "recommendation": "string", "interpretation": "string", "nextNodeId": "string" }
+        }
+      }
+    ]
+  },
+  "competitivePositioning": {
+    "description": "string",
+    "competitors": [
+      {
+        "id": "string", "name": "string", "philosophy": "string",
+        "freeTier": "string", "entryPaidPrice": "string", "valueMetric": "string",
+        "enterpriseApproach": "string", "keyStrength": "string", "keyVulnerability": "string",
+        "scores": { "usability": 0, "clarity": 0, "friction": 0, "trust": 0, "style": 0 }
+      }
+    ],
+    "insight": "string"
+  }
+}`;
+
+export const DECISION_TREE_SCHEMA_HINT = `{
+  "id": "string",
+  "summary": "string",
+  "totalRevenueImpact": "string",
+  "rpvImprovement": "string",
+  "decisionTree": {
+    "rootNodeId": "string",
+    "nodes": [
+      {
+        "id": "string", "name": "string", "hypothesis": "string",
+        "impactScore": 0, "rationale": "string",
+        "estimatedConversionUplift": "string", "estimatedRevenueImpact": "string",
+        "branches": {
+          "win": { "recommendation": "string", "interpretation": "string", "nextNodeId": "string" },
+          "loss": { "recommendation": "string", "interpretation": "string", "nextNodeId": "string" },
+          "inconclusive": { "recommendation": "string", "interpretation": "string", "nextNodeId": "string" }
+        }
+      }
+    ]
+  },
+  "holisticStrategy": [
+    { "id": "string", "channel": "string", "recommendation": "string" }
+  ]
+}`;
+
+export const INSIGHTS_SCHEMA_HINT = `{
+  "heuristicAnalysis": {
+    "usability": "string", "usabilityScore": 0,
+    "clarity": "string", "clarityScore": 0,
+    "friction": "string", "frictionScore": 0,
+    "trust": "string", "trustScore": 0,
+    "style": "string", "styleScore": 0
+  },
+  "designSystemInsights": "string",
+  "copywritingInsights": "string",
+  "businessModelAnalysis": "string"
+}`;
+
+export const COMPETITIVE_SCHEMA_HINT = `{
+  "competitivePositioning": {
+    "description": "string",
+    "competitors": [
+      {
+        "id": "string", "name": "string", "philosophy": "string",
+        "freeTier": "string", "entryPaidPrice": "string", "valueMetric": "string",
+        "enterpriseApproach": "string", "keyStrength": "string", "keyVulnerability": "string",
+        "scores": { "usability": 0, "clarity": 0, "friction": 0, "trust": 0, "style": 0 }
+      }
+    ],
+    "insight": "string"
+  }
+}`;
 
 export interface RoadmapService {
   generate(opts: RoadmapOptions): Promise<RoadmapResult & { roadmapId: string; shareUrl: string }>;
@@ -30,7 +312,7 @@ export interface RoadmapService {
     trafficVolume?: string;
     monthlyTransactions?: string;
     conversionRate?: string;
-  }): Promise<RoadmapResult & { roadmapId: string; shareUrl: string }>;
+  }): Promise<RoadmapResult & { roadmapId: string; shareUrl: string; variations: readonly RoadmapVariation[] }>;
   save(roadmapData: unknown): string;
   getById(id: string): RoadmapResult | null;
 }
@@ -39,34 +321,229 @@ export function createRoadmapService(
   ai: GoogleGenAI,
   db: Database.Database,
   appUrl: string,
+  anthropic?: Anthropic,
+  provider?: CroProvider,
 ): RoadmapService {
-  async function generateRoadmap(
-    opts: RoadmapOptions,
-  ): Promise<RoadmapResult & { roadmapId: string; shareUrl: string }> {
-    const trafficNum = parseRangeToNumber(opts.trafficVolume ?? "");
-    const transNum = parseRangeToNumber(opts.monthlyTransactions ?? "");
-    let baselineCR = 0;
-    if (trafficNum > 0 && transNum > 0) {
-      baselineCR = (transNum / trafficNum) * 100;
-    }
+  const resolvedProvider = provider ?? (anthropic ? "claude" : "gemini");
 
-    const prompt = buildRoadmapPrompt({
-      selectedTests: opts.selectedTests,
-      objective: opts.objective,
-      trafficVolume: opts.trafficVolume,
-      monthlyTransactions: opts.monthlyTransactions,
-      baselineCR,
+  // ── Single-call Claude roadmap (legacy, fallback) ──
+
+  async function generateRoadmapWithClaude(
+    opts: RoadmapOptions,
+    prompt: string,
+  ): Promise<RoadmapResult> {
+    console.log(">>> STARTING AI ROADMAP GENERATION with provider: claude (single-call)");
+    const startTime = Date.now();
+
+    const result = await generateWithClaude(anthropic!, {
+      system: ROADMAP_SYSTEM,
+      prompt,
+      imageParts: opts.imageParts,
+      maxTokens: 16384,
+      schema: roadmapZodSchema,
+      schemaHint: ROADMAP_SCHEMA_HINT,
+      gemini: ai,
+      geminiResponseSchema: roadmapResponseSchema,
     });
 
+    const duration = Date.now() - startTime;
+    console.log(`>>> AI ROADMAP GENERATION COMPLETED (claude, single-call) in ${duration}ms`);
+
+    return result as RoadmapResult;
+  }
+
+  // ── Parallel Claude roadmap (3 calls, text-only) ──
+
+  async function generateRoadmapParallel(
+    promptInputs: RoadmapPromptInputs,
+    cached?: {
+      readonly insights?: z.infer<typeof insightsPartialSchema>;
+      readonly competitive?: z.infer<typeof competitivePartialSchema>;
+    },
+  ): Promise<RoadmapResult> {
+    const skippedCalls: string[] = [];
+    if (cached?.insights) skippedCalls.push("B (insights — cached)");
+    if (cached?.competitive) skippedCalls.push("C (competitive — cached)");
+    const callCount = 3 - skippedCalls.length;
     console.log(
-      ">>> STARTING AI ROADMAP GENERATION with model: gemini-3-flash-preview",
+      `>>> STARTING PARALLEL AI ROADMAP GENERATION (${callCount} calls, text-only)` +
+        (skippedCalls.length > 0 ? ` — skipping: ${skippedCalls.join(", ")}` : ""),
+    );
+    const startTime = Date.now();
+
+    const [decisionTreeResult, insightsResult, competitiveResult] = await Promise.all([
+      // Call A: Decision tree + holistic strategy (heaviest — Haiku for speed)
+      (async () => {
+        console.log("[CRO:roadmap:parallel] Call A: Decision tree + holistic strategy...");
+        const callStart = Date.now();
+        const r = await generateWithClaude(anthropic!, {
+          model: "claude-haiku-4-5-20251001",
+          system: ROADMAP_SYSTEM,
+          prompt: buildDecisionTreePrompt(promptInputs),
+          imageParts: [],
+          maxTokens: 6144,
+          schema: decisionTreePartialSchema,
+          schemaHint: DECISION_TREE_SCHEMA_HINT,
+        });
+        console.log(
+          `[CRO:roadmap:parallel] Call A done in ${Date.now() - callStart}ms — ` +
+            `nodes=${r.decisionTree?.nodes?.length ?? 0}`,
+        );
+        return r;
+      })(),
+
+      // Call B: Heuristic + design/copy/business insights (Haiku — simpler task)
+      (async () => {
+        if (cached?.insights) {
+          console.log("[CRO:roadmap:parallel] Call B: Using cached insights (skipped)");
+          return cached.insights;
+        }
+        console.log("[CRO:roadmap:parallel] Call B: Heuristic + insights...");
+        const callStart = Date.now();
+        try {
+          const r = await generateWithClaude(anthropic!, {
+            model: "claude-haiku-4-5-20251001",
+            system: ROADMAP_SYSTEM,
+            prompt: buildInsightsPrompt(promptInputs),
+            imageParts: [],
+            maxTokens: 4096,
+            schema: insightsPartialSchema,
+            schemaHint: INSIGHTS_SCHEMA_HINT,
+          });
+          console.log(`[CRO:roadmap:parallel] Call B done in ${Date.now() - callStart}ms`);
+          return r;
+        } catch (err) {
+          console.warn(
+            "[CRO:roadmap:parallel] Call B FAILED, using placeholder insights:",
+            err instanceof Error ? err.message : err,
+          );
+          return {
+            heuristicAnalysis: {
+              usability: "Assessment unavailable — analysis call failed.",
+              usabilityScore: 5,
+              clarity: "Assessment unavailable — analysis call failed.",
+              clarityScore: 5,
+              friction: "Assessment unavailable — analysis call failed.",
+              frictionScore: 5,
+              trust: "Assessment unavailable — analysis call failed.",
+              trustScore: 5,
+              style: "Assessment unavailable — analysis call failed.",
+              styleScore: 5,
+            },
+            designSystemInsights: "Design system insights unavailable — analysis call failed.",
+            copywritingInsights: "Copywriting insights unavailable — analysis call failed.",
+            businessModelAnalysis: "Business model analysis unavailable — analysis call failed.",
+          };
+        }
+      })(),
+
+      // Call C: Competitive positioning (uses Gemini with Google Search for web results)
+      (async () => {
+        if (cached?.competitive) {
+          console.log("[CRO:roadmap:parallel] Call C: Using cached competitive (skipped)");
+          return cached.competitive;
+        }
+        console.log("[CRO:roadmap:parallel] Call C: Competitive positioning...");
+        const callStart = Date.now();
+        try {
+          try {
+            const response = await withRetry(
+              () =>
+                ai.models.generateContent({
+                  model: "gemini-2.5-flash",
+                  contents: [{ parts: [{ text: buildCompetitivePrompt(promptInputs) }] }],
+                  config: {
+                    // googleSearch + responseMimeType:"application/json" are incompatible
+                    // in Gemini — prompt already asks for JSON, so we parse the raw text
+                    tools: [{ googleSearch: {} }],
+                  },
+                }),
+              2,
+              2000,
+            );
+            const rawText = response.text ?? "";
+            // Extract JSON from possible markdown fences or surrounding text
+            const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+            if (jsonMatch) {
+              const parsed = JSON.parse(jsonMatch[0]);
+              const validated = competitivePartialSchema.safeParse(parsed);
+              if (validated.success) {
+                console.log(
+                  `[CRO:roadmap:parallel] Call C done in ${Date.now() - callStart}ms — ` +
+                    `competitors=${validated.data.competitivePositioning.competitors.length}`,
+                );
+                return validated.data;
+              }
+              console.warn("[CRO:roadmap:parallel] Call C: Gemini response failed validation, using Claude fallback");
+            } else {
+              console.warn("[CRO:roadmap:parallel] Call C: No JSON object found in Gemini response, using Claude fallback");
+            }
+          } catch (err) {
+            console.warn(
+              "[CRO:roadmap:parallel] Call C: Gemini competitive analysis failed:",
+              err instanceof Error ? err.message : err,
+            );
+          }
+          // Fallback: Claude for competitive positioning (Haiku — simpler task)
+          const r = await generateWithClaude(anthropic!, {
+            model: "claude-haiku-4-5-20251001",
+            system: ROADMAP_SYSTEM,
+            prompt: buildCompetitivePrompt(promptInputs),
+            imageParts: [],
+            maxTokens: 4096,
+            schema: competitivePartialSchema,
+            schemaHint: COMPETITIVE_SCHEMA_HINT,
+          });
+          console.log(`[CRO:roadmap:parallel] Call C (Claude fallback) done in ${Date.now() - callStart}ms`);
+          return r;
+        } catch (err) {
+          console.warn(
+            "[CRO:roadmap:parallel] Call C FAILED (both Gemini + Claude), using empty placeholder:",
+            err instanceof Error ? err.message : err,
+          );
+          return {
+            competitivePositioning: {
+              description: "Competitive analysis unavailable — all providers failed.",
+              competitors: [],
+              insight: "Unable to generate competitive insights at this time.",
+            },
+          };
+        }
+      })(),
+    ]);
+
+    const duration = Date.now() - startTime;
+    console.log(`>>> PARALLEL AI ROADMAP GENERATION COMPLETED in ${duration}ms`);
+
+    // Merge partial results into a complete RoadmapResult
+    return {
+      id: decisionTreeResult.id,
+      summary: decisionTreeResult.summary,
+      totalRevenueImpact: decisionTreeResult.totalRevenueImpact,
+      rpvImprovement: decisionTreeResult.rpvImprovement,
+      heuristicAnalysis: insightsResult.heuristicAnalysis,
+      designSystemInsights: insightsResult.designSystemInsights,
+      copywritingInsights: insightsResult.copywritingInsights,
+      businessModelAnalysis: insightsResult.businessModelAnalysis,
+      holisticStrategy: decisionTreeResult.holisticStrategy,
+      decisionTree: decisionTreeResult.decisionTree,
+      competitivePositioning: competitiveResult.competitivePositioning,
+    } as RoadmapResult;
+  }
+
+  async function generateRoadmapWithGemini(
+    opts: RoadmapOptions,
+    prompt: string,
+  ): Promise<RoadmapResult> {
+    console.log(
+      ">>> STARTING AI ROADMAP GENERATION with model: gemini-2.5-flash",
     );
     const startTime = Date.now();
 
     const response = await withRetry(
       () =>
         ai.models.generateContent({
-          model: "gemini-3-flash-preview",
+          model: "gemini-2.5-flash",
           contents: [
             {
               parts: [
@@ -77,7 +554,6 @@ export function createRoadmapService(
           ],
           config: {
             tools: [{ googleSearch: {} }],
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
             responseMimeType: "application/json",
             responseSchema: roadmapResponseSchema,
           },
@@ -87,7 +563,7 @@ export function createRoadmapService(
     );
 
     const duration = Date.now() - startTime;
-    console.log(`>>> AI ROADMAP GENERATION COMPLETED in ${duration}ms`);
+    console.log(`>>> AI ROADMAP GENERATION COMPLETED (gemini) in ${duration}ms`);
 
     const text = response.text;
     if (!text) throw new Error("AI returned empty text");
@@ -96,13 +572,90 @@ export function createRoadmapService(
       ">>> AI ROADMAP RESPONSE TEXT:",
       text.substring(0, 500) + "...",
     );
-    const roadmapResult = JSON.parse(text) as RoadmapResult;
+    return JSON.parse(text) as RoadmapResult;
+  }
+
+  async function generateRoadmap(
+    opts: RoadmapOptions,
+    observationsText?: string,
+    cached?: {
+      readonly insights?: z.infer<typeof insightsPartialSchema>;
+      readonly competitive?: z.infer<typeof competitivePartialSchema>;
+    },
+  ): Promise<RoadmapResult & { roadmapId: string; shareUrl: string }> {
+    const totalStart = Date.now();
+    const trafficNum = parseRangeToNumber(opts.trafficVolume ?? "");
+    const transNum = parseRangeToNumber(opts.monthlyTransactions ?? "");
+    let baselineCR = 0;
+    if (trafficNum > 0 && transNum > 0) {
+      baselineCR = (transNum / trafficNum) * 100;
+    }
+
+    console.log(
+      `[CRO:roadmap] Starting roadmap generation — provider=${resolvedProvider}, ` +
+        `tests=${opts.selectedTests.length}, images=${opts.imageParts.length}, ` +
+        `hasObservationsText=${!!observationsText}, ` +
+        `objective="${opts.objective}", traffic=${opts.trafficVolume}, ` +
+        `txns=${opts.monthlyTransactions}, baselineCR=${baselineCR.toFixed(2)}%`,
+    );
+
+    let roadmapResult: RoadmapResult;
+
+    // Use parallel path when we have text context (text-only, no images needed)
+    if (observationsText && resolvedProvider === "claude" && anthropic) {
+      console.log(
+        `[CRO:roadmap] Using parallel path (text-only) — observationsText=${observationsText.length} chars`,
+      );
+
+      const promptInputs: RoadmapPromptInputs = {
+        selectedTests: opts.selectedTests,
+        objective: opts.objective,
+        trafficVolume: opts.trafficVolume,
+        monthlyTransactions: opts.monthlyTransactions,
+        baselineCR,
+        observationsText,
+      };
+
+      roadmapResult = await generateRoadmapParallel(promptInputs, cached);
+    } else {
+      // Single-call path (no text context, or Gemini provider)
+      const prompt = buildRoadmapPrompt({
+        selectedTests: opts.selectedTests,
+        objective: opts.objective,
+        trafficVolume: opts.trafficVolume,
+        monthlyTransactions: opts.monthlyTransactions,
+        baselineCR,
+      });
+      console.log(`[CRO:roadmap] Using single-call path — prompt=${prompt.length} chars`);
+
+      if (resolvedProvider === "claude" && anthropic) {
+        try {
+          roadmapResult = await generateRoadmapWithClaude(opts, prompt);
+        } catch (err) {
+          console.error(
+            "[CRO:roadmap] Claude roadmap generation failed, falling back to Gemini:",
+            err instanceof Error ? err.message : err,
+          );
+          roadmapResult = await generateRoadmapWithGemini(opts, prompt);
+        }
+      } else {
+        roadmapResult = await generateRoadmapWithGemini(opts, prompt);
+      }
+    }
+
+    console.log(
+      `[CRO:roadmap] Generation complete — nodes=${roadmapResult.decisionTree?.nodes?.length ?? 0}, ` +
+        `competitors=${roadmapResult.competitivePositioning?.competitors?.length ?? 0}, ` +
+        `holisticItems=${roadmapResult.holisticStrategy?.length ?? 0}, ` +
+        `totalTime=${Date.now() - totalStart}ms`,
+    );
 
     // Auto-save roadmap and return ID + share URL
     const roadmapId =
       Math.random().toString(36).substring(2, 15) +
       Math.random().toString(36).substring(2, 15);
-    roadmapRepo.save(db, roadmapId, text);
+    roadmapRepo.save(db, roadmapId, JSON.stringify(roadmapResult));
+    console.log(`[CRO:roadmap] Saved roadmapId=${roadmapId}`);
 
     const shareUrl = `${appUrl}/?roadmap=${roadmapId}`;
     return { ...roadmapResult, roadmapId, shareUrl };
@@ -112,16 +665,36 @@ export function createRoadmapService(
     generate: generateRoadmap,
 
     async generateFromAnalysis(opts) {
+      const pipelineStart = Date.now();
+      console.log(
+        `[CRO:roadmap:fromAnalysis] Starting — analysisId=${opts.analysisId}, ` +
+          `likedSlugs=${JSON.stringify(opts.likedSlugs ?? [])}, ` +
+          `likedIdeaNames=${JSON.stringify(opts.likedIdeaNames ?? [])}`,
+      );
+
       const raw = analysisRepo.getById(db, opts.analysisId);
       if (!raw) {
         throw Object.assign(new Error("Analysis not found."), {
           statusCode: 404,
         });
       }
+      console.log(`[CRO:roadmap:fromAnalysis] Loaded stored analysis: ${raw.length} chars`);
 
       const stored = JSON.parse(raw);
       const analysisResult = stored.result ?? stored;
-      const storedImageUrls: string[] = stored.imageUrls ?? [];
+      const storedRunId: string | undefined = stored.runId;
+      const storedSectionIndex: SectionIndexEntry[] =
+        stored.sectionIndex ?? [];
+      const storedObservations = stored.observations;
+      const cachedInsights = stored.insights;
+      const cachedCompetitive = stored.competitive;
+      console.log(
+        `[CRO:roadmap:fromAnalysis] Stored data — runId=${storedRunId ?? "none"}, ` +
+          `sectionIndex=${storedSectionIndex.length}, ` +
+          `testIdeas=${(analysisResult.testIdeas ?? []).length}, ` +
+          `observations=${storedObservations?.length ?? 0} batches, ` +
+          `cachedInsights=${!!cachedInsights}, cachedCompetitive=${!!cachedCompetitive}`,
+      );
 
       // Ensure test ideas have slugs
       const testIdeas = addSlugsToTestIdeas(
@@ -130,6 +703,7 @@ export function createRoadmapService(
 
       // Filter test ideas by slugs (preferred) or names (backward compat)
       let resolvedTests: TestIdea[];
+      let filterMethod: string;
       if (
         opts.likedSlugs &&
         Array.isArray(opts.likedSlugs) &&
@@ -138,6 +712,7 @@ export function createRoadmapService(
         resolvedTests = testIdeas.filter((t) =>
           opts.likedSlugs!.includes(t.slug),
         );
+        filterMethod = "likedSlugs";
       } else if (
         opts.likedIdeaNames &&
         Array.isArray(opts.likedIdeaNames) &&
@@ -146,26 +721,28 @@ export function createRoadmapService(
         resolvedTests = testIdeas.filter((t) =>
           opts.likedIdeaNames!.includes(t.name),
         );
+        filterMethod = "likedIdeaNames";
       } else {
         resolvedTests = testIdeas;
+        filterMethod = "all (no filter)";
       }
+      console.log(
+        `[CRO:roadmap:fromAnalysis] Resolved ${resolvedTests.length}/${testIdeas.length} tests via ${filterMethod}: ` +
+          resolvedTests.map((t) => `"${t.slug ?? t.name}"`).join(", "),
+      );
 
-      // Re-fetch stored image URLs for context in roadmap generation
-      let imageParts: ImagePart[] = [];
-      if (storedImageUrls.length > 0) {
-        try {
-          const processedImages = await Promise.all(
-            storedImageUrls.map((url) => fetchImageAsBase64(url)),
-          );
-          imageParts = processedImages.map((img) => ({
-            inlineData: { mimeType: img.mimeType, data: img.data },
-          }));
-        } catch (imgErr) {
-          console.warn(
-            "Could not re-fetch stored image URLs for roadmap, continuing without images:",
-            imgErr,
-          );
-        }
+      // Always build text context for the parallel roadmap path (no images needed)
+      let observationsText: string;
+      if (storedObservations && Array.isArray(storedObservations) && storedObservations.length > 0) {
+        observationsText = formatObservationsAsText(storedObservations);
+        console.log(
+          `[CRO:roadmap:fromAnalysis] Built observationsText from ${storedObservations.length} stored batches (${observationsText.length} chars)`,
+        );
+      } else {
+        observationsText = buildAnalysisContextText(analysisResult);
+        console.log(
+          `[CRO:roadmap:fromAnalysis] Built observationsText from analysis result fallback (${observationsText.length} chars)`,
+        );
       }
 
       const objective =
@@ -180,13 +757,102 @@ export function createRoadmapService(
           : "Unknown");
       const monthlyTransactions = opts.monthlyTransactions ?? "Unknown";
 
-      return generateRoadmap({
-        selectedTests: resolvedTests,
-        imageParts,
-        objective,
-        trafficVolume,
-        monthlyTransactions,
-      });
+      // Prepare variation pipeline (can run in parallel with roadmap)
+      const variationPromise = (async (): Promise<readonly RoadmapVariation[]> => {
+        if (!storedRunId || storedSectionIndex.length === 0) {
+          console.log(
+            `[CRO:roadmap:fromAnalysis] Skipping variations — runId=${storedRunId ?? "none"}, ` +
+              `sectionIndex=${storedSectionIndex.length}`,
+          );
+          return [];
+        }
+
+        console.log(
+          `[CRO:roadmap:fromAnalysis] Starting variation pipeline (parallel) — ` +
+            `runId=${storedRunId}, sections=${storedSectionIndex.length}`,
+        );
+        const varStart = Date.now();
+        try {
+          const matches = matchTestsToSections(
+            resolvedTests,
+            storedSectionIndex,
+          );
+          console.log(
+            `[CRO:roadmap:variations] Section matching: ${matches.length} matches from ${resolvedTests.length} tests × ${storedSectionIndex.length} sections`,
+          );
+          for (const m of matches) {
+            console.log(
+              `[CRO:roadmap:variations]   "${m.testSlug}" → section="${m.sectionEntry.semanticSlug}" (score=${m.score})`,
+            );
+          }
+          if (matches.length === 0) return [];
+
+          const variations = await generateVariationsForMatches(
+            ai,
+            matches,
+            `roadmap-var-${Date.now()}`,
+            appUrl,
+          );
+          console.log(
+            `[CRO:roadmap:variations] Generated ${variations.length}/${matches.length} variations in ${Date.now() - varStart}ms`,
+          );
+          return variations;
+        } catch (err) {
+          console.error("[CRO:roadmap:variations] Variation generation pipeline failed:", err);
+          return [];
+        }
+      })();
+
+      // Run roadmap + variations in parallel
+      const [roadmapResult, variations] = await Promise.all([
+        generateRoadmap(
+          {
+            selectedTests: resolvedTests,
+            imageParts: [],
+            objective,
+            trafficVolume,
+            monthlyTransactions,
+          },
+          observationsText,
+          cachedInsights || cachedCompetitive
+            ? { insights: cachedInsights, competitive: cachedCompetitive }
+            : undefined,
+        ),
+        variationPromise,
+      ]);
+
+      // Merge variation URLs into decision tree nodes by matching slugified node name → testSlug
+      let enrichedResult = roadmapResult;
+      if (variations.length > 0) {
+        const slugToUrl = new Map(
+          variations.map((v) => [v.testSlug, v.variationUrl]),
+        );
+        const enrichedNodes = roadmapResult.decisionTree.nodes.map((node) => {
+          const nodeSlug = generateSlug(node.name);
+          const variationUrl = slugToUrl.get(nodeSlug);
+          if (variationUrl) {
+            console.log(
+              `[CRO:roadmap:merge] Node "${node.name}" (slug="${nodeSlug}") → ${variationUrl}`,
+            );
+          }
+          return variationUrl ? { ...node, variationUrl } : node;
+        });
+        const matched = enrichedNodes.filter((n) => n.variationUrl).length;
+        console.log(
+          `[CRO:roadmap:merge] Matched ${matched}/${enrichedNodes.length} nodes with variation URLs`,
+        );
+        enrichedResult = {
+          ...roadmapResult,
+          decisionTree: { ...roadmapResult.decisionTree, nodes: enrichedNodes },
+        };
+      }
+
+      console.log(
+        `[CRO:roadmap:fromAnalysis] Pipeline complete — totalTime=${Date.now() - pipelineStart}ms, ` +
+          `variations=${variations.length}`,
+      );
+
+      return { ...enrichedResult, variations };
     },
 
     save(roadmapData) {

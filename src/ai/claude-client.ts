@@ -234,19 +234,39 @@ export class ClaudeClient {
 }
 
 export function extractJson(text: string): string | null {
-  // Try the whole string first
   const trimmed = text.trim();
-  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-    return trimmed;
-  }
 
-  // Try to extract from markdown code block
+  // Try to extract from markdown code block first
   const codeBlockMatch = /```(?:json)?\s*\n?([\s\S]*?)\n?```/.exec(trimmed);
   if (codeBlockMatch?.[1]) {
     return codeBlockMatch[1].trim();
   }
 
-  // Try to find first { ... } or [ ... ]
+  // Find the first { or [ and match to its balanced closing counterpart.
+  // This handles cases where the model appends text after the JSON.
+  const startIdx = trimmed.search(/[{[]/);
+  if (startIdx === -1) return null;
+
+  const startChar = trimmed[startIdx]!;
+  const endChar = startChar === "{" ? "}" : "]";
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+
+  for (let i = startIdx; i < trimmed.length; i++) {
+    const ch = trimmed[i]!;
+    if (escape) { escape = false; continue; }
+    if (ch === "\\") { escape = true; continue; }
+    if (ch === '"') { inString = !inString; continue; }
+    if (inString) continue;
+    if (ch === startChar) depth++;
+    else if (ch === endChar) {
+      depth--;
+      if (depth === 0) return trimmed.slice(startIdx, i + 1);
+    }
+  }
+
+  // Fallback: greedy regex match (for malformed JSON)
   const jsonMatch = /(\{[\s\S]*\}|\[[\s\S]*\])/.exec(trimmed);
   return jsonMatch?.[1] ?? null;
 }

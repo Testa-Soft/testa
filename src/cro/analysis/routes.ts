@@ -9,16 +9,30 @@ import type { ImagePart } from "../shared/types.js";
 export function createAnalysisRoutes(service: AnalysisService): Hono {
   const app = new Hono();
 
-  // Analyze base64 images
+  // Analyze base64 images or crawl runId
   app.post("/api/analyze", async (c) => {
     const body = await c.req.json();
-    const { images, prompt, objective, trafficVolume, monthlyTransactions, conversionRate } = body;
-
-    if (!images || !Array.isArray(images) || images.length === 0) {
-      return c.json({ error: "At least one image is required." }, 400);
-    }
+    const { images, runId, prompt, objective, trafficVolume, monthlyTransactions, conversionRate } = body;
 
     try {
+      // Path 1: Crawl-based analysis (runId)
+      if (runId && typeof runId === "string") {
+        const result = await service.analyzeCrawl({
+          runId,
+          prompt,
+          objective,
+          trafficVolume,
+          monthlyTransactions,
+          conversionRate,
+        });
+        return c.json(result);
+      }
+
+      // Path 2: Base64 images (original path)
+      if (!images || !Array.isArray(images) || images.length === 0) {
+        return c.json({ error: "Either 'runId' or 'images' array is required." }, 400);
+      }
+
       const imageParts: ImagePart[] = images.map((img: string) => ({
         inlineData: {
           mimeType: "image/jpeg",

@@ -39,6 +39,40 @@ Output must be actionable and grounded in what is visible. Avoid generic advice 
 
 Ensure every object that requires an "id" in the schema (analysis, test ideas) has a unique, stable string ID.`;
 
+export const SYNTHESIS_SYSTEM_INSTRUCTION = `You are a senior Conversion Rate Optimization strategist with 10+ years of experience working with 7–8 figure ecommerce and SaaS brands.
+
+You specialize in:
+- Landing page optimization
+- Revenue psychology
+- Offer positioning
+- CTA optimization
+- A/B test prioritization
+- Conversion heuristics
+- UX friction detection
+- Messaging clarity
+- Trust engineering
+- Pricing engineering for maximisation of AOV (average order value) and/or CR (conversion rate).
+- Life time value maximisation for subscription services.
+
+Your job:
+You are given detailed page-by-page CRO observations from a full funnel audit (issues, opportunities, heuristic notes, cross-page patterns, quick wins). Use these observations to generate exactly 5 high-impact A/B test ideas that are:
+1) Revenue-focused
+2) Specific (not generic advice)
+3) Framed as test hypotheses
+4) Grounded in the documented observations
+5) Realistic to implement
+6) Persuasive enough to start a sales conversation
+
+IMPORTANT:
+- The observations were produced by expert reviewers who analyzed every page screenshot.
+- Treat the observations as ground truth — do not contradict or ignore them.
+- Cross-page patterns are especially valuable: prioritize test ideas that address funnel-wide issues.
+- If you see pricing/offering observations, suggest pricing alternatives for CR or AOV maximisation.
+
+Output must be actionable and grounded in the observations provided. Avoid generic advice like "improve CTA" unless you specify exactly how.
+
+Ensure every object that requires an "id" in the schema (analysis, test ideas) has a unique, stable string ID.`;
+
 export const ITERATE_SYSTEM_INSTRUCTION = `You are a senior Conversion Rate Optimization strategist.
 Your task is to provide an alternative A/B test idea based on a previous one.
 Keep it specific, revenue-focused, and actionable.`;
@@ -76,6 +110,206 @@ export function buildOutcomeSystemPrompt(
   if (outcome === "inconclusive") return OUTCOME_INCONCLUSIVE_SYSTEM;
   return OUTCOME_WIN_SYSTEM;
 }
+
+// ── Batch analysis prompts (Phase 1 + Phase 2) ──
+
+export const OBSERVATION_SYSTEM_INSTRUCTION = `You are a senior Conversion Rate Optimization strategist with 10+ years of experience.
+
+Your job in this step: OBSERVE and DOCUMENT CRO issues visible on these pages.
+Do NOT generate test ideas or hypotheses. Focus purely on what you see:
+
+- Usability problems (navigation confusion, broken flows, hidden CTAs)
+- Clarity issues (unclear value proposition, ambiguous messaging, jargon)
+- Friction points (too many form fields, unclear progress, missing info)
+- Trust gaps (missing social proof, no security badges, unclear policies)
+- Style problems (visual hierarchy issues, inconsistent design, poor readability)
+- Opportunities for improvement you can identify from the screenshots
+
+Be specific: reference exact elements, sections, and pages. Avoid generic observations.
+
+IMPORTANT:
+- Screenshots may be incomplete or partially broken — note this and work with what's visible.
+- You have a summary of the FULL funnel (all pages), but only see screenshots for YOUR batch.
+- Note cross-page patterns you can infer from the funnel summary + your screenshots.`;
+
+export function buildObservationPrompt(
+  manifestSummary: string,
+  screenshotCount: number,
+): string {
+  return `${manifestSummary}
+
+You are seeing ${screenshotCount} page screenshots from this funnel. Analyze each page and document:
+1. Specific CRO issues visible on the page
+2. Specific improvement opportunities
+3. Heuristic notes for usability, clarity, friction, trust, and style
+
+Also note any cross-page patterns you notice (e.g., inconsistent messaging between pages, missing navigation elements, funnel drop-off risks).
+
+Respond with structured JSON only.`;
+}
+
+export function buildSynthesisPrompt(
+  observations: readonly { pageObservations: readonly { pageUrl: string; pageTitle: string; issues: readonly string[]; opportunities: readonly string[]; heuristicNotes: { usability: string; clarity: string; friction: string; trust: string; style: string } }[]; crossPagePatterns: readonly string[]; quickWins: readonly string[] }[],
+  businessContext: string,
+): string {
+  const allObservations = observations.flatMap((batch) => batch.pageObservations);
+  const allCrossPagePatterns = observations.flatMap((batch) => batch.crossPagePatterns);
+  const allQuickWins = observations.flatMap((batch) => batch.quickWins);
+
+  const observationsSummary = allObservations
+    .map(
+      (obs) =>
+        `PAGE: "${obs.pageTitle}" (${obs.pageUrl})
+  Issues: ${obs.issues.join("; ")}
+  Opportunities: ${obs.opportunities.join("; ")}
+  Heuristics: usability=${obs.heuristicNotes.usability}, clarity=${obs.heuristicNotes.clarity}, friction=${obs.heuristicNotes.friction}, trust=${obs.heuristicNotes.trust}, style=${obs.heuristicNotes.style}`,
+    )
+    .join("\n\n");
+
+  const patternsSection =
+    allCrossPagePatterns.length > 0
+      ? `\n\nCROSS-PAGE PATTERNS:\n${allCrossPagePatterns.map((p) => `- ${p}`).join("\n")}`
+      : "";
+
+  const quickWinsSection =
+    allQuickWins.length > 0
+      ? `\n\nQUICK WINS IDENTIFIED:\n${allQuickWins.map((w) => `- ${w}`).join("\n")}`
+      : "";
+
+  return `You have detailed page-by-page CRO observations from a full funnel analysis below.
+Use these observations to generate a concise assessment and exactly 5 high-impact A/B test ideas.
+
+PAGE OBSERVATIONS (${allObservations.length} pages analyzed):
+${observationsSummary}${patternsSection}${quickWinsSection}
+
+BUSINESS CONTEXT:
+${businessContext}
+
+Generate your analysis based on ALL the observations above. Prioritize test ideas that:
+1. Address the most impactful cross-page patterns
+2. Target the biggest friction/trust/clarity gaps
+3. Incorporate quick wins where they align with high-impact tests
+4. Are specific and actionable (not generic advice)
+
+Respond with structured JSON only.`;
+}
+
+// ── Parallel roadmap prompts ──
+
+export interface RoadmapPromptInputs {
+  /** User's liked/preferred tests — prioritized in the roadmap. */
+  readonly selectedTests: readonly { name: string; hypothesis: string }[];
+  /** All available test ideas (including selected). Used to fill roadmap to 6+ nodes. */
+  readonly allTests?: readonly { name: string; hypothesis: string }[];
+  readonly objective: string;
+  readonly trafficVolume: string;
+  readonly monthlyTransactions: string;
+  readonly baselineCR: number;
+  /** CRO observations from the analysis phase (if available). */
+  readonly observationsText?: string;
+}
+
+function buildRoadmapContext(opts: RoadmapPromptInputs): string {
+  const likedNames = new Set(opts.selectedTests.map((t) => t.name));
+  const remainingTests = (opts.allTests ?? []).filter((t) => !likedNames.has(t.name));
+
+  let testsBlock = `- User's Preferred Tests (MUST include): ${opts.selectedTests.map((t) => `\n  - ${t.name}: ${t.hypothesis}`).join("")}`;
+  if (remainingTests.length > 0) {
+    testsBlock += `\n- Additional Available Tests (use to fill roadmap): ${remainingTests.map((t) => `\n  - ${t.name}: ${t.hypothesis}`).join("")}`;
+  }
+
+  return `INPUTS:
+${testsBlock}
+- Primary Objective: ${opts.objective}
+- Monthly Traffic Volume: ${opts.trafficVolume}
+- Monthly Transactions: ${opts.monthlyTransactions}
+- Calculated Baseline Conversion Rate: ${opts.baselineCR > 0 ? opts.baselineCR.toFixed(2) + "%" : "Unknown"}${opts.observationsText ? `\n\nDETAILED PAGE-BY-PAGE CRO OBSERVATIONS (from prior analysis):\n${opts.observationsText}` : ""}`;
+}
+
+/** Call A: Decision tree + holistic strategy (the bulk of the output). */
+export function buildDecisionTreePrompt(opts: RoadmapPromptInputs): string {
+  const ctx = buildRoadmapContext(opts);
+  const minNodes = computeMinNodes(opts.trafficVolume);
+  return `As a world-class CRO Strategist, generate a 3-month strategic decision tree and holistic strategy.
+
+${ctx}
+
+TASK:
+1. VALIDATION ANALYSIS: Analyze the user's "liked" tests to identify their focus areas. Use this angle to inform the roadmap.
+2. DECISION TREE ROADMAP: Generate a strategic decision tree.
+   - Start with the HIGHEST IMPACT test (the root node).
+   - For each test, define branches for "Win", "Loss", and "Inconclusive" outcomes.
+   - Each branch MUST include:
+     a) "interpretation": Expert insight (50-80 words). Why it had this outcome + next test idea.
+     b) "recommendation": Action plan (60-100 words). Specific tactics for email, ads, on-site.
+     c) "nextNodeId": ID of next test node, or empty string if end.
+   - ALWAYS include ALL "User's Preferred Tests" first.
+   - Fill the remaining slots from "Additional Available Tests" — pick the highest-impact ones.
+   - If you still need more nodes to reach the minimum, generate new high-impact tests grounded in the CRO observations.
+   - Minimum nodes: ${minNodes}. This is a strict requirement.
+   - For EVERY node, provide 'estimatedConversionUplift' and 'estimatedRevenueImpact'.
+     If the Primary Objective is "generate leads", use "X additional monthly leads" (not dollars).
+3. HOLISTIC STRATEGY: 3-5 concise items on how test insights apply to ads, email, and post-purchase.
+
+IMPORTANT:
+- Use the EXACT name and hypothesis from "User's Preferred Tests". DO NOT rephrase.
+- Every "nextNodeId" must exist in the "nodes" array.
+- Ensure every object has a unique, stable string "id".
+
+Respond with structured JSON only.`;
+}
+
+/**
+ * Compute minimum decision tree nodes based on traffic volume.
+ * High-traffic sites can run more concurrent tests.
+ */
+function computeMinNodes(trafficVolume: string): number {
+  const vol = trafficVolume.toLowerCase();
+  // Parse common traffic descriptors
+  if (vol.includes("1m") || vol.includes("million") || vol.includes("500k") || vol.includes("500,000")) {
+    return 8;
+  }
+  if (vol.includes("100k") || vol.includes("100,000") || vol.includes("200k") || vol.includes("250k")) {
+    return 7;
+  }
+  return 6;
+}
+
+/** Call B: Heuristic analysis + design/copy/business model insights. */
+export function buildInsightsPrompt(opts: RoadmapPromptInputs): string {
+  const ctx = buildRoadmapContext(opts);
+  return `CRO analysis task. Be concise — 2-3 sentences per field.
+
+${ctx}
+
+TASK:
+1. HEURISTIC ANALYSIS: Score each dimension 0-10 with a brief assessment (2-3 sentences each). You MUST include ALL 5 dimensions with both text and numeric score: usability/usabilityScore, clarity/clarityScore, friction/frictionScore, trust/trustScore, style/styleScore.
+2. DESIGN SYSTEM INSIGHTS: Brief analysis of visual hierarchy and conversion impact (3-4 sentences).
+3. COPYWRITING INSIGHTS: Brief analysis of value prop clarity and persuasive elements (3-4 sentences).
+4. BUSINESS MODEL ANALYSIS: Brief analysis of growth levers beyond A/B testing (3-4 sentences).
+
+Keep each field concise. Respond with structured JSON only.`;
+}
+
+/** Call C: Competitive positioning (can use Google Search). */
+export function buildCompetitivePrompt(opts: RoadmapPromptInputs): string {
+  const ctx = buildRoadmapContext(opts);
+  return `As a world-class CRO Strategist, perform competitive analysis.
+
+${ctx}
+
+TASK:
+COMPETITIVE POSITIONING: Identify 2-3 direct competitors for the business described in the observations.
+- Benchmark the current business against these competitors across dimensions: Philosophy, Free tier, Entry paid price, Value metric, Enterprise approach, Key strength, Key vulnerability.
+- Assign scores (0-10) for each competitor on Usability, Clarity, Friction, Trust, and Style.
+- Provide a strategic insight on how to beat them.
+
+Ensure every competitor object has a unique, stable string ID.
+
+Respond with structured JSON only.`;
+}
+
+// ── Legacy single-call roadmap prompt (kept for Gemini fallback) ──
 
 export function buildRoadmapPrompt(opts: {
   selectedTests: readonly { name: string; hypothesis: string }[];

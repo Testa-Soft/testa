@@ -38,6 +38,15 @@ export interface CrawlSessionStats {
  * safety ceiling of `maxStatesPerUrl` distinct hashes per URL guards
  * against pathological infinite-DOM-mutation pages.
  */
+/** Options for CrawlSession constructor (3rd parameter). */
+export interface CrawlSessionOptions {
+  /**
+   * Optional callback fired after each page is added via `addPage()`.
+   * Invoked fire-and-forget — errors are logged but never thrown.
+   */
+  readonly onPageCaptured?: (page: RawPageRecord) => void | Promise<void>;
+}
+
 export class CrawlSession {
   readonly maxStatesPerUrl: number;
   readonly maxPages: number;
@@ -53,13 +62,16 @@ export class CrawlSession {
   private readonly collectedPages: RawPageRecord[] = [];
   private pageSeq = 0;
   private terminalCount = 0;
+  private readonly onPageCaptured?: (page: RawPageRecord) => void | Promise<void>;
 
   constructor(
     maxStatesPerUrl = MAX_STATES_PER_URL,
     maxPages = DEFAULT_MAX_PAGES,
+    options?: CrawlSessionOptions,
   ) {
     this.maxStatesPerUrl = maxStatesPerUrl;
     this.maxPages = maxPages;
+    this.onPageCaptured = options?.onPageCaptured;
   }
 
   hasSeenHash(hash: string): boolean {
@@ -155,6 +167,18 @@ export class CrawlSession {
     this.collectedPages.push(page);
     if (page.isTerminal) {
       this.terminalCount += 1;
+    }
+
+    // Fire-and-forget: callback errors are logged but never thrown
+    if (this.onPageCaptured) {
+      Promise.resolve()
+        .then(() => this.onPageCaptured!(page))
+        .catch((err) => {
+          console.warn(
+            `[CrawlSession] onPageCaptured callback error for page ${page.seq}:`,
+            err instanceof Error ? err.message : err,
+          );
+        });
     }
   }
 

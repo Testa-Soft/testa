@@ -111,6 +111,10 @@ export const analysisRepo = {
     db.prepare("INSERT INTO analyses (id, data) VALUES (?, ?)").run(id, data);
   },
 
+  update(db: Database.Database, id: string, data: string): void {
+    db.prepare("UPDATE analyses SET data = ? WHERE id = ?").run(data, id);
+  },
+
   getById(db: Database.Database, id: string): string | null {
     const row = db
       .prepare("SELECT data FROM analyses WHERE id = ?")

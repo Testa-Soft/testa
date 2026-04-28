@@ -3,7 +3,7 @@
  */
 
 import type { GoogleGenAI } from "@google/genai";
-import { withRetry, ThinkingLevel } from "../shared/gemini.js";
+import { withRetry } from "../shared/gemini.js";
 import {
   buildOutcomeSystemPrompt,
   buildOutcomeUserPrompt,
@@ -29,13 +29,13 @@ export function createOutcomeService(ai: GoogleGenAI): OutcomeService {
       );
 
       console.log(
-        ">>> STARTING AI OUTCOME ANALYSIS with model: gemini-3.1-flash-lite-preview",
+        ">>> STARTING AI OUTCOME ANALYSIS with model: gemini-2.5-flash",
       );
       const startTime = Date.now();
 
       const response = await withRetry(() =>
         ai.models.generateContent({
-          model: "gemini-3.1-flash-lite-preview",
+          model: "gemini-2.5-flash",
           contents: [
             {
               parts: [...(images as ImagePart[]), { text: userPrompt }],
@@ -43,7 +43,6 @@ export function createOutcomeService(ai: GoogleGenAI): OutcomeService {
           ],
           config: {
             systemInstruction: systemPrompt,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           },
         }),
       );
