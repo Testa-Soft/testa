@@ -25,8 +25,11 @@ import { createIterateRoutes } from "./iterate/routes.js";
 import { createOutcomeRoutes } from "./outcome/routes.js";
 import { createQuizRoutes } from "./quiz/routes.js";
 import { createAuditRoutes } from "./audit/routes.js";
+import { createCroServiceRoutes } from "./services/routes.js";
+import { CroServices } from "./services.js";
 import { AuditOrchestrator } from "./orchestrator.js";
 import { ClaudeClient } from "../ai/claude-client.js";
+import { createCrawlerLogger } from "../logger.js";
 import type { CroConfig, CroProvider } from "./shared/types.js";
 
 export function createCroRoutes(config: CroConfig): Hono {
@@ -70,6 +73,7 @@ export function createCroRoutes(config: CroConfig): Hono {
         claude: new ClaudeClient({
           model: process.env["FUNNEL_CRAWL_MODEL"] ?? "claude-haiku-4-5-20251001",
         }),
+        logger: createCrawlerLogger("audit"),
       })
     : undefined;
 
@@ -114,6 +118,7 @@ export function createCroRoutes(config: CroConfig): Hono {
   app.use("/api/quiz/*", auth);
   app.use("/api/audit", auth);
   app.use("/api/audit/*", auth);
+  app.use("/api/cro/*", auth);
 
   // Mount all domain routes
   app.route("/", analysisRoutes);
@@ -127,6 +132,13 @@ export function createCroRoutes(config: CroConfig): Hono {
   if (orchestrator) {
     const auditRoutes = createAuditRoutes(orchestrator, db, appUrl);
     app.route("/", auditRoutes);
+  }
+
+  // Mount granular CRO service routes (requires Anthropic for synthesize)
+  if (anthropic) {
+    const croServices = new CroServices({ gemini: ai, anthropic });
+    const serviceRoutes = createCroServiceRoutes(croServices);
+    app.route("/", serviceRoutes);
   }
 
   return app;

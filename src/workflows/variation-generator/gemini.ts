@@ -25,18 +25,23 @@ export async function generateVariation(
   base64: string,
   mimeType: string,
   hypothesis: string,
+  businessContext?: string,
 ): Promise<VariationResult> {
   let attempts = 0;
 
   while (true) {
     try {
+      const contextPreamble = businessContext
+        ? `You are redesigning a section of a website for: ${businessContext}\n\n`
+        : "";
+
       const response = await client.models.generateContent({
         model,
         contents: {
           parts: [
             { inlineData: { data: base64, mimeType } },
             {
-              text: `Generate an A/B test variation of this website screenshot based on this hypothesis: "${hypothesis}". The output should be a high-quality visual representation of the changes. Focus on making the changes look professional and integrated into the existing design.`,
+              text: `${contextPreamble}Generate an A/B test variation of this website screenshot based on this hypothesis: "${hypothesis}". The output should be a high-quality visual representation of the changes. Focus on making the changes look professional and integrated into the existing design.`,
             },
           ],
         },

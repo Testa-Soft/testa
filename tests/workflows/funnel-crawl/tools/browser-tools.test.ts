@@ -76,6 +76,7 @@ function mockPage(overrides: Partial<Page> = {}): Page {
     goto: vi.fn().mockResolvedValue(null),
     screenshot: vi.fn().mockResolvedValue(Buffer.from("fake-jpeg")),
     evaluate: vi.fn().mockResolvedValue(null),
+    waitForSelector: vi.fn().mockResolvedValue(null),
     ...overrides,
   } as unknown as Page;
 }

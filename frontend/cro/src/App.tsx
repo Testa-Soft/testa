@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Upload, Zap, Target, BarChart3, Loader2, AlertCircle, ThumbsUp, ThumbsDown, RefreshCw, Share2, Copy, GitBranch, ArrowRight, ArrowLeft, ChevronDown, Trophy, Search, Sparkles, CheckCircle, RotateCcw } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Globe, Zap, Target, BarChart3, Loader2, AlertCircle, ThumbsUp, ThumbsDown, RefreshCw, Share2, Copy, GitBranch, ArrowRight, ArrowLeft, ChevronDown, Trophy, Search, Sparkles, CheckCircle, RotateCcw, Upload, Image as ImageIcon, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import Markdown from 'react-markdown';
 import {
@@ -33,6 +33,8 @@ function Badge({ children, variant = 'neutral' }: { children: React.ReactNode, v
 }
 
 interface ABTestIdea {
+  id?: string;
+  slug?: string;
   name: string;
   hypothesis: string;
   impact: 'High' | 'Medium' | 'Low';
@@ -112,12 +114,111 @@ interface RoadmapResult {
   };
 }
 
+type InputMode = 'crawl' | 'upload';
+type CrawlStep = 'idle' | 'crawling' | 'analyzing' | 'synthesizing';
+
+const CRAWL_STEP_LABELS: Record<CrawlStep, string> = {
+  idle: '',
+  crawling: 'Crawling website... this may take a few minutes',
+  analyzing: 'Analyzing screenshots...',
+  synthesizing: 'Generating test ideas...',
+};
+
+const MAX_UPLOAD_IMAGES = 40;
+const MAX_IMAGE_DIMENSION = 1568;
+
+/** Resize image to fit within max dimensions while preserving aspect ratio */
+function resizeImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = reject;
+    reader.onload = () => {
+      const img = new window.Image();
+      img.onerror = reject;
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION) {
+          const ratio = Math.min(MAX_IMAGE_DIMENSION / width, MAX_IMAGE_DIMENSION / height);
+          width = Math.round(width * ratio);
+          height = Math.round(height * ratio);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d')!;
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
+      };
+      img.src = reader.result as string;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+/** Map backend task names to human-readable step labels */
+const TASK_TO_STEP: Record<string, CrawlStep> = {
+  crawl: 'crawling',
+  'visual-analysis': 'analyzing',
+  classification: 'analyzing',
+  manifest: 'analyzing',
+  'competitive-researcher': 'analyzing',
+  'insights-aggregator': 'analyzing',
+  'test-synthesizer': 'synthesizing',
+};
+
+/** Poll a URL until a predicate is satisfied. Returns the final JSON response. */
+async function pollUntil<T>(
+  url: string,
+  isDone: (data: T) => boolean,
+  onTick?: (data: T) => void,
+  intervalMs = 3000,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const tick = async () => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) {
+          clearInterval(handle);
+          reject(new Error(`Poll failed (${res.status})`));
+          return;
+        }
+        const data = (await res.json()) as T;
+        onTick?.(data);
+        if (isDone(data)) {
+          clearInterval(handle);
+          resolve(data);
+        }
+      } catch (err) {
+        clearInterval(handle);
+        reject(err);
+      }
+    };
+    const handle = setInterval(tick, intervalMs);
+    // Fire immediately, then repeat
+    tick();
+  });
+}
+
 export default function App() {
-  const [images, setImages] = useState<string[]>([]);
+  // Input mode
+  const [inputMode, setInputMode] = useState<InputMode>('crawl');
+
+  // Crawl mode state
+  const [crawlUrl, setCrawlUrl] = useState<string>("");
   const [objective, setObjective] = useState<string>("");
   const [trafficVolume, setTrafficVolume] = useState<string>("");
   const [monthlyTransactions, setMonthlyTransactions] = useState<string>("");
+  const [auditId, setAuditId] = useState<string | null>(null);
+
+  // Upload mode state
+  const [uploadImages, setUploadImages] = useState<string[]>([]);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Shared state
+  const [images, setImages] = useState<string[]>([]); // base64 screenshots for roadmap/iterate
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [crawlStep, setCrawlStep] = useState<CrawlStep>('idle');
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<Record<number, number>>({});
@@ -188,60 +289,6 @@ export default function App() {
       setIsExperimentsOpen(false);
     }
   }, [roadmap]);
-
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    if (files.length === 0) return;
-
-    const remainingSlots = 40 - images.length;
-    const filesToProcess = files.slice(0, remainingSlots);
-
-    if (files.length > remainingSlots) {
-      setError(`Maximum 40 images allowed. Only the first ${remainingSlots} selected images will be added.`);
-    }
-
-    filesToProcess.forEach(file => {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          let width = img.width;
-          let height = img.height;
-
-          const MAX_DIM = 1200;
-          if (width > height) {
-            if (width > MAX_DIM) {
-              height *= MAX_DIM / width;
-              width = MAX_DIM;
-            }
-          } else {
-            if (height > MAX_DIM) {
-              width *= MAX_DIM / height;
-              height = MAX_DIM;
-            }
-          }
-
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          ctx?.drawImage(img, 0, 0, width, height);
-
-          const resizedImage = canvas.toDataURL('image/jpeg', 0.8);
-          setImages(prev => [...prev, resizedImage]);
-          setResult(null);
-          setFeedback({});
-        };
-        img.src = reader.result as string;
-      };
-      reader.readAsDataURL(file);
-    });
-  };
-
-  const removeImage = (idx: number) => {
-    setImages(prev => prev.filter((_, i) => i !== idx));
-    setResult(null);
-  };
 
   const handleFeedback = async (idx: number, vote: number, test: ABTestIdea) => {
     const currentVote = feedback[idx] || 0;
@@ -344,46 +391,204 @@ export default function App() {
     }
   };
 
-  const analyzeScreenshot = async () => {
-    if (images.length === 0) return;
+  // ── Crawl mode pipeline (uses background audit API with polling) ──
+  const crawlAndAnalyze = async () => {
+    if (!crawlUrl.trim()) return;
 
     setIsAnalyzing(true);
     setError(null);
     setRoadmap(null);
+    setResult(null);
+    setFeedback({});
+    setImages([]);
+    setAuditId(null);
 
     try {
-      const response = await fetch('/api/analyze', {
+      // Step 1: Kick off background audit (returns 202 immediately)
+      setCrawlStep('crawling');
+      const auditRes = await fetch('/api/audit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          startUrl: crawlUrl,
+          maxPages: 10,
+          name: objective || crawlUrl,
+          objective,
+          trafficVolume,
+          monthlyTransactions,
+        }),
+      });
+
+      if (!auditRes.ok) {
+        const err = await auditRes.json().catch(() => ({ error: 'Failed to start audit' }));
+        throw new Error(err.error || `Failed to start audit (${auditRes.status})`);
+      }
+
+      const { auditId: newAuditId } = await auditRes.json();
+      setAuditId(newAuditId);
+
+      // Step 2: Poll audit status + tasks for progress
+      interface AuditPollResponse {
+        auditId: string;
+        status: string;
+        step?: string;
+        result?: AnalysisResult;
+        error?: string;
+      }
+      interface TaskEntry {
+        name: string;
+        status: string;
+      }
+      interface TasksPollResponse {
+        tasks: TaskEntry[];
+      }
+
+      const auditResult = await pollUntil<AuditPollResponse>(
+        `/api/audit/${newAuditId}`,
+        (data) => data.status === 'complete' || data.status === 'failed',
+        // On each tick, also poll tasks for granular progress
+        async () => {
+          try {
+            const tasksRes = await fetch(`/api/jobs/${newAuditId}/tasks`);
+            if (tasksRes.ok) {
+              const tasksData = (await tasksRes.json()) as TasksPollResponse;
+              const tasks = tasksData.tasks || [];
+              // Find the most advanced running task to determine the step
+              let latestStep: CrawlStep = 'crawling';
+              for (const task of tasks) {
+                const mappedStep = TASK_TO_STEP[task.name];
+                if (mappedStep && (task.status === 'running' || task.status === 'complete')) {
+                  // Steps advance: crawling → analyzing → synthesizing
+                  if (mappedStep === 'synthesizing') latestStep = 'synthesizing';
+                  else if (mappedStep === 'analyzing' && latestStep !== 'synthesizing') latestStep = 'analyzing';
+                }
+              }
+              setCrawlStep(latestStep);
+            }
+          } catch {
+            // Task polling is best-effort for progress display
+          }
+        },
+      );
+
+      if (auditResult.status === 'failed') {
+        throw new Error(auditResult.error || 'Audit failed');
+      }
+
+      // Step 3: Set the result
+      const analysisResult = auditResult.result!;
+      setResult(analysisResult);
+      if (analysisResult.shareUrl) {
+        setShareUrl(analysisResult.shareUrl);
+      }
+    } catch (err: unknown) {
+      console.error("Crawl & analyze failed:", err);
+      setError(err instanceof Error ? err.message : "Failed to analyze the website. Please try again.");
+    } finally {
+      setCrawlStep('idle');
+      setIsAnalyzing(false);
+    }
+  };
+
+  // ── Upload mode pipeline ──
+  const analyzeUploads = async () => {
+    if (uploadImages.length === 0) return;
+
+    setIsAnalyzing(true);
+    setError(null);
+    setRoadmap(null);
+    setResult(null);
+    setFeedback({});
+    setImages(uploadImages);
+
+    try {
+      setCrawlStep('analyzing');
+      const rawImages = uploadImages.map(b64 => b64.replace(/^data:image\/\w+;base64,/, ''));
+
+      const response = await fetch('/api/cro/analyze-batch', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Accept': 'application/json',
           'X-API-Key': 'cro-secret-123',
         },
-        body: JSON.stringify({ images, objective, trafficVolume, monthlyTransactions }),
+        body: JSON.stringify({
+          pages: rawImages.map((b64, i) => ({
+            url: `upload-${i + 1}`,
+            title: `Screenshot ${i + 1}`,
+            pageType: 'landing',
+            screenshotBase64: b64,
+          })),
+        }),
       });
 
-      const responseText = await response.text();
-      let data;
-      try {
-        data = JSON.parse(responseText);
-      } catch {
-        throw new Error(`Invalid server response: ${responseText.substring(0, 100)}`);
-      }
-
       if (!response.ok) {
-        throw new Error(data.error || 'Failed to analyze');
+        const err = await response.json().catch(() => ({ error: 'Analysis failed' }));
+        throw new Error(err.error || 'Failed to analyze screenshots');
       }
 
-      setResult(data as AnalysisResult);
-      if (data.shareUrl) {
-        setShareUrl(data.shareUrl);
+      const analyzeData = await response.json();
+      const observations = analyzeData.observations;
+
+      setCrawlStep('synthesizing');
+      const businessContext = [
+        objective && `Objective: ${objective}`,
+        trafficVolume && `Monthly traffic: ${trafficVolume}`,
+        monthlyTransactions && `Monthly transactions: ${monthlyTransactions}`,
+      ].filter(Boolean).join('. ') || 'General website optimization';
+
+      const synthesizeRes = await fetch('/api/cro/synthesize', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-API-Key': 'cro-secret-123',
+        },
+        body: JSON.stringify({
+          observations,
+          businessContext,
+        }),
+      });
+
+      if (!synthesizeRes.ok) {
+        const err = await synthesizeRes.json().catch(() => ({ error: 'Synthesis failed' }));
+        throw new Error(err.error || 'Failed to synthesize test ideas');
+      }
+
+      const synthesizeData = await synthesizeRes.json();
+      setResult(synthesizeData.analysis as AnalysisResult);
+      if (synthesizeData.analysis.shareUrl) {
+        setShareUrl(synthesizeData.analysis.shareUrl);
       }
     } catch (err: unknown) {
-      console.error("Analysis failed:", err);
-      setError(err instanceof Error ? err.message : "Failed to analyze the screenshot. Please try again.");
+      console.error("Upload analysis failed:", err);
+      setError(err instanceof Error ? err.message : "Failed to analyze screenshots. Please try again.");
     } finally {
+      setCrawlStep('idle');
       setIsAnalyzing(false);
     }
+  };
+
+  // ── File upload handlers ──
+  const handleFiles = useCallback(async (files: FileList | File[]) => {
+    const imageFiles = Array.from(files).filter(f => f.type.startsWith('image/'));
+    const remaining = MAX_UPLOAD_IMAGES - uploadImages.length;
+    const toProcess = imageFiles.slice(0, remaining);
+
+    if (toProcess.length === 0) return;
+
+    const resized = await Promise.all(toProcess.map(resizeImage));
+    setUploadImages(prev => [...prev, ...resized]);
+  }, [uploadImages.length]);
+
+  const handleDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    if (e.dataTransfer.files.length > 0) {
+      handleFiles(e.dataTransfer.files);
+    }
+  }, [handleFiles]);
+
+  const removeImage = (idx: number) => {
+    setUploadImages(prev => prev.filter((_, i) => i !== idx));
   };
 
   const [isTestingConnection, setIsTestingConnection] = useState(false);
@@ -418,29 +623,74 @@ export default function App() {
     setActiveNodeId(null);
 
     try {
-      const response = await fetch('/api/generate-roadmap', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-          'X-API-Key': 'cro-secret-123',
-        },
-        body: JSON.stringify({ selectedTests, objective, trafficVolume, monthlyTransactions, images }),
-      });
+      let roadmapData: RoadmapResult;
 
-      const responseText = await response.text();
-      let data;
-      try {
-        data = JSON.parse(responseText);
-      } catch {
-        throw new Error(`Invalid server response (${response.status}): ${responseText.substring(0, 150)}...`);
+      if (auditId) {
+        // ── Crawl mode: use audit roadmap API (background job + polling) ──
+        const likedSlugs = selectedTests.map(t => t.slug || t.id || t.name);
+
+        const startRes = await fetch(`/api/audit/${auditId}/roadmap`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            likedSlugs,
+            objective,
+            trafficVolume,
+            monthlyTransactions,
+          }),
+        });
+
+        if (!startRes.ok) {
+          const err = await startRes.json().catch(() => ({ error: 'Failed to start roadmap' }));
+          throw new Error(err.error || `Failed to start roadmap (${startRes.status})`);
+        }
+
+        const { roadmapId } = await startRes.json();
+
+        interface RoadmapPollResponse {
+          roadmapId: string;
+          status: string;
+          result?: RoadmapResult;
+          error?: string;
+        }
+
+        const pollResult = await pollUntil<RoadmapPollResponse>(
+          `/api/audit/${auditId}/roadmap/${roadmapId}`,
+          (data) => data.status === 'complete' || data.status === 'failed',
+        );
+
+        if (pollResult.status === 'failed') {
+          throw new Error(pollResult.error || 'Roadmap generation failed');
+        }
+
+        roadmapData = pollResult.result!;
+      } else {
+        // ── Upload mode: use direct roadmap endpoint ──
+        const response = await fetch('/api/generate-roadmap', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'X-API-Key': 'cro-secret-123',
+          },
+          body: JSON.stringify({ selectedTests, objective, trafficVolume, monthlyTransactions, images }),
+        });
+
+        const responseText = await response.text();
+        let data;
+        try {
+          data = JSON.parse(responseText);
+        } catch {
+          throw new Error(`Invalid server response (${response.status}): ${responseText.substring(0, 150)}...`);
+        }
+
+        if (!response.ok) {
+          throw new Error(data.error || 'Failed to generate roadmap');
+        }
+
+        roadmapData = data as RoadmapResult;
       }
 
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to generate roadmap');
-      }
-
-      const roadmapData = data as RoadmapResult;
       roadmapData.decisionTree.nodes.forEach(node => {
         const original = selectedTests.find(t => t.name === node.name);
         if (original) {
@@ -460,6 +710,23 @@ export default function App() {
     }
   };
 
+  const resetAll = () => {
+    setResult(null);
+    setCrawlUrl("");
+    setAuditId(null);
+    setUploadImages([]);
+    setImages([]);
+    setObjective("");
+    setTrafficVolume("");
+    setMonthlyTransactions("");
+    setFeedback({});
+    setRoadmap(null);
+    setIsSharedView(false);
+    setShareUrl(null);
+    setError(null);
+    window.history.pushState({}, '', window.location.pathname);
+  };
+
   const selectedCount = result ? result.testIdeas.filter((_, idx) => feedback[idx] === 1).length : 0;
 
   return (
@@ -477,16 +744,7 @@ export default function App() {
           <div className="flex items-center gap-4">
             {isSharedView && (
               <button
-                onClick={() => {
-                  setResult(null);
-                  setImages([]);
-                  setObjective("");
-                  setTrafficVolume("");
-                  setFeedback({});
-                  setRoadmap(null);
-                  setIsSharedView(false);
-                  window.history.pushState({}, '', window.location.pathname);
-                }}
+                onClick={resetAll}
                 className="px-5 py-2.5 text-sm font-bold text-white bg-navy-950 hover:bg-navy-900 rounded-full transition-all flex items-center gap-2 shadow-lg shadow-navy-950/10"
               >
                 <Zap className="w-4 h-4" />
@@ -507,7 +765,7 @@ export default function App() {
 
       <main className="max-w-7xl mx-auto px-6 py-20 space-y-24">
         <div className={cn("grid gap-16 items-start", isSharedView ? "max-w-4xl mx-auto" : "lg:grid-cols-2")}>
-          {/* Left Column: Upload & Preview */}
+          {/* Left Column: Input */}
           {!isSharedView && (
             <section className="space-y-12 sticky top-32">
               <div className="space-y-6">
@@ -517,129 +775,289 @@ export default function App() {
                   Transform Business
                 </h2>
                 <p className="text-xl text-slate-500 max-w-md leading-relaxed">
-                  Upload funnel screenshots and let our CRO engine generate the most impactful a/b tests
+                  {inputMode === 'crawl'
+                    ? 'Enter a URL and our AI will crawl your funnel, analyze every page, and generate impactful A/B tests'
+                    : 'Drag & drop screenshots for instant CRO analysis and test ideas'}
                 </p>
               </div>
 
-              <div className="space-y-6">
-                <div className="grid gap-6">
-                  <div className="space-y-3">
-                    <label htmlFor="objective" className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 ml-1">
-                      Primary Objective
-                    </label>
-                    <textarea
-                      id="objective"
-                      placeholder="e.g. Increase AOV, reduce cart abandonment..."
-                      className="w-full bg-white border border-slate-200 rounded-3xl p-5 text-base focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-500 transition-all outline-none resize-none h-28 shadow-sm"
-                      value={objective}
-                      onChange={(e) => setObjective(e.target.value)}
-                    />
-                  </div>
-                  <div className="space-y-3">
-                    <label htmlFor="traffic" className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 ml-1">
-                      Monthly Traffic
-                    </label>
-                    <div className="relative">
-                      <select
-                        id="traffic"
-                        className="w-full bg-white border border-slate-200 rounded-3xl p-5 text-base focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-500 transition-all outline-none h-16 appearance-none shadow-sm cursor-pointer"
-                        value={trafficVolume}
-                        onChange={(e) => setTrafficVolume(e.target.value)}
-                      >
-                        <option value="">Select volume...</option>
-                        <option value="< 10k">Less than 10,000</option>
-                        <option value="10k - 50k">10,000 - 50,000</option>
-                        <option value="50k - 200k">50,000 - 200,000</option>
-                        <option value="200k - 1M">200,000 - 1,000,000</option>
-                        <option value="1M+">Over 1,000,000</option>
-                      </select>
-                      <ChevronDown className="absolute right-5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 pointer-events-none" />
-                    </div>
-                  </div>
-                  <div className="space-y-3">
-                    <label htmlFor="transactions" className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 ml-1">
-                      Monthly Transactions
-                    </label>
-                    <div className="relative">
-                      <select
-                        id="transactions"
-                        className="w-full bg-white border border-slate-200 rounded-3xl p-5 text-base focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-500 transition-all outline-none h-16 appearance-none shadow-sm cursor-pointer"
-                        value={monthlyTransactions}
-                        onChange={(e) => setMonthlyTransactions(e.target.value)}
-                      >
-                        <option value="">Select transactions...</option>
-                        <option value="< 100">Less than 100</option>
-                        <option value="100 - 500">100 - 500</option>
-                        <option value="500 - 2k">500 - 2,000</option>
-                        <option value="2k - 10k">2,000 - 10,000</option>
-                        <option value="10k+">Over 10,000</option>
-                      </select>
-                      <ChevronDown className="absolute right-5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 pointer-events-none" />
-                    </div>
-                  </div>
-                </div>
+              {/* Mode Toggle */}
+              <div className="flex bg-slate-100 rounded-2xl p-1.5">
+                <button
+                  onClick={() => setInputMode('crawl')}
+                  className={cn(
+                    "flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-bold transition-all",
+                    inputMode === 'crawl'
+                      ? "bg-white text-navy-950 shadow-sm"
+                      : "text-slate-500 hover:text-slate-700"
+                  )}
+                >
+                  <Globe className="w-4 h-4" />
+                  Crawl URL
+                </button>
+                <button
+                  onClick={() => setInputMode('upload')}
+                  className={cn(
+                    "flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-bold transition-all",
+                    inputMode === 'upload'
+                      ? "bg-white text-navy-950 shadow-sm"
+                      : "text-slate-500 hover:text-slate-700"
+                  )}
+                >
+                  <Upload className="w-4 h-4" />
+                  Upload Screenshots
+                </button>
               </div>
 
-              <div
-                className={cn(
-                  "relative group border-2 border-dashed rounded-4xl transition-all duration-500 overflow-hidden bg-white shadow-sm",
-                  images.length > 0 ? "border-indigo-200" : "border-slate-200 hover:border-indigo-400 hover:shadow-xl hover:shadow-indigo-500/5"
-                )}
-              >
-                <label className={cn(
-                  "flex flex-col items-center justify-center cursor-pointer transition-all",
-                  images.length > 0 ? "py-10 border-b border-dashed border-indigo-100" : "py-32"
-                )}>
-                  <div className="bg-indigo-50 p-5 rounded-full mb-5 group-hover:scale-110 transition-transform duration-500">
-                    <Upload className="w-8 h-8 text-indigo-600" />
-                  </div>
-                  <span className="text-xl font-bold text-navy-950">
-                    {images.length > 0 ? "Add more screenshots" : "Drop your screenshots here"}
-                  </span>
-                  <span className="text-sm text-slate-400 mt-2 font-medium">
-                    {images.length}/40 images uploaded
-                  </span>
-                  <input type="file" className="hidden" onChange={handleImageUpload} accept="image/*" multiple />
-                </label>
-
-                {images.length > 0 && (
-                  <div className="p-8 grid grid-cols-2 sm:grid-cols-3 gap-4 max-h-[400px] overflow-y-auto bg-slate-50/50">
-                    {images.map((img, idx) => (
-                      <div key={idx} className="relative aspect-video rounded-2xl overflow-hidden border border-slate-200 group/img shadow-sm">
-                        <img src={img} alt={`Upload ${idx + 1}`} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                        <button
-                          onClick={() => removeImage(idx)}
-                          className="absolute top-2 right-2 bg-white/90 hover:bg-red-500 hover:text-white text-slate-900 p-2 rounded-full backdrop-blur-md transition-all opacity-0 group-hover/img:opacity-100 shadow-lg"
-                        >
-                          <Zap className="w-3 h-3 rotate-45" />
-                        </button>
+              <AnimatePresence mode="wait">
+                {inputMode === 'crawl' ? (
+                  <motion.div
+                    key="crawl-form"
+                    initial={{ opacity: 0, x: -20 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: 20 }}
+                    className="space-y-6"
+                  >
+                    <div className="grid gap-6">
+                      {/* URL Input */}
+                      <div className="space-y-3">
+                        <label htmlFor="crawl-url" className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 ml-1">
+                          Website URL
+                        </label>
+                        <div className="relative">
+                          <div className="absolute left-5 top-1/2 -translate-y-1/2">
+                            <Globe className="w-5 h-5 text-slate-400" />
+                          </div>
+                          <input
+                            id="crawl-url"
+                            type="url"
+                            placeholder="https://example.com"
+                            className="w-full bg-white border border-slate-200 rounded-3xl pl-14 pr-5 py-5 text-base focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-500 transition-all outline-none shadow-sm"
+                            value={crawlUrl}
+                            onChange={(e) => setCrawlUrl(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !isAnalyzing && crawlUrl.trim()) {
+                                crawlAndAnalyze();
+                              }
+                            }}
+                          />
+                        </div>
                       </div>
-                    ))}
-                  </div>
-                )}
-              </div>
 
-              {images.length > 0 && !result && (
+                      <div className="space-y-3">
+                        <label htmlFor="objective" className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 ml-1">
+                          Primary Objective
+                        </label>
+                        <textarea
+                          id="objective"
+                          placeholder="e.g. Increase AOV, reduce cart abandonment..."
+                          className="w-full bg-white border border-slate-200 rounded-3xl p-5 text-base focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-500 transition-all outline-none resize-none h-28 shadow-sm"
+                          value={objective}
+                          onChange={(e) => setObjective(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-3">
+                        <label htmlFor="traffic" className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 ml-1">
+                          Monthly Traffic
+                        </label>
+                        <div className="relative">
+                          <select
+                            id="traffic"
+                            className="w-full bg-white border border-slate-200 rounded-3xl p-5 text-base focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-500 transition-all outline-none h-16 appearance-none shadow-sm cursor-pointer"
+                            value={trafficVolume}
+                            onChange={(e) => setTrafficVolume(e.target.value)}
+                          >
+                            <option value="">Select volume...</option>
+                            <option value="< 10k">Less than 10,000</option>
+                            <option value="10k - 50k">10,000 - 50,000</option>
+                            <option value="50k - 200k">50,000 - 200,000</option>
+                            <option value="200k - 1M">200,000 - 1,000,000</option>
+                            <option value="1M+">Over 1,000,000</option>
+                          </select>
+                          <ChevronDown className="absolute right-5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 pointer-events-none" />
+                        </div>
+                      </div>
+                      <div className="space-y-3">
+                        <label htmlFor="transactions" className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 ml-1">
+                          Monthly Transactions
+                        </label>
+                        <div className="relative">
+                          <select
+                            id="transactions"
+                            className="w-full bg-white border border-slate-200 rounded-3xl p-5 text-base focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-500 transition-all outline-none h-16 appearance-none shadow-sm cursor-pointer"
+                            value={monthlyTransactions}
+                            onChange={(e) => setMonthlyTransactions(e.target.value)}
+                          >
+                            <option value="">Select transactions...</option>
+                            <option value="< 100">Less than 100</option>
+                            <option value="100 - 500">100 - 500</option>
+                            <option value="500 - 2k">500 - 2,000</option>
+                            <option value="2k - 10k">2,000 - 10,000</option>
+                            <option value="10k+">Over 10,000</option>
+                          </select>
+                          <ChevronDown className="absolute right-5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 pointer-events-none" />
+                        </div>
+                      </div>
+                    </div>
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key="upload-form"
+                    initial={{ opacity: 0, x: 20 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -20 }}
+                    className="space-y-6"
+                  >
+                    {/* Drop zone */}
+                    <div
+                      onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}
+                      onDragLeave={() => setIsDragOver(false)}
+                      onDrop={handleDrop}
+                      onClick={() => fileInputRef.current?.click()}
+                      className={cn(
+                        "border-2 border-dashed rounded-3xl p-12 text-center cursor-pointer transition-all",
+                        isDragOver
+                          ? "border-indigo-500 bg-indigo-50/50"
+                          : "border-slate-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/20"
+                      )}
+                    >
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        multiple
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => e.target.files && handleFiles(e.target.files)}
+                      />
+                      <div className="flex flex-col items-center gap-4">
+                        <div className={cn(
+                          "w-16 h-16 rounded-2xl flex items-center justify-center transition-colors",
+                          isDragOver ? "bg-indigo-100" : "bg-slate-100"
+                        )}>
+                          <ImageIcon className={cn("w-8 h-8", isDragOver ? "text-indigo-600" : "text-slate-400")} />
+                        </div>
+                        <div>
+                          <p className="text-base font-bold text-navy-950">
+                            {isDragOver ? "Drop images here" : "Drag & drop screenshots"}
+                          </p>
+                          <p className="text-sm text-slate-400 mt-1">
+                            or click to browse (up to {MAX_UPLOAD_IMAGES} images)
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Image previews */}
+                    {uploadImages.length > 0 && (
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400">
+                            {uploadImages.length} screenshot{uploadImages.length !== 1 ? 's' : ''} selected
+                          </span>
+                          <button
+                            onClick={() => setUploadImages([])}
+                            className="text-xs font-bold text-red-500 hover:text-red-600"
+                          >
+                            Clear all
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-3 sm:grid-cols-4 gap-3 max-h-[300px] overflow-y-auto">
+                          {uploadImages.map((img, idx) => (
+                            <div key={idx} className="relative aspect-video rounded-xl overflow-hidden border border-slate-200 shadow-sm group">
+                              <img src={img} alt={`Screenshot ${idx + 1}`} className="w-full h-full object-cover object-top" />
+                              <button
+                                onClick={(e) => { e.stopPropagation(); removeImage(idx); }}
+                                className="absolute top-1 right-1 w-6 h-6 bg-black/60 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+                              >
+                                <X className="w-3 h-3 text-white" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Business context (shared with crawl mode) */}
+                    <div className="space-y-3">
+                      <label htmlFor="upload-objective" className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 ml-1">
+                        Primary Objective (optional)
+                      </label>
+                      <textarea
+                        id="upload-objective"
+                        placeholder="e.g. Increase AOV, reduce cart abandonment..."
+                        className="w-full bg-white border border-slate-200 rounded-3xl p-5 text-base focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-500 transition-all outline-none resize-none h-20 shadow-sm"
+                        value={objective}
+                        onChange={(e) => setObjective(e.target.value)}
+                      />
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Action Button */}
+              {!result && (
                 <motion.button
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
-                  onClick={analyzeScreenshot}
-                  disabled={isAnalyzing}
+                  onClick={inputMode === 'crawl' ? crawlAndAnalyze : analyzeUploads}
+                  disabled={isAnalyzing || (inputMode === 'crawl' ? !crawlUrl.trim() : uploadImages.length === 0)}
                   className="w-full bg-navy-950 hover:bg-navy-900 disabled:bg-slate-400 text-white font-bold py-5 rounded-full shadow-2xl shadow-navy-950/20 transition-all flex items-center justify-center gap-3 text-lg group"
                 >
                   {isAnalyzing ? (
-                    <>
+                    <div className="flex items-center gap-3">
                       <Loader2 className="w-6 h-6 animate-spin" />
-                      Analyzing Page...
-                    </>
+                      <span>{CRAWL_STEP_LABELS[crawlStep]}</span>
+                    </div>
                   ) : (
                     <>
                       <Target className="w-6 h-6 group-hover:scale-110 transition-transform" />
-                      Get Your Audit
+                      {inputMode === 'crawl' ? 'Crawl & Analyze' : `Analyze ${uploadImages.length} Screenshot${uploadImages.length !== 1 ? 's' : ''}`}
                       <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
                     </>
                   )}
                 </motion.button>
+              )}
+
+              {/* Progress Steps */}
+              {isAnalyzing && (
+                <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm">
+                  <div className="space-y-4">
+                    {(inputMode === 'crawl' ? ['crawling', 'analyzing', 'synthesizing'] as const : ['analyzing', 'synthesizing'] as const).map((step) => {
+                      const allSteps = inputMode === 'crawl' ? ['crawling', 'analyzing', 'synthesizing'] : ['analyzing', 'synthesizing'];
+                      const stepIndex = allSteps.indexOf(step);
+                      const currentIndex = allSteps.indexOf(crawlStep);
+                      const isDone = currentIndex > stepIndex;
+                      const isActive = crawlStep === step;
+
+                      return (
+                        <div key={step} className="flex items-center gap-4">
+                          <div className={cn(
+                            "w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 transition-all",
+                            isDone ? "bg-emerald-500 text-white" :
+                            isActive ? "bg-indigo-500 text-white" :
+                            "bg-slate-100 text-slate-400"
+                          )}>
+                            {isDone ? (
+                              <CheckCircle className="w-4 h-4" />
+                            ) : isActive ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <span className="text-xs font-bold">{stepIndex + 1}</span>
+                            )}
+                          </div>
+                          <span className={cn(
+                            "text-sm font-medium transition-colors",
+                            isDone ? "text-emerald-600" :
+                            isActive ? "text-navy-950 font-bold" :
+                            "text-slate-400"
+                          )}>
+                            {CRAWL_STEP_LABELS[step]}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               )}
 
               {error && (
@@ -665,8 +1083,12 @@ export default function App() {
                   <div className="bg-gray-50 p-6 rounded-full mb-6">
                     <BarChart3 className="w-12 h-12 text-gray-300" />
                   </div>
-                  <h3 className="text-xl font-semibold text-gray-900">Waiting for screenshot</h3>
-                  <p className="text-gray-500 mt-2 max-w-xs">Upload something and I'll tell you where we're losing money.</p>
+                  <h3 className="text-xl font-semibold text-gray-900">Ready to analyze</h3>
+                  <p className="text-gray-500 mt-2 max-w-xs">
+                    {inputMode === 'crawl'
+                      ? "Enter a URL and I'll crawl your funnel, screenshot every page, and tell you where you're losing money."
+                      : "Upload screenshots and I'll analyze them for conversion optimization opportunities."}
+                  </p>
                 </motion.div>
               )}
 
@@ -767,7 +1189,7 @@ export default function App() {
                         <div className="bg-slate-100 p-2 rounded-xl group-hover:bg-indigo-50 transition-colors">
                           <BarChart3 className={cn("w-6 h-6 transition-transform", isExperimentsOpen ? "rotate-0" : "-rotate-90")} />
                         </div>
-                        Sample Output
+                        Test Ideas
                         <span className="text-sm font-medium text-slate-400 ml-2">({result.testIdeas.length} Ideas Found)</span>
                       </button>
                     </div>
@@ -862,19 +1284,22 @@ export default function App() {
                                   </div>
                                 </div>
 
-                                <button
-                                  onClick={() => iterateTestIdea(idx, test)}
-                                  disabled={iteratingIdx !== null}
-                                  className={cn(
-                                    "flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold uppercase tracking-wider transition-all",
-                                    iteratingIdx === idx
-                                      ? "bg-indigo-50 text-indigo-600 animate-pulse"
-                                      : "bg-gray-50 text-gray-500 hover:bg-indigo-50 hover:text-indigo-600"
-                                  )}
-                                >
-                                  <RefreshCw className={cn("w-3.5 h-3.5", iteratingIdx === idx && "animate-spin")} />
-                                  {iteratingIdx === idx ? "Iterating..." : "Iterate"}
-                                </button>
+                                {/* Iterate only available in upload mode (needs client-side screenshots) */}
+                                {!auditId && (
+                                  <button
+                                    onClick={() => iterateTestIdea(idx, test)}
+                                    disabled={iteratingIdx !== null}
+                                    className={cn(
+                                      "flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold uppercase tracking-wider transition-all",
+                                      iteratingIdx === idx
+                                        ? "bg-indigo-50 text-indigo-600 animate-pulse"
+                                        : "bg-gray-50 text-gray-500 hover:bg-indigo-50 hover:text-indigo-600"
+                                    )}
+                                  >
+                                    <RefreshCw className={cn("w-3.5 h-3.5", iteratingIdx === idx && "animate-spin")} />
+                                    {iteratingIdx === idx ? "Iterating..." : "Iterate"}
+                                  </button>
+                                )}
                               </div>
                             </motion.div>
                           ))}

@@ -38,12 +38,18 @@ import { TestSynthesizer } from "./agents/test-synthesizer.js";
 import { InsightsAggregator, type InsightsResult } from "./agents/insights-aggregator.js";
 import { CompetitiveResearcher, type CompetitiveResult } from "./agents/competitive-researcher.js";
 import { DecisionTreeBuilder, type DecisionTreeResult } from "./agents/decision-tree-builder.js";
+import { validateRoadmapCompleteness } from "./shared/roadmap-validator.js";
 import { matchTestsToSections } from "./shared/section-matcher.js";
-import { generateVariationsForMatches } from "./shared/variation-runner.js";
+import { generateVariationsForMatches, computeVariationUrls } from "./shared/variation-runner.js";
 import { addSlugsToTestIdeas, generateSlug, parseRangeToNumber } from "./shared/utils.js";
-import { analysisRepo, roadmapRepo } from "./shared/db.js";
+import { computeCrawlAreaStats } from "./shared/crawl-area-stats.js";
+import { analysisRepo, roadmapRepo, jobRepo, taskRepo } from "./shared/db.js";
 import { BackgroundTaskManager } from "./shared/background-tasks.js";
-import type { AnalysisResult, RoadmapVariation, TestIdea } from "./shared/types.js";
+import type { AnalysisResult, CrawlAreaStat, CriticalFix, ImagePart, RoadmapVariation, TestIdea } from "./shared/types.js";
+import { TASK_NAMES } from "./shared/types.js";
+import { generateWithClaude } from "./shared/claude-cro.js";
+import { batchObservationSchema, OBSERVATION_SCHEMA_HINT, type BatchObservation } from "./shared/batch-analysis.js";
+import { OBSERVATION_SYSTEM_INSTRUCTION, buildObservationPrompt } from "./shared/prompts.js";
 
 // ── Types ──
 
@@ -61,6 +67,8 @@ export interface AuditOptions {
   readonly viewportHeight?: number;
   readonly webhookUrl?: string;
   readonly webhookSecret?: string;
+  /** If provided, task records will be created under this job ID. */
+  readonly jobId?: string;
 }
 
 export interface AuditAnalysisResult {
@@ -68,6 +76,8 @@ export interface AuditAnalysisResult {
   readonly analysisId: string;
   readonly runId: string;
   readonly testIdeas: readonly TestIdea[];
+  readonly criticalFixes?: readonly CriticalFix[];
+  readonly crawlAreaStats?: readonly CrawlAreaStat[];
   readonly overallAssessment: string;
   readonly insights?: InsightsResult;
   readonly competitive?: CompetitiveResult;
@@ -84,6 +94,8 @@ export interface RoadmapGenerationOptions {
   readonly monthlyTransactions?: string;
   readonly webhookUrl?: string;
   readonly webhookSecret?: string;
+  /** If provided, job status will be updated as roadmap progresses. */
+  readonly roadmapJobId?: string;
 }
 
 export interface RoadmapGenerationResult {
@@ -98,12 +110,19 @@ export interface RoadmapGenerationResult {
 /** Mutable state that accumulates during a crawl. */
 interface AuditState {
   readonly analysisId: string;
+  readonly jobId?: string;
   readonly businessContext: string;
   readonly observations: VisualAnalystObservation[];
   readonly pages: RawPageRecord[];
+  /** Pages whose visual analysis failed (Gemini 503, etc.) — retried persistently. */
+  readonly failedPages: RawPageRecord[];
+  /** Promises for in-flight visual analyses — used to wait for all to complete. */
+  readonly pendingAnalyses: Promise<void>[];
   crawlComplete: boolean;
   /** Populated after manifest is written (post-crawl, before triggers). */
   sectionIndex: SectionIndexEntry[];
+  /** Crawl area stats computed from classified pages. */
+  crawlAreaStats: readonly CrawlAreaStat[];
 }
 
 /** Declarative rule: when to start an agent, and what to do with the result. */
@@ -150,7 +169,7 @@ export class AuditOrchestrator {
       warning: (msg: string) => console.warn(`[audit] ${msg}`),
       error: (msg: string) => console.error(`[audit] ${msg}`),
     };
-    this.taskManager = new BackgroundTaskManager(this.logger);
+    this.taskManager = new BackgroundTaskManager(this.logger, options.db);
   }
 
   /** Expose task manager so routes can query background task status. */
@@ -199,11 +218,15 @@ export class AuditOrchestrator {
     // Shared mutable state that accumulates during crawl
     const state: AuditState = {
       analysisId,
+      jobId: opts.jobId,
       businessContext: buildBusinessContext(opts),
       observations: [],
       pages: [],
+      failedPages: [],
+      pendingAnalyses: [],
       crawlComplete: false,
       sectionIndex: [],
+      crawlAreaStats: [],
     };
 
     // Define triggers — declarative rules for when agents start
@@ -215,18 +238,23 @@ export class AuditOrchestrator {
     const sessionOptions: CrawlSessionOptions = {
       onPageCaptured: (page: RawPageRecord) => {
         state.pages.push(page);
-        this.analyzePageVisually(visualAnalyst, page).then((obs) => {
+        const analysisPromise = this.analyzePageVisually(visualAnalyst, page).then((obs) => {
           if (obs) {
             state.observations.push(obs);
             this.evaluateTriggers(triggers, state);
+          } else {
+            state.failedPages.push(page);
           }
         });
+        state.pendingAnalyses.push(analysisPromise);
       },
     };
 
     const session = new CrawlSession(undefined, opts.maxPages ?? 50, sessionOptions);
 
     // Launch browser and crawl
+    const crawlTaskId = this.createAndStartTask(opts.jobId, TASK_NAMES.CRAWL);
+    const visualTaskId = this.createAndStartTask(opts.jobId, TASK_NAMES.VISUAL_ANALYSIS);
     this.logger.info(`Launching browser for ${opts.startUrl}`);
     const browser = await chromium.launch({ headless: true });
 
@@ -276,6 +304,7 @@ export class AuditOrchestrator {
       // Phase B: Post-crawl pipeline
       const rawPages = [...session.getPages()];
       this.logger.info(`Crawl complete: ${rawPages.length} raw pages`);
+      this.completeTask(crawlTaskId);
 
       // Dedup
       const { kept: dedupedPages } = await dedupePages(rawPages);
@@ -284,6 +313,7 @@ export class AuditOrchestrator {
       );
 
       // Classify
+      const classifyTaskId = this.createAndStartTask(opts.jobId, TASK_NAMES.CLASSIFICATION);
       const classifyModel = "claude-haiku-4-5-20251001";
       const allocator = new SemanticSlugAllocator();
       const enrichedPages: PageRecord[] = [];
@@ -325,8 +355,10 @@ export class AuditOrchestrator {
       this.logger.info(
         `Classification: haiku=${haikuOk}, partial=${haikuPartial}, fallback=${fallbackCount}`,
       );
+      this.completeTask(classifyTaskId);
 
       // Write manifest
+      const manifestTaskId = this.createAndStartTask(opts.jobId, TASK_NAMES.MANIFEST);
       manifest = await writeManifest({
         runId,
         startUrl: opts.startUrl,
@@ -340,6 +372,14 @@ export class AuditOrchestrator {
       this.logger.info(
         `Manifest written: ${manifest.pageCount} pages, ${manifest.sectionCount} sections`,
       );
+      this.completeTask(manifestTaskId);
+
+      // Compute crawl area stats from classified pages + observations
+      state.crawlAreaStats = computeCrawlAreaStats(enrichedPages, state.observations);
+      this.logger.info(
+        `Crawl area stats: ${state.crawlAreaStats.length} categories ` +
+          `(${state.crawlAreaStats.map((s) => `${s.slug}:${s.sectionCount}s/${s.pageCount}p/${s.findingsCount}f`).join(", ")})`,
+      );
 
       // Populate section index on state for triggers to reference
       state.sectionIndex = Object.values(manifest.sectionIndex);
@@ -347,14 +387,40 @@ export class AuditOrchestrator {
       await browser.close().catch(() => {});
     }
 
-    // Flip crawlComplete and evaluate triggers one final time.
-    // Some visual analyses may still be in-flight from the last pages —
-    // wait briefly for any outstanding ones to land before triggering.
-    await this.drainPendingObservations(state, 5000);
+    // Wait for ALL in-flight visual analyses to complete before triggering
+    // post-crawl agents. This prevents the race condition where the
+    // test-synthesizer fires with 0 observations.
+    await Promise.race([
+      Promise.allSettled(state.pendingAnalyses),
+      new Promise((resolve) => setTimeout(resolve, 120_000)), // 2-minute timeout
+    ]);
+
+    // Persistent retry loop: keep retrying failed pages with Claude Haiku
+    // until all pages are analyzed or 30-minute budget is exhausted.
+    // Gemini 503 is transient — over 30 minutes, Claude picks up the slack.
+    if (state.failedPages.length > 0) {
+      this.logger.info(
+        `${state.failedPages.length}/${state.pages.length} pages failed visual analysis — ` +
+          `starting persistent retry loop (30 min budget)`,
+      );
+      await this.retryFailedPagesLoop(state);
+    }
+
+    // Final gate: if we still have 0 observations after all retries, throw
+    if (state.observations.length === 0 && state.pages.length > 0) {
+      throw new Error(
+        `Visual analysis failed for all ${state.pages.length} pages after exhausting ` +
+          `retry budget. Cannot produce meaningful audit results.`,
+      );
+    }
 
     state.crawlComplete = true;
+    this.completeTask(visualTaskId);
     this.logger.info(
-      `Visual analysis: ${state.observations.length} observations ready`,
+      `Visual analysis: ${state.observations.length} observations ready` +
+        (state.failedPages.length > 0
+          ? ` (${state.failedPages.length} pages still failed — proceeding with best effort)`
+          : ` (all pages analyzed)`),
     );
     this.evaluateTriggers(triggers, state);
 
@@ -379,16 +445,24 @@ export class AuditOrchestrator {
 
     // Fire webhook with test ideas (insights/competitive may still be running)
     if (opts.webhookUrl) {
-      await this.fireAuditWebhook(opts.webhookUrl, opts.webhookSecret, {
-        event: "audit.analysis.complete",
-        auditId,
-        analysisId,
-        runId,
-        testIdeas: analysisResult.testIdeas,
-        overallAssessment: analysisResult.overallAssessment,
-        pageCount: manifest.pageCount,
-        durationMs,
-      });
+      const webhookTaskId = this.createAndStartTask(opts.jobId, TASK_NAMES.WEBHOOK_DELIVERY);
+      try {
+        await this.fireAuditWebhook(opts.webhookUrl, opts.webhookSecret, {
+          event: "audit.analysis.complete",
+          auditId,
+          analysisId,
+          runId,
+          testIdeas: analysisResult.testIdeas,
+          criticalFixes: analysisResult.criticalFixes ?? [],
+          crawlAreaStats: state.crawlAreaStats,
+          overallAssessment: analysisResult.overallAssessment,
+          pageCount: manifest.pageCount,
+          durationMs,
+        });
+        this.completeTask(webhookTaskId);
+      } catch (err) {
+        this.failTask(webhookTaskId, err instanceof Error ? err.message : String(err));
+      }
     }
 
     return {
@@ -396,6 +470,8 @@ export class AuditOrchestrator {
       analysisId,
       runId,
       testIdeas: analysisResult.testIdeas,
+      criticalFixes: analysisResult.criticalFixes ?? [],
+      crawlAreaStats: state.crawlAreaStats,
       overallAssessment: analysisResult.overallAssessment,
       // These may not be available yet — background agents may still be running
       insights: stored.insights,
@@ -431,6 +507,8 @@ export class AuditOrchestrator {
     const storedSectionIndex: SectionIndexEntry[] = stored.sectionIndex ?? [];
     const storedInsights: InsightsResult | undefined = stored.insights;
     const storedCompetitive: CompetitiveResult | undefined = stored.competitive;
+    const storedCrawlAreaStats: readonly CrawlAreaStat[] = stored.crawlAreaStats ?? [];
+    const storedCriticalFixes: readonly CriticalFix[] = analysisResult.criticalFixes ?? [];
 
     // Filter tests by liked slugs or IDs (crobot sends IDs, not slugs)
     const allTests = addSlugsToTestIdeas(analysisResult.testIdeas as TestIdea[]);
@@ -472,23 +550,71 @@ export class AuditOrchestrator {
     const transNum = parseRangeToNumber(opts.monthlyTransactions ?? "");
     const baselineCR = trafficNum > 0 && transNum > 0 ? (transNum / trafficNum) * 100 : 0;
 
-    // Use cached insights + competitive, only run decision tree + variations
-    const decisionTreeBuilder = new DecisionTreeBuilder(this.anthropic);
+    // Build progress callback for job tracking
+    const updateJobStep = opts.roadmapJobId
+      ? (step: string, detail?: string) => {
+          const fullStep = detail ? `${step} (${detail})` : step;
+          jobRepo.updateStatus(this.db, opts.roadmapJobId!, "running", fullStep);
+        }
+      : undefined;
 
-    const [decisionTreeResult, variations] = await Promise.all([
-      decisionTreeBuilder.build(
-        selectedTests,
-        observationsText,
-        {
-          objective: opts.objective ?? "General conversion optimization",
-          trafficVolume: opts.trafficVolume ?? "Unknown",
-          monthlyTransactions: opts.monthlyTransactions ?? "Unknown",
-          baselineCR,
-        },
-        allTests,
-      ),
-      this.generateVariations(storedRunId, storedSectionIndex, selectedTests),
-    ]);
+    // Build decision tree (await this — it's the critical path)
+    const decisionTreeTaskId = this.createAndStartTask(opts.roadmapJobId, TASK_NAMES.DECISION_TREE);
+    const decisionTreeBuilder = new DecisionTreeBuilder(this.anthropic);
+    updateJobStep?.("Building decision tree");
+
+    const decisionTreeResult = await decisionTreeBuilder.build(
+      selectedTests,
+      observationsText,
+      {
+        objective: opts.objective ?? "General conversion optimization",
+        trafficVolume: opts.trafficVolume ?? "Unknown",
+        monthlyTransactions: opts.monthlyTransactions ?? "Unknown",
+        baselineCR,
+      },
+      allTests,
+      updateJobStep,
+    );
+
+    this.completeTask(decisionTreeTaskId);
+
+    // Match ALL decision tree nodes (not just selectedTests) to section screenshots
+    // so that LLM-generated filler nodes also get variation images.
+    const variationRunId = `audit-var-${Date.now()}`;
+    const matchableNodes = decisionTreeResult.decisionTree.nodes.map((node) => ({
+      id: node.id,
+      name: node.name,
+      hypothesis: node.hypothesis,
+      slug: generateSlug(node.name),
+    }));
+    const matches = storedRunId && storedSectionIndex.length > 0
+      ? matchTestsToSections(matchableNodes, storedSectionIndex)
+      : [];
+    const variations = computeVariationUrls(matches, variationRunId, this.appUrl);
+
+    // Build a short business context string for Gemini variation prompts
+    const geminiBusinessContext = [
+      opts.objective,
+      analysisResult.overallAssessment?.slice(0, 300),
+    ].filter(Boolean).join(". ");
+
+    // Fire variation image generation in background (non-blocking)
+    if (matches.length > 0) {
+      const variationTaskId = this.createAndStartTask(opts.roadmapJobId, TASK_NAMES.VARIATION_GENERATION);
+      generateVariationsForMatches(this.gemini, matches, variationRunId, this.appUrl, geminiBusinessContext || undefined)
+        .then((results) => {
+          this.logger.info(
+            `[roadmap:bg-variations] Complete: ${results.length}/${matches.length} generated`,
+          );
+          this.completeTask(variationTaskId);
+        })
+        .catch((err) => {
+          this.logger.error(
+            `[roadmap:bg-variations] Failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+          this.failTask(variationTaskId, err instanceof Error ? err.message : String(err));
+        });
+    }
 
     // Merge variation URLs into decision tree nodes
     let enrichedTree = decisionTreeResult;
@@ -496,11 +622,30 @@ export class AuditOrchestrator {
       const slugToUrl = new Map(
         variations.map((v) => [v.testSlug, v.variationUrl]),
       );
+      this.logger.info(
+        `[roadmap:merge] ${variations.length} variations available: ${[...slugToUrl.keys()].join(", ")}`,
+      );
+
       const enrichedNodes = decisionTreeResult.decisionTree.nodes.map((node) => {
         const nodeSlug = generateSlug(node.name);
         const variationUrl = slugToUrl.get(nodeSlug);
+        if (variationUrl) {
+          this.logger.info(
+            `[roadmap:merge] Matched node "${node.name}" (slug="${nodeSlug}") → ${variationUrl}`,
+          );
+        } else {
+          this.logger.info(
+            `[roadmap:merge] No match for node "${node.name}" (slug="${nodeSlug}")`,
+          );
+        }
         return variationUrl ? { ...node, variationUrl } : node;
       });
+
+      const matchCount = enrichedNodes.filter((n) => "variationUrl" in n).length;
+      this.logger.info(
+        `[roadmap:merge] Matched ${matchCount}/${enrichedNodes.length} nodes with variation URLs`,
+      );
+
       enrichedTree = {
         ...decisionTreeResult,
         decisionTree: { ...decisionTreeResult.decisionTree, nodes: enrichedNodes },
@@ -513,6 +658,7 @@ export class AuditOrchestrator {
     let competitive = storedCompetitive;
 
     if (!insights || !competitive) {
+      updateJobStep?.("Waiting for insights/competitive data");
       this.logger.info(
         `Roadmap waiting for precomputed data (insights=${!!insights}, competitive=${!!competitive})`,
       );
@@ -548,11 +694,88 @@ export class AuditOrchestrator {
         }
       }
 
-      if (!insights || !competitive) {
-        throw new Error(
-          `Cannot generate roadmap: analysis ${opts.auditId} is missing precomputed data ` +
-            `after polling (insights=${!!insights}, competitive=${!!competitive}).`,
+      // Re-trigger missing agents directly with available data
+      if (!competitive) {
+        this.logger.warning(
+          `[roadmap] Competitive data missing — re-triggering with available data`,
         );
+        try {
+          const researcher = new CompetitiveResearcher(this.gemini, this.anthropic);
+          const storedObs = stored.observations;
+          const minimalObs: VisualAnalystObservation[] =
+            storedObs?.flatMap((b: any) =>
+              b.pageObservations?.map((o: any) => ({
+                pageUrl: o.pageUrl ?? "",
+                pageTitle: o.pageTitle ?? "",
+                issues: o.issues ?? [],
+                opportunities: o.opportunities ?? [],
+                heuristicNotes: o.heuristicNotes ?? {},
+                summary: "",
+              })) ?? [],
+            ) ?? [];
+
+          competitive = await Promise.race([
+            researcher.research(minimalObs, opts.objective ?? ""),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error("timeout")), 120_000),
+            ),
+          ]);
+          this.updateAnalysisField(opts.auditId, "competitive", competitive);
+        } catch (err) {
+          this.logger.warning(
+            `[roadmap] Re-trigger competitive failed: ${err instanceof Error ? err.message : err} — using fallback`,
+          );
+          competitive = {
+            competitivePositioning: {
+              description: "Competitive analysis unavailable.",
+              competitors: [],
+              insight: "Unable to generate competitive insights.",
+            },
+          };
+        }
+      }
+
+      if (!insights) {
+        this.logger.warning(`[roadmap] Insights missing — re-triggering`);
+        try {
+          const aggregator = new InsightsAggregator(this.anthropic);
+          const storedObs = stored.observations;
+          const minimalObs: VisualAnalystObservation[] =
+            storedObs?.flatMap((b: any) =>
+              b.pageObservations?.map((o: any) => ({
+                pageUrl: o.pageUrl ?? "",
+                pageTitle: o.pageTitle ?? "",
+                issues: o.issues ?? [],
+                opportunities: o.opportunities ?? [],
+                heuristicNotes: o.heuristicNotes ?? {},
+                summary: "",
+              })) ?? [],
+            ) ?? [];
+
+          insights = await Promise.race([
+            aggregator.aggregate(minimalObs, opts.objective ?? ""),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error("timeout")), 120_000),
+            ),
+          ]);
+          this.updateAnalysisField(opts.auditId, "insights", insights);
+        } catch (err) {
+          this.logger.warning(
+            `[roadmap] Re-trigger insights failed: ${err instanceof Error ? err.message : err} — using fallback`,
+          );
+          insights = {
+            heuristicAnalysis: {
+              usability: "Assessment unavailable", usabilityScore: 5,
+              clarity: "Assessment unavailable", clarityScore: 5,
+              friction: "Assessment unavailable", frictionScore: 5,
+              trust: "Assessment unavailable", trustScore: 5,
+              style: "Assessment unavailable", styleScore: 5,
+            },
+            designSystemInsights: "Design system insights unavailable.",
+            copywritingInsights: "Copywriting insights unavailable.",
+            businessModelAnalysis: "Business model analysis unavailable.",
+          };
+        }
       }
 
       this.logger.info(`Precomputed data available — proceeding with roadmap`);
@@ -575,23 +798,40 @@ export class AuditOrchestrator {
         `variations=${variations.length}, duration=${durationMs}ms`,
     );
 
+    // Validate roadmap completeness before delivery (safety net)
+    const roadmapValidation = validateRoadmapCompleteness(enrichedTree);
+    if (!roadmapValidation.valid) {
+      this.logger.warning(
+        `[roadmap] Delivering roadmap with ${roadmapValidation.issues.length} validation issues: ` +
+          roadmapValidation.issues.map((i) => `${i.field}: ${i.problem}`).join("; "),
+      );
+    }
+
     // Fire webhook
     if (opts.webhookUrl) {
-      await this.fireAuditWebhook(opts.webhookUrl, opts.webhookSecret, {
-        event: "audit.roadmap.complete",
-        auditId: opts.auditId,
-        runId: storedRunId,
-        roadmapId,
-        shareUrl: `${this.appUrl}/?roadmap=${roadmapId}`,
-        ...enrichedTree,
-        heuristicAnalysis: insights.heuristicAnalysis,
-        designSystemInsights: insights.designSystemInsights,
-        copywritingInsights: insights.copywritingInsights,
-        businessModelAnalysis: insights.businessModelAnalysis,
-        competitivePositioning: competitive.competitivePositioning,
-        variations,
-        durationMs,
-      });
+      const webhookTaskId = this.createAndStartTask(opts.roadmapJobId, TASK_NAMES.WEBHOOK_DELIVERY);
+      try {
+        await this.fireAuditWebhook(opts.webhookUrl, opts.webhookSecret, {
+          event: "audit.roadmap.complete",
+          auditId: opts.auditId,
+          runId: storedRunId,
+          roadmapId,
+          shareUrl: `${this.appUrl}/?roadmap=${roadmapId}`,
+          ...enrichedTree,
+          heuristicAnalysis: insights.heuristicAnalysis,
+          designSystemInsights: insights.designSystemInsights,
+          copywritingInsights: insights.copywritingInsights,
+          businessModelAnalysis: insights.businessModelAnalysis,
+          competitivePositioning: competitive.competitivePositioning,
+          crawlAreaStats: storedCrawlAreaStats,
+          criticalFixes: storedCriticalFixes,
+          variations,
+          durationMs,
+        });
+        this.completeTask(webhookTaskId);
+      } catch (err) {
+        this.failTask(webhookTaskId, err instanceof Error ? err.message : String(err));
+      }
     }
 
     return {
@@ -602,6 +842,46 @@ export class AuditOrchestrator {
       variations,
       durationMs,
     };
+  }
+
+  // ── Task tracking helpers ──
+
+  /** Create a task record and immediately mark it as running. Returns the task ID or undefined. */
+  private createAndStartTask(jobId: string | undefined, name: string): string | undefined {
+    if (!jobId) return undefined;
+    try {
+      const taskId = `task-${name}-${Date.now()}`;
+      taskRepo.create(this.db, taskId, jobId, name);
+      taskRepo.start(this.db, taskId);
+      return taskId;
+    } catch (err) {
+      this.logger.error(
+        `[task-tracking] create failed for ${name}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return undefined;
+    }
+  }
+
+  private completeTask(taskId: string | undefined): void {
+    if (!taskId) return;
+    try {
+      taskRepo.complete(this.db, taskId);
+    } catch (err) {
+      this.logger.error(
+        `[task-tracking] complete failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  private failTask(taskId: string | undefined, error: string): void {
+    if (!taskId) return;
+    try {
+      taskRepo.fail(this.db, taskId, error);
+    } catch (err) {
+      this.logger.error(
+        `[task-tracking] fail failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   // ── Trigger system ──
@@ -618,7 +898,7 @@ export class AuditOrchestrator {
     return [
       {
         name: "competitive-researcher",
-        canStart: (s) => s.observations.length >= 3,
+        canStart: (s) => s.observations.length >= 3 || s.crawlComplete,
         repeatable: false,
         fired: false,
         run: (s) => competitiveResearcher.research(
@@ -631,7 +911,7 @@ export class AuditOrchestrator {
       },
       {
         name: "insights-aggregator",
-        canStart: (s) => s.crawlComplete,
+        canStart: (s) => s.crawlComplete && s.failedPages.length === 0,
         repeatable: false,
         fired: false,
         run: (s) => insightsAggregator.aggregate(
@@ -644,13 +924,19 @@ export class AuditOrchestrator {
       },
       {
         name: "test-synthesizer",
-        canStart: (s) => s.crawlComplete,
+        canStart: (s) => s.crawlComplete && s.failedPages.length === 0,
         repeatable: false,
         fired: false,
-        run: (s) => testSynthesizer.synthesize(
-          [...s.observations],
-          s.businessContext,
-        ),
+        run: (s) => {
+          this.logger.info(
+            `[test-synthesizer] Launching with ${s.observations.length} observations, ` +
+            `${s.pages.length} pages, ${s.pendingAnalyses.length} tracked analyses`,
+          );
+          return testSynthesizer.synthesize(
+            [...s.observations],
+            s.businessContext,
+          );
+        },
         onComplete: (result, s) => {
           // Build the core analysis payload
           const observationsData = [{
@@ -670,6 +956,7 @@ export class AuditOrchestrator {
             runId: resolvedRunId,
             sectionIndex: s.sectionIndex,
             observations: observationsData,
+            crawlAreaStats: s.crawlAreaStats,
           };
 
           // Merge with any partial record (competitive may have landed first)
@@ -720,35 +1007,12 @@ export class AuditOrchestrator {
         fn: () => trigger.run(state),
         onComplete: (result) => trigger.onComplete(result, state),
         maxRetries: 2,
+        jobId: state.jobId,
       });
     }
   }
 
   // ── Private helpers ──
-
-  /**
-   * Wait up to `timeoutMs` for any in-flight visual analyses to land.
-   * Polls every 200ms checking if observations count has stabilized.
-   */
-  private async drainPendingObservations(
-    state: AuditState,
-    timeoutMs: number,
-  ): Promise<void> {
-    const deadline = Date.now() + timeoutMs;
-    let lastCount = state.observations.length;
-    let stableFor = 0;
-
-    while (Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 200));
-      if (state.observations.length === lastCount) {
-        stableFor += 200;
-        if (stableFor >= 1000) return; // stable for 1s — done
-      } else {
-        lastCount = state.observations.length;
-        stableFor = 0;
-      }
-    }
-  }
 
   private async analyzePageVisually(
     analyst: VisualAnalyst,
@@ -772,6 +1036,158 @@ export class AuditOrchestrator {
           (err instanceof Error ? err.message : String(err)),
       );
       return null;
+    }
+  }
+
+  /**
+   * Persistent retry loop: keeps retrying failed pages with Claude Haiku
+   * (batches of up to 6) until all pages are analyzed or 30-minute budget
+   * is exhausted. Between rounds, backs off for 60 seconds.
+   *
+   * Mutates state.failedPages (removes successes) and state.observations
+   * (appends new observations).
+   */
+  private async retryFailedPagesLoop(state: AuditState): Promise<void> {
+    const RETRY_BUDGET_MS = 30 * 60 * 1000; // 30 minutes
+    const BACKOFF_MS = 60_000; // 60 seconds between rounds
+    const BATCH_SIZE = 6;
+    const deadline = Date.now() + RETRY_BUDGET_MS;
+    let round = 0;
+
+    while (state.failedPages.length > 0 && Date.now() < deadline) {
+      round++;
+      const remainingMs = deadline - Date.now();
+      this.logger.info(
+        `[visual-retry] Round ${round}: ${state.failedPages.length} failed pages remaining ` +
+          `(${Math.round(remainingMs / 1000)}s budget left)`,
+      );
+
+      // Process failed pages in batches of BATCH_SIZE
+      const pagesThisRound = [...state.failedPages];
+      const recovered: Set<RawPageRecord> = new Set();
+
+      for (let i = 0; i < pagesThisRound.length; i += BATCH_SIZE) {
+        if (Date.now() >= deadline) break;
+        const batch = pagesThisRound.slice(i, i + BATCH_SIZE);
+        const batchRecovered = await this.retryBatchWithClaude(batch, state);
+        for (const page of batchRecovered) {
+          recovered.add(page);
+        }
+      }
+
+      // Remove recovered pages from failedPages
+      if (recovered.size > 0) {
+        const recoveredSet = recovered;
+        // Filter in-place: keep only pages NOT in the recovered set
+        const remaining = state.failedPages.filter((p) => !recoveredSet.has(p));
+        state.failedPages.length = 0;
+        state.failedPages.push(...remaining);
+
+        this.logger.info(
+          `[visual-retry] Round ${round}: recovered ${recovered.size} pages, ` +
+            `${state.failedPages.length} still failed`,
+        );
+      } else {
+        this.logger.info(
+          `[visual-retry] Round ${round}: no pages recovered`,
+        );
+      }
+
+      // All done?
+      if (state.failedPages.length === 0) {
+        this.logger.info(`[visual-retry] All pages analyzed after ${round} rounds`);
+        return;
+      }
+
+      // Backoff before next round (unless budget is exhausted)
+      if (Date.now() + BACKOFF_MS < deadline) {
+        this.logger.info(`[visual-retry] Backing off ${BACKOFF_MS / 1000}s before next round`);
+        await new Promise((resolve) => setTimeout(resolve, BACKOFF_MS));
+      }
+    }
+
+    this.logger.warning(
+      `[visual-retry] Budget exhausted: ${state.failedPages.length} pages still failed ` +
+        `after ${round} rounds. Total observations: ${state.observations.length}`,
+    );
+  }
+
+  /**
+   * Retry a batch of failed pages using Claude Haiku vision.
+   * Returns the pages that were successfully analyzed.
+   */
+  private async retryBatchWithClaude(
+    pages: readonly RawPageRecord[],
+    state: AuditState,
+  ): Promise<RawPageRecord[]> {
+    const imageParts: ImagePart[] = [];
+    const pageInfo: string[] = [];
+    const readablePages: RawPageRecord[] = [];
+
+    for (const page of pages) {
+      try {
+        const buf = await fs.readFile(page.fullPageScreenshotAbsolutePath);
+        const compressed = await compressForAnalysis(buf);
+        imageParts.push({
+          inlineData: {
+            mimeType: "image/jpeg",
+            data: compressed.toString("base64"),
+          },
+        });
+        pageInfo.push(`Page ${page.seq}: "${page.title}" (${page.url}) — ${page.pageType}`);
+        readablePages.push(page);
+      } catch {
+        // Skip pages whose screenshots can't be read
+      }
+    }
+
+    if (imageParts.length === 0) {
+      this.logger.warning(`[visual-retry] No readable screenshots in batch — skipping`);
+      return [];
+    }
+
+    try {
+      const manifestSummary = `FUNNEL PAGES:\n${pageInfo.join("\n")}`;
+      const prompt = buildObservationPrompt(manifestSummary, imageParts.length);
+
+      this.logger.info(
+        `[visual-retry] Sending ${imageParts.length} screenshots to Claude Haiku`,
+      );
+
+      const batch = await generateWithClaude<BatchObservation>(this.anthropic, {
+        model: "claude-haiku-4-5-20251001",
+        system: OBSERVATION_SYSTEM_INSTRUCTION,
+        prompt,
+        imageParts,
+        maxTokens: 8192,
+        schema: batchObservationSchema,
+        schemaHint: OBSERVATION_SCHEMA_HINT,
+      });
+
+      // Convert batch observations to VisualAnalystObservation[]
+      for (const obs of batch.pageObservations) {
+        state.observations.push({
+          pageUrl: obs.pageUrl,
+          pageTitle: obs.pageTitle,
+          issues: obs.issues,
+          opportunities: obs.opportunities,
+          heuristicNotes: obs.heuristicNotes,
+          summary: obs.issues[0] ?? "Page analyzed via Claude fallback",
+        });
+      }
+
+      this.logger.info(
+        `[visual-retry] Claude produced ${batch.pageObservations.length} observations`,
+      );
+
+      // All readable pages in this batch are considered recovered
+      return readablePages;
+    } catch (err) {
+      this.logger.warning(
+        `[visual-retry] Claude batch failed: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+      return [];
     }
   }
 
@@ -803,33 +1219,6 @@ export class AuditOrchestrator {
     data[field] = value;
     analysisRepo.update(this.db, analysisId, JSON.stringify(data));
     this.logger.info(`[bg] ${field} written to DB for ${analysisId}`);
-  }
-
-  private async generateVariations(
-    runId: string | undefined,
-    sectionIndex: readonly SectionIndexEntry[],
-    selectedTests: readonly TestIdea[],
-  ): Promise<readonly RoadmapVariation[]> {
-    if (!runId || sectionIndex.length === 0) {
-      return [];
-    }
-
-    try {
-      const matches = matchTestsToSections(selectedTests, sectionIndex);
-      if (matches.length === 0) return [];
-
-      return await generateVariationsForMatches(
-        this.gemini,
-        matches,
-        `audit-var-${Date.now()}`,
-        this.appUrl,
-      );
-    } catch (err) {
-      this.logger.error(
-        `Variation generation failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      return [];
-    }
   }
 
   private async fireAuditWebhook(

@@ -68,6 +68,13 @@ export class TestSynthesizer {
     observations: readonly VisualAnalystObservation[],
     businessContext: string,
   ): Promise<AnalysisResult> {
+    if (observations.length === 0) {
+      throw new Error(
+        `[CRO:test-synthesizer] 0 observations provided — cannot produce meaningful test ideas. ` +
+        `This indicates visual analysis failed for all pages.`,
+      );
+    }
+
     console.log(
       `[CRO:test-synthesizer] Synthesizing from ${observations.length} page observations`,
     );
@@ -92,11 +99,12 @@ export class TestSynthesizer {
     const analysis: AnalysisResult = {
       ...result,
       testIdeas: addSlugsToTestIdeas(result.testIdeas),
+      criticalFixes: result.criticalFixes ?? [],
     };
 
     console.log(
       `[CRO:test-synthesizer] Done in ${Date.now() - start}ms — ` +
-        `testIdeas=${analysis.testIdeas.length}`,
+        `testIdeas=${analysis.testIdeas.length}, criticalFixes=${analysis.criticalFixes?.length ?? 0}`,
     );
 
     return analysis;

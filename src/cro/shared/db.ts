@@ -6,6 +6,7 @@
  */
 
 import Database from "better-sqlite3";
+import type { TaskRow, TaskStatus } from "./types.js";
 
 // ── Init ──
 
@@ -38,6 +39,40 @@ export function createCroDatabase(path = "cro_feedback.db"): Database.Database {
     )
   `);
 
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS jobs (
+      id TEXT PRIMARY KEY,
+      type TEXT NOT NULL,
+      parent_id TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      step TEXT,
+      result TEXT,
+      error TEXT,
+      metadata TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS tasks (
+      id TEXT PRIMARY KEY,
+      job_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      started_at TEXT,
+      completed_at TEXT,
+      error TEXT,
+      metadata TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_tasks_job_id ON tasks(job_id)
+  `);
+
   return db;
 }
 
@@ -54,7 +89,13 @@ export function cleanupExpiredRecords(db: Database.Database): void {
     const info3 = db
       .prepare("DELETE FROM feedback WHERE timestamp < datetime('now', '-12 hours')")
       .run();
-    const total = info1.changes + info2.changes + info3.changes;
+    const info4 = db
+      .prepare("DELETE FROM jobs WHERE created_at < datetime('now', '-12 hours')")
+      .run();
+    const info5 = db
+      .prepare("DELETE FROM tasks WHERE created_at < datetime('now', '-12 hours')")
+      .run();
+    const total = info1.changes + info2.changes + info3.changes + info4.changes + info5.changes;
     if (total > 0) {
       console.log(
         `TTL cleanup: removed ${info1.changes} analyses, ${info2.changes} roadmaps, ${info3.changes} feedback records`,
@@ -135,5 +176,138 @@ export const roadmapRepo = {
       .prepare("SELECT data FROM roadmaps WHERE id = ?")
       .get(id) as { data: string } | undefined;
     return row?.data ?? null;
+  },
+};
+
+// ── Job repo ──
+
+export interface JobRow {
+  readonly id: string;
+  readonly type: string;
+  readonly parent_id: string | null;
+  readonly status: string;
+  readonly step: string | null;
+  readonly result: string | null;
+  readonly error: string | null;
+  readonly metadata: string | null;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+export const jobRepo = {
+  create(
+    db: Database.Database,
+    id: string,
+    type: string,
+    metadata?: Record<string, unknown>,
+    parentId?: string,
+  ): void {
+    db.prepare(
+      "INSERT INTO jobs (id, type, parent_id, status, metadata) VALUES (?, ?, ?, 'pending', ?)",
+    ).run(id, type, parentId ?? null, metadata ? JSON.stringify(metadata) : null);
+  },
+
+  updateStatus(
+    db: Database.Database,
+    id: string,
+    status: string,
+    step?: string,
+  ): void {
+    db.prepare(
+      "UPDATE jobs SET status = ?, step = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+    ).run(status, step ?? null, id);
+  },
+
+  complete(db: Database.Database, id: string, result: unknown): void {
+    db.prepare(
+      "UPDATE jobs SET status = 'complete', result = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+    ).run(JSON.stringify(result), id);
+  },
+
+  fail(db: Database.Database, id: string, error: string): void {
+    db.prepare(
+      "UPDATE jobs SET status = 'failed', error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+    ).run(error, id);
+  },
+
+  getById(db: Database.Database, id: string): JobRow | null {
+    return (
+      db.prepare("SELECT * FROM jobs WHERE id = ?").get(id) as JobRow | undefined
+    ) ?? null;
+  },
+
+  getByParentId(db: Database.Database, parentId: string): JobRow[] {
+    return db
+      .prepare("SELECT * FROM jobs WHERE parent_id = ? ORDER BY created_at")
+      .all(parentId) as JobRow[];
+  },
+};
+
+// ── Task repo ──
+
+export const taskRepo = {
+  create(
+    db: Database.Database,
+    id: string,
+    jobId: string,
+    name: string,
+    metadata?: Record<string, unknown>,
+  ): void {
+    db.prepare(
+      "INSERT INTO tasks (id, job_id, name, status, metadata) VALUES (?, ?, ?, 'pending', ?)",
+    ).run(id, jobId, name, metadata ? JSON.stringify(metadata) : null);
+  },
+
+  start(db: Database.Database, id: string): void {
+    db.prepare(
+      "UPDATE tasks SET status = 'running', started_at = datetime('now'), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+    ).run(id);
+  },
+
+  complete(db: Database.Database, id: string, metadata?: Record<string, unknown>): void {
+    if (metadata) {
+      db.prepare(
+        "UPDATE tasks SET status = 'complete', completed_at = datetime('now'), metadata = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+      ).run(JSON.stringify(metadata), id);
+    } else {
+      db.prepare(
+        "UPDATE tasks SET status = 'complete', completed_at = datetime('now'), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+      ).run(id);
+    }
+  },
+
+  fail(db: Database.Database, id: string, error: string): void {
+    db.prepare(
+      "UPDATE tasks SET status = 'failed', completed_at = datetime('now'), error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+    ).run(error, id);
+  },
+
+  getByJobId(db: Database.Database, jobId: string): TaskRow[] {
+    return db
+      .prepare("SELECT * FROM tasks WHERE job_id = ? ORDER BY created_at")
+      .all(jobId) as TaskRow[];
+  },
+
+  getById(db: Database.Database, id: string): TaskRow | null {
+    return (
+      db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as TaskRow | undefined
+    ) ?? null;
+  },
+
+  countByStatus(
+    db: Database.Database,
+    jobId: string,
+  ): Record<TaskStatus, number> {
+    const rows = db
+      .prepare(
+        "SELECT status, COUNT(*) as count FROM tasks WHERE job_id = ? GROUP BY status",
+      )
+      .all(jobId) as { status: TaskStatus; count: number }[];
+
+    const counts: Record<TaskStatus, number> = { pending: 0, running: 0, complete: 0, failed: 0 };
+    for (const row of rows) {
+      counts[row.status] = row.count;
+    }
+    return counts;
   },
 };

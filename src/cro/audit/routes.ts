@@ -1,12 +1,14 @@
 /**
- * Audit routes — POST /api/audit, POST /api/audit/:id/roadmap, GET /api/audit/:id
+ * Audit routes — POST /api/audit, POST /api/audit/:id/roadmap, GET /api/audit/:id,
+ *                GET /api/jobs/:id, GET /api/audit/:id/roadmap/:roadmapId
  *
  * Long-running operations return 202 and fire webhooks on completion.
+ * Job state is persisted in SQLite via jobRepo (survives restarts).
  */
 
 import { Hono } from "hono";
 import type { AuditOrchestrator, AuditAnalysisResult, RoadmapGenerationResult } from "../orchestrator.js";
-import { analysisRepo } from "../shared/db.js";
+import { analysisRepo, jobRepo, taskRepo } from "../shared/db.js";
 import type Database from "better-sqlite3";
 
 /**
@@ -45,6 +47,8 @@ function toV1RoadmapShape(result: RoadmapGenerationResult, baseUrl: string) {
     businessModelAnalysis: result.insights.businessModelAnalysis,
     // Flatten competitive
     competitivePositioning: result.competitive.competitivePositioning,
+    // Variation screenshots for matched test ideas
+    variations: result.variations,
   };
 }
 
@@ -74,8 +78,12 @@ export function createAuditRoutes(
     // Generate auditId upfront so we can return it immediately
     const auditId = generateId();
 
+    // Create job record in DB
+    jobRepo.create(db, auditId, "audit", { startUrl, name });
+    jobRepo.updateStatus(db, auditId, "running", "Starting audit");
+
     // Run audit in background — don't await
-    const auditPromise = orchestrator.runAudit({
+    orchestrator.runAudit({
       startUrl,
       runId,
       name,
@@ -89,23 +97,25 @@ export function createAuditRoutes(
       viewportHeight,
       webhookUrl,
       webhookSecret,
-    });
-
-    // Store the promise so polling can check status
-    auditPromises.set(auditId, auditPromise);
-    auditPromise
+      jobId: auditId,
+    })
       .then((result) => {
-        // Reshape to v1-compatible AnalysisResult before storing
-        auditResults.set(auditId, { status: "complete", result: toV1Shape(result, appUrl) });
-        auditIdToAnalysisId.set(auditId, result.analysisId);
+        const v1Result = toV1Shape(result, appUrl);
+        jobRepo.complete(db, auditId, v1Result);
+        // Store the analysisId mapping in job metadata
+        const existing = jobRepo.getById(db, auditId);
+        if (existing) {
+          const meta = existing.metadata ? JSON.parse(existing.metadata) : {};
+          meta.analysisId = result.analysisId;
+          db.prepare(
+            "UPDATE jobs SET metadata = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+          ).run(JSON.stringify(meta), auditId);
+        }
       })
       .catch((err) => {
         const msg = err instanceof Error ? err.message : String(err);
         console.error(`[audit] Audit ${auditId} failed:`, msg);
-        auditResults.set(auditId, { status: "failed", error: msg });
-      })
-      .finally(() => {
-        auditPromises.delete(auditId);
+        jobRepo.fail(db, auditId, msg);
       });
 
     return c.json({ auditId, status: "started" }, 202);
@@ -127,8 +137,15 @@ export function createAuditRoutes(
       return c.json({ error: "likedSlugs array is required" }, 400);
     }
 
-    // Resolve the actual analysisId (audit may have used a different ID)
-    const analysisId = auditIdToAnalysisId.get(id) ?? id;
+    // Resolve the actual analysisId from job metadata or direct match
+    let analysisId = id;
+    const auditJob = jobRepo.getById(db, id);
+    if (auditJob?.metadata) {
+      const meta = JSON.parse(auditJob.metadata);
+      if (meta.analysisId) {
+        analysisId = meta.analysisId;
+      }
+    }
 
     // Verify the analysis exists
     const raw = analysisRepo.getById(db, analysisId);
@@ -138,8 +155,12 @@ export function createAuditRoutes(
 
     const roadmapId = generateId();
 
+    // Create roadmap job in DB
+    jobRepo.create(db, roadmapId, "roadmap", { auditId: id, analysisId }, id);
+    jobRepo.updateStatus(db, roadmapId, "running", "Starting roadmap generation");
+
     // Run roadmap in background
-    const roadmapPromise = orchestrator.generateRoadmap({
+    orchestrator.generateRoadmap({
       auditId: analysisId,
       likedSlugs,
       objective,
@@ -147,23 +168,15 @@ export function createAuditRoutes(
       monthlyTransactions,
       webhookUrl,
       webhookSecret,
-    });
-
-    roadmapPromises.set(roadmapId, roadmapPromise);
-    roadmapPromise
+      roadmapJobId: roadmapId,
+    })
       .then((result) => {
-        roadmapResults.set(roadmapId, {
-          status: "complete",
-          result: toV1RoadmapShape(result, appUrl),
-        });
+        jobRepo.complete(db, roadmapId, toV1RoadmapShape(result, appUrl));
       })
       .catch((err) => {
         const msg = err instanceof Error ? err.message : String(err);
         console.error(`[audit] Roadmap ${roadmapId} failed:`, msg);
-        roadmapResults.set(roadmapId, { status: "failed", error: msg });
-      })
-      .finally(() => {
-        roadmapPromises.delete(roadmapId);
+        jobRepo.fail(db, roadmapId, msg);
       });
 
     return c.json({ auditId: id, roadmapId, status: "started" }, 202);
@@ -172,23 +185,37 @@ export function createAuditRoutes(
   /**
    * GET /api/audit/:id — Poll audit status.
    *
-   * Returns current status: started, complete, or failed.
+   * Returns current status: pending, running, complete, or failed.
    */
   app.get("/api/audit/:id", (c) => {
     const id = c.req.param("id");
 
-    // Check if still running
-    if (auditPromises.has(id)) {
-      return c.json({ auditId: id, status: "running" });
+    // Check job table first
+    const job = jobRepo.getById(db, id);
+    if (job) {
+      if (job.status === "complete" && job.result) {
+        return c.json({
+          auditId: id,
+          status: "complete",
+          result: JSON.parse(job.result),
+        });
+      }
+      if (job.status === "failed") {
+        return c.json({
+          auditId: id,
+          status: "failed",
+          error: job.error,
+        });
+      }
+      // pending or running
+      return c.json({
+        auditId: id,
+        status: job.status,
+        step: job.step,
+      });
     }
 
-    // Check completed results
-    const result = auditResults.get(id);
-    if (result) {
-      return c.json({ auditId: id, ...result });
-    }
-
-    // Maybe it's an analysisId — check the DB
+    // Fallback: maybe it's an analysisId — check the DB directly
     const raw = analysisRepo.getById(db, id);
     if (raw) {
       const stored = JSON.parse(raw);
@@ -209,17 +236,124 @@ export function createAuditRoutes(
     return c.json({ error: "Audit not found" }, 404);
   });
 
+  /**
+   * GET /api/jobs/:id — Generic job status endpoint.
+   *
+   * Returns job status, step, result/error, and child jobs.
+   */
+  app.get("/api/jobs/:id", (c) => {
+    const id = c.req.param("id");
+    const job = jobRepo.getById(db, id);
+
+    if (!job) {
+      return c.json({ error: "Job not found" }, 404);
+    }
+
+    const children = jobRepo.getByParentId(db, id);
+    const taskCounts = taskRepo.countByStatus(db, id);
+    const totalTasks = taskCounts.pending + taskCounts.running + taskCounts.complete + taskCounts.failed;
+
+    return c.json({
+      id: job.id,
+      type: job.type,
+      status: job.status,
+      step: job.step,
+      parentId: job.parent_id,
+      result: job.result ? JSON.parse(job.result) : null,
+      error: job.error,
+      metadata: job.metadata ? JSON.parse(job.metadata) : null,
+      createdAt: job.created_at,
+      updatedAt: job.updated_at,
+      taskSummary: {
+        total: totalTasks,
+        ...taskCounts,
+      },
+      children: children.map((child) => ({
+        id: child.id,
+        type: child.type,
+        status: child.status,
+        step: child.step,
+        error: child.error,
+        createdAt: child.created_at,
+        updatedAt: child.updated_at,
+      })),
+    });
+  });
+
+  /**
+   * GET /api/jobs/:id/tasks — List all tasks for a job.
+   *
+   * Returns tasks sorted by creation time with computed durationMs.
+   */
+  app.get("/api/jobs/:id/tasks", (c) => {
+    const id = c.req.param("id");
+
+    // Verify job exists
+    const job = jobRepo.getById(db, id);
+    if (!job) {
+      return c.json({ error: "Job not found" }, 404);
+    }
+
+    const tasks = taskRepo.getByJobId(db, id);
+
+    return c.json({
+      jobId: id,
+      tasks: tasks.map((task) => {
+        const startMs = task.started_at ? new Date(task.started_at).getTime() : null;
+        const endMs = task.completed_at ? new Date(task.completed_at).getTime() : null;
+        const durationMs = startMs && endMs ? endMs - startMs : null;
+
+        return {
+          id: task.id,
+          name: task.name,
+          status: task.status,
+          startedAt: task.started_at,
+          completedAt: task.completed_at,
+          durationMs,
+          error: task.error,
+          metadata: task.metadata ? JSON.parse(task.metadata) : null,
+          createdAt: task.created_at,
+        };
+      }),
+    });
+  });
+
+  /**
+   * GET /api/audit/:id/roadmap/:roadmapId — Poll roadmap job status.
+   */
+  app.get("/api/audit/:id/roadmap/:roadmapId", (c) => {
+    const roadmapId = c.req.param("roadmapId");
+    const job = jobRepo.getById(db, roadmapId);
+
+    if (!job) {
+      return c.json({ error: "Roadmap job not found" }, 404);
+    }
+
+    if (job.status === "complete" && job.result) {
+      return c.json({
+        roadmapId,
+        status: "complete",
+        result: JSON.parse(job.result),
+      });
+    }
+
+    if (job.status === "failed") {
+      return c.json({
+        roadmapId,
+        status: "failed",
+        error: job.error,
+      });
+    }
+
+    return c.json({
+      roadmapId,
+      status: job.status,
+      step: job.step,
+    });
+  });
+
   return app;
 }
-
-// ── In-memory state for async operations ──
-// (In production, use Redis or a proper job queue)
-
-const auditPromises = new Map<string, Promise<unknown>>();
-const auditResults = new Map<string, { status: string; result?: unknown; error?: string }>();
-const auditIdToAnalysisId = new Map<string, string>();
-const roadmapPromises = new Map<string, Promise<unknown>>();
-const roadmapResults = new Map<string, { status: string; result?: unknown; error?: string }>();
 
 function generateId(): string {
   return (

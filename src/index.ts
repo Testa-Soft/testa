@@ -6,6 +6,11 @@
 // env vars still win.
 import "dotenv/config";
 
+import { logger, installConsoleOverride } from "./logger.js";
+
+// Route all console.* calls through pino before any other import runs.
+installConsoleOverride();
+
 import { WorkflowEngine } from "./core/workflow-engine.js";
 import { WorkflowRegistry } from "./workflows/registry.js";
 import { WebhookRouter } from "./webhooks/webhook-router.js";
@@ -20,11 +25,15 @@ import { createCroRoutes } from "./cro/index.js";
 // ─── Bootstrap ───
 
 const registry = new WorkflowRegistry();
+const engineLogger = logger.child({ module: "engine" });
 const engine = new WorkflowEngine({
   maxConcurrency: 10,
-  onStepStart: (stepId) => console.log(`  > Starting: ${stepId}`),
+  onStepStart: (stepId) => engineLogger.info({ stepId }, `Starting: ${stepId}`),
   onStepComplete: (stepId, result) =>
-    console.log(`  > ${result.status === "completed" ? "Done" : "Failed"}: ${stepId} (${result.durationMs ?? 0}ms)`),
+    engineLogger.info(
+      { stepId, status: result.status, durationMs: result.durationMs ?? 0 },
+      `${result.status === "completed" ? "Done" : "Failed"}: ${stepId} (${result.durationMs ?? 0}ms)`,
+    ),
 });
 
 // Claude clients
@@ -53,7 +62,7 @@ const geminiApiKey = process.env["GEMINI_API_KEY_NEW"]?.trim().replace(/['"]/g, 
 const croApp = geminiApiKey
   ? createCroRoutes({
       geminiApiKey,
-      apiKeySecret: process.env["CRO_API_KEY"] ?? "cro-secret-123",
+      apiKeySecret: process.env["CRO_API_KEY"] || "cro-secret-123",
       dbPath: process.env["CRO_DB_PATH"],
       appUrl: process.env["APP_URL"],
       anthropicApiKey: process.env["ANTHROPIC_API_KEY"],
@@ -61,9 +70,9 @@ const croApp = geminiApiKey
   : undefined;
 
 if (geminiApiKey) {
-  console.log("CRO module enabled (GEMINI_API_KEY_NEW detected)");
+  logger.info("CRO module enabled (GEMINI_API_KEY_NEW detected)");
 } else {
-  console.log("CRO module disabled (no GEMINI_API_KEY_NEW)");
+  logger.info("CRO module disabled (no GEMINI_API_KEY_NEW)");
 }
 
 // API app

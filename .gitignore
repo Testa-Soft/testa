@@ -4,3 +4,6 @@ dist/
 *.tsbuildinfo
 coverage/
 storage/screenshots/*
+storage/variations/*
+*.db
+logs/

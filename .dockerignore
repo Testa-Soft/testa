@@ -3,4 +3,6 @@ dist
 storage
 .env
 *.log
+*.db
+logs
 .git

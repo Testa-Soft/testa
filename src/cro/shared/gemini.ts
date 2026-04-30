@@ -206,15 +206,11 @@ export const roadmapResponseSchema = {
                   win: {
                     type: Type.OBJECT,
                     properties: {
-                      recommendation: {
-                        type: Type.STRING,
-                        description:
-                          "A massive, multi-channel action plan (300-500 words). MUST use numbered sections: 1. Email Marketing, 2. Meta & Google Ads, 3. Website & Product Improvements. Each section must have 2-3 specific tactics with bolded titles and detailed implementation steps. This is a full-funnel exploitation strategy.",
-                      },
+                      // recommendation disabled — re-enable when recommendation feature is needed
                       interpretation: {
                         type: Type.STRING,
                         description:
-                          "A massive 'Senior CRO Expert Insight' (250-400 words). MUST follow this structure: 1. Critical Interpretation of Why It Won (Detailed analysis of hypothesis vs reality, 2-3 bolded sub-points like **Psychological Trigger:**, and a **Conclusion:**). 2. Next Best Logical A/B Test Idea (**Test Idea:**, **Hypothesis:**, **Why this makes sense:**).",
+                          "A 'Senior CRO Expert Insight' (150-250 words). Structure: 1. Critical Interpretation of Why It Won (analysis, 1-2 bolded sub-points like **Psychological Trigger:**, and a **Conclusion:**). 2. Next Best Logical A/B Test Idea (**Test Idea:**, **Hypothesis:**, **Why this makes sense:**).",
                       },
                       nextNodeId: {
                         type: Type.STRING,
@@ -222,20 +218,16 @@ export const roadmapResponseSchema = {
                           "ID of the next test node, or empty string if end of branch.",
                       },
                     },
-                    required: ["recommendation", "interpretation", "nextNodeId"],
+                    required: ["interpretation", "nextNodeId"],
                   },
                   loss: {
                     type: Type.OBJECT,
                     properties: {
-                      recommendation: {
-                        type: Type.STRING,
-                        description:
-                          "A massive, multi-channel action plan (300-500 words). MUST use numbered sections: 1. Email Marketing, 2. Meta & Google Ads, 3. Website & Product Improvements. Each section must have 2-3 specific tactics with bolded titles and detailed implementation steps. This is a full-funnel exploitation strategy.",
-                      },
+                      // recommendation disabled — re-enable when recommendation feature is needed
                       interpretation: {
                         type: Type.STRING,
                         description:
-                          "A massive 'Senior CRO Expert Insight' (250-400 words). MUST follow this structure: 1. Critical Interpretation of Why It Lost (Detailed analysis of hypothesis vs reality, 2-3 bolded sub-points like **Friction Trap:**, and a **Conclusion:**). 2. Next Best Logical A/B Test Idea (**Test Idea:**, **Hypothesis:**, **Why this makes sense:**).",
+                          "A 'Senior CRO Expert Insight' (150-250 words). Structure: 1. Critical Interpretation of Why It Lost (analysis, 1-2 bolded sub-points like **Friction Trap:**, and a **Conclusion:**). 2. Next Best Logical A/B Test Idea (**Test Idea:**, **Hypothesis:**, **Why this makes sense:**).",
                       },
                       nextNodeId: {
                         type: Type.STRING,
@@ -243,20 +235,16 @@ export const roadmapResponseSchema = {
                           "ID of the next test node, or empty string if end of branch.",
                       },
                     },
-                    required: ["recommendation", "interpretation", "nextNodeId"],
+                    required: ["interpretation", "nextNodeId"],
                   },
                   inconclusive: {
                     type: Type.OBJECT,
                     properties: {
-                      recommendation: {
-                        type: Type.STRING,
-                        description:
-                          "A massive, multi-channel action plan (300-500 words). MUST use numbered sections: 1. Email Marketing, 2. Meta & Google Ads, 3. Website & Product Improvements. Each section must have 2-3 specific tactics with bolded titles and detailed implementation steps. This is a full-funnel exploitation strategy.",
-                      },
+                      // recommendation disabled — re-enable when recommendation feature is needed
                       interpretation: {
                         type: Type.STRING,
                         description:
-                          "A massive 'Senior CRO Expert Insight' (250-400 words). MUST follow this structure: 1. Critical Interpretation of Why It Was Inconclusive (Detailed analysis of hypothesis vs reality, 2-3 bolded sub-points like **Signal Noise:**, and a **Conclusion:**). 2. Next Best Logical A/B Test Idea (**Test Idea:**, **Hypothesis:**, **Why this makes sense:**).",
+                          "A 'Senior CRO Expert Insight' (150-250 words). Structure: 1. Critical Interpretation of Why It Was Inconclusive (analysis, 1-2 bolded sub-points like **Signal Noise:**, and a **Conclusion:**). 2. Next Best Logical A/B Test Idea (**Test Idea:**, **Hypothesis:**, **Why this makes sense:**).",
                       },
                       nextNodeId: {
                         type: Type.STRING,
@@ -264,7 +252,7 @@ export const roadmapResponseSchema = {
                           "ID of the next test node, or empty string if end of branch.",
                       },
                     },
-                    required: ["recommendation", "interpretation", "nextNodeId"],
+                    required: ["interpretation", "nextNodeId"],
                   },
                 },
                 required: ["win", "loss", "inconclusive"],

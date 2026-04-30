@@ -71,6 +71,12 @@ export async function capturePage(opts: CapturePageOptions): Promise<CaptureResu
 
   await prepareForScreenshot(page);
 
+  // Wait for at least one visible content element (catches SPA transitions
+  // where the DOM is empty during page swap)
+  await page
+    .waitForSelector("h1, h2, h3, h4, p, img, form, button", { timeout: 3000 })
+    .catch(() => {});
+
   // Full-page screenshot
   const fullBuffer = await page.screenshot({
     fullPage: true,
@@ -85,51 +91,60 @@ export async function capturePage(opts: CapturePageOptions): Promise<CaptureResu
   session.recordScreenshot(url, hash);
   session.markUrlVisited(url);
 
-  // Per-section screenshots (best-effort)
-  const sections: RawSectionRecord[] = [];
-  try {
-    const sectionInfos = await detectSections(page);
-    const sectionCapture = await captureSectionScreenshots(
-      page,
-      sectionInfos,
-      {
-        viewportWidth: config.viewportWidth,
-        viewportHeight: config.viewportHeight,
-      },
-    );
-
-    for (let i = 0; i < sectionCapture.results.length; i++) {
-      const cap = sectionCapture.results[i]!;
-      const secSeq = i + 1;
-      const secSlug = labelToSlug(cap.info.label);
-      const secRef = await store.writeSection(
-        pageSeq,
-        pageSlug,
-        secSeq,
-        secSlug,
-        cap.buffer,
-      );
-
-      sections.push({
-        seq: secSeq,
-        slug: secSlug,
-        label: cap.info.label,
-        tag: cap.info.tag,
-        role: cap.info.role,
-        headingText: cap.info.headingText,
-        bounds: cap.capturedBounds,
-        elementCount: cap.info.elementCount,
-        screenshotPath: secRef.relativePath,
-        screenshotAbsolutePath: secRef.absolutePath,
-        sizeBytes: secRef.sizeBytes,
-      });
-    }
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    logger.warning(`Section capture failed for page ${pageSeq}: ${msg}`);
+  // Check for URL drift (scroll-triggered navigation during screenshot)
+  const urlAfterScreenshot = page.url();
+  const urlDrifted = urlAfterScreenshot !== url;
+  if (urlDrifted) {
+    logger.warning(`URL drifted: "${url}" → "${urlAfterScreenshot}" — skipping sections`);
   }
 
-  // Build page record
+  // Per-section screenshots (best-effort, skip if URL drifted)
+  const sections: RawSectionRecord[] = [];
+  if (!urlDrifted) {
+    try {
+      const sectionInfos = await detectSections(page);
+      const sectionCapture = await captureSectionScreenshots(
+        page,
+        sectionInfos,
+        {
+          viewportWidth: config.viewportWidth,
+          viewportHeight: config.viewportHeight,
+        },
+      );
+
+      for (let i = 0; i < sectionCapture.results.length; i++) {
+        const cap = sectionCapture.results[i]!;
+        const secSeq = i + 1;
+        const secSlug = labelToSlug(cap.info.label);
+        const secRef = await store.writeSection(
+          pageSeq,
+          pageSlug,
+          secSeq,
+          secSlug,
+          cap.buffer,
+        );
+
+        sections.push({
+          seq: secSeq,
+          slug: secSlug,
+          label: cap.info.label,
+          tag: cap.info.tag,
+          role: cap.info.role,
+          headingText: cap.info.headingText,
+          bounds: cap.capturedBounds,
+          elementCount: cap.info.elementCount,
+          screenshotPath: secRef.relativePath,
+          screenshotAbsolutePath: secRef.absolutePath,
+          sizeBytes: secRef.sizeBytes,
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.warning(`Section capture failed for page ${pageSeq}: ${msg}`);
+    }
+  }
+
+  // Build page record — use original URL for title fallback if drifted
   const title = await page.title();
   const parsedUrl = new URL(url);
   const pathString =

@@ -6,11 +6,20 @@ services:
       - "3001:3000"
     volumes:
       - screenshots:/app/storage/screenshots
+      - variations:/app/storage/variations
+      - cro-data:/app/data
     environment:
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - GEMINI_API_KEY_NEW=${GEMINI_API_KEY_NEW}
+      - CRO_API_KEY=${CRO_API_KEY}
+      - CRO_DB_PATH=/app/data/cro.db
+      - APP_URL=${APP_URL}
       - BASE_URL=${BASE_URL}
+      - UI_DIST_DIR=/app/frontend/cro/dist
       - PORT=3000
     mem_limit: 2g
 
 volumes:
   screenshots:
+  variations:
+  cro-data:

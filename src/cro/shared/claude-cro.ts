@@ -182,6 +182,14 @@ export async function generateWithClaude<T>(
     throw new Error("Claude returned empty response for CRO generation");
   }
 
+  if (response.stop_reason === "max_tokens") {
+    console.warn(
+      `[CRO:claude] WARNING: Response truncated (stop_reason=max_tokens). ` +
+        `Used ${response.usage.output_tokens}/${opts.maxTokens} output tokens. ` +
+        `JSON will likely be malformed.`,
+    );
+  }
+
   // Try parsing the primary response
   const primaryResult = tryParseAndValidate(responseText, opts.schema, "claude", opts.normalize);
   if ("data" in primaryResult) {

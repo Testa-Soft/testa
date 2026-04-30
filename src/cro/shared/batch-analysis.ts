@@ -53,7 +53,7 @@ export const batchObservationSchema = z.object({
 export type BatchObservation = z.infer<typeof batchObservationSchema>;
 export type PageObservation = z.infer<typeof pageObservationSchema>;
 
-const OBSERVATION_SCHEMA_HINT = `{
+export const OBSERVATION_SCHEMA_HINT = `{
   "pageObservations": [
     {
       "pageUrl": "string",

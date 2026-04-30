@@ -51,6 +51,15 @@ export const analysisZodSchema = z.object({
       estimatedRevenueImpact: z.string().optional().default(""),
     }).passthrough(),
   ),
+  criticalFixes: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      description: z.string(),
+      impact: impactEnum,
+      affectedArea: z.string(),
+    }),
+  ).optional().default([]),
 }).passthrough();
 
 /**
@@ -110,11 +119,28 @@ export function normalizeAnalysisResponse(parsed: Record<string, unknown>): Reco
     };
   });
 
+  // Normalize critical fixes
+  const rawFixes = (
+    parsed.critical_fixes ?? parsed.criticalFixes ??
+    inner.critical_fixes ?? inner.criticalFixes ??
+    []
+  ) as Record<string, unknown>[];
+
+  const criticalFixes = rawFixes.map((f) => ({
+    ...f,
+    id: (f.id ?? "") as string,
+    name: (f.name ?? "") as string,
+    description: (f.description ?? "") as string,
+    impact: f.impact ?? "Medium",
+    affectedArea: (f.affectedArea ?? f.affected_area ?? "") as string,
+  }));
+
   return {
     ...inner,
     id: inner.id ?? parsed.id ?? "",
     overallAssessment,
     testIdeas,
+    criticalFixes,
   };
 }
 
@@ -131,6 +157,15 @@ export const ANALYSIS_SCHEMA_HINT = `{
       "rationale": "string (one-sentence rationale)",
       "estimatedConversionUplift": "string (e.g. +5% relative uplift)",
       "estimatedRevenueImpact": "string (estimated monthly revenue increase)"
+    }
+  ],
+  "criticalFixes": [
+    {
+      "id": "string (unique identifier, e.g. fix-001)",
+      "name": "string (short fix name)",
+      "description": "string (what is wrong and what to do)",
+      "impact": "High | Medium | Low",
+      "affectedArea": "string (e.g. Checkout page, Hero section)"
     }
   ]
 }`;

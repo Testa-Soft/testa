@@ -2,22 +2,38 @@
  * Decision Tree Builder Agent — generates a 3-month strategic decision tree
  * and holistic strategy from selected test ideas using Claude Sonnet.
  *
- * Called during roadmap generation with the user's selected ("liked") tests.
+ * Uses a 2-phase approach to avoid token truncation:
+ *   Phase 1: Structure call — tree topology, node metadata, nextNodeId refs (~2K tokens)
+ *   Phase 2: Per-node calls (parallel) — rich branch content for each node (~2.5K tokens each)
+ *   Phase 3: Assembly — merge structure + branch content into DecisionTreeResult
  */
 
 import type Anthropic from "@anthropic-ai/sdk";
 import type { z } from "zod";
 import { generateWithClaude } from "../shared/claude-cro.js";
-import { buildDecisionTreePrompt, type RoadmapPromptInputs } from "../shared/prompts.js";
+import {
+  buildTreeStructurePrompt,
+  buildNodeBranchesPrompt,
+  buildRoadmapContext,
+  type RoadmapPromptInputs,
+} from "../shared/prompts.js";
 import {
   decisionTreePartialSchema,
-  DECISION_TREE_SCHEMA_HINT,
+  treeStructureSchema,
+  nodeBranchesSchema,
+  TREE_STRUCTURE_SCHEMA_HINT,
+  NODE_BRANCHES_SCHEMA_HINT,
 } from "../roadmap/service.js";
+import { validateRoadmapCompleteness, type RoadmapValidationIssue } from "../shared/roadmap-validator.js";
 
 const DEFAULT_MODEL = "claude-sonnet-4-5-20250929";
 const ROADMAP_SYSTEM = `You are a world-class CRO Strategist and Business Consultant. You specialize in A/B testing roadmaps, conversion optimization, competitive analysis, and business growth strategy. Respond with structured JSON only.`;
 
 export type DecisionTreeResult = z.infer<typeof decisionTreePartialSchema>;
+
+export interface BuildProgressCallback {
+  (step: string, detail?: string): void;
+}
 
 export class DecisionTreeBuilder {
   private readonly anthropic: Anthropic;
@@ -31,10 +47,16 @@ export class DecisionTreeBuilder {
   /**
    * Build a decision tree roadmap from selected test ideas.
    *
+   * 2-phase approach:
+   *   1. Structure call → tree topology (small output, no branch content)
+   *   2. Per-node calls (parallel) → rich branch content for each node
+   *   3. Assembly → merge into DecisionTreeResult
+   *
    * @param selectedTests - User's selected ("liked") test ideas (prioritized)
    * @param observationsText - Text summary of page observations for context
    * @param businessContext - Business parameters (objective, traffic, etc.)
    * @param allTests - All available test ideas (used to fill roadmap to 6+ nodes)
+   * @param onProgress - Optional callback for progress reporting
    */
   async build(
     selectedTests: readonly { readonly name: string; readonly hypothesis: string }[],
@@ -46,6 +68,7 @@ export class DecisionTreeBuilder {
       readonly baselineCR: number;
     },
     allTests?: readonly { readonly name: string; readonly hypothesis: string }[],
+    onProgress?: BuildProgressCallback,
   ): Promise<DecisionTreeResult> {
     console.log(
       `[CRO:decision-tree-builder] Building from ${selectedTests.length} liked tests ` +
@@ -63,21 +86,247 @@ export class DecisionTreeBuilder {
       observationsText,
     };
 
-    const result = await generateWithClaude(this.anthropic, {
+    // ── Phase 1: Structure call ──
+    onProgress?.("Building decision tree structure");
+    console.log(`[CRO:decision-tree-builder] Phase 1: Structure call...`);
+    const structureStart = Date.now();
+
+    const structure = await generateWithClaude(this.anthropic, {
       model: this.model,
       system: ROADMAP_SYSTEM,
-      prompt: buildDecisionTreePrompt(promptInputs),
+      prompt: buildTreeStructurePrompt(promptInputs),
       imageParts: [],
-      maxTokens: 6144,
-      schema: decisionTreePartialSchema,
-      schemaHint: DECISION_TREE_SCHEMA_HINT,
+      maxTokens: 4096,
+      schema: treeStructureSchema,
+      schemaHint: TREE_STRUCTURE_SCHEMA_HINT,
     });
 
+    const nodeCount = structure.decisionTree.nodes.length;
     console.log(
-      `[CRO:decision-tree-builder] Done in ${Date.now() - start}ms — ` +
-        `nodes=${result.decisionTree?.nodes?.length ?? 0}`,
+      `[CRO:decision-tree-builder] Phase 1 done in ${Date.now() - structureStart}ms — ` +
+        `${nodeCount} nodes`,
+    );
+
+    // Build business context text for per-node prompts
+    const businessContextText = buildRoadmapContext(promptInputs);
+
+    // ── Phase 2: Per-node branch content calls (parallel) ──
+    onProgress?.("Generating node content", `0/${nodeCount}`);
+    console.log(
+      `[CRO:decision-tree-builder] Phase 2: ${nodeCount} parallel per-node calls...`,
+    );
+    const phase2Start = Date.now();
+
+    let completedNodes = 0;
+    const branchResults = await Promise.all(
+      structure.decisionTree.nodes.map(async (node) => {
+        const nodeStart = Date.now();
+        console.log(
+          `[CRO:decision-tree-builder] Node "${node.name}" — starting branch generation`,
+        );
+
+        const branches = await generateWithClaude(this.anthropic, {
+          model: "claude-haiku-4-5-20251001",
+          system: ROADMAP_SYSTEM,
+          prompt: buildNodeBranchesPrompt(
+            { name: node.name, hypothesis: node.hypothesis, rationale: node.rationale },
+            businessContextText,
+            observationsText,
+          ),
+          imageParts: [],
+          maxTokens: 8192,
+          schema: nodeBranchesSchema,
+          schemaHint: NODE_BRANCHES_SCHEMA_HINT,
+        });
+
+        completedNodes++;
+        onProgress?.("Generating node content", `${completedNodes}/${nodeCount}`);
+        console.log(
+          `[CRO:decision-tree-builder] Node "${node.name}" done in ${Date.now() - nodeStart}ms ` +
+            `(${completedNodes}/${nodeCount})`,
+        );
+
+        return { nodeId: node.id, branches };
+      }),
+    );
+
+    console.log(
+      `[CRO:decision-tree-builder] Phase 2 done in ${Date.now() - phase2Start}ms — ` +
+        `all ${nodeCount} nodes complete`,
+    );
+
+    // ── Phase 3: Assembly ──
+    const branchMap = new Map(branchResults.map((r) => [r.nodeId, r.branches]));
+
+    const assembledNodes = structure.decisionTree.nodes.map((node) => {
+      const branches = branchMap.get(node.id);
+      if (!branches) {
+        throw new Error(`Missing branch content for node ${node.id} ("${node.name}")`);
+      }
+      return {
+        ...node,
+        branches: {
+          win: { ...branches.win, nextNodeId: node.branches.win.nextNodeId },
+          loss: { ...branches.loss, nextNodeId: node.branches.loss.nextNodeId },
+          inconclusive: { ...branches.inconclusive, nextNodeId: node.branches.inconclusive.nextNodeId },
+        },
+      };
+    });
+
+    let result: DecisionTreeResult = {
+      id: structure.id,
+      summary: structure.summary,
+      totalRevenueImpact: structure.totalRevenueImpact,
+      rpvImprovement: structure.rpvImprovement,
+      decisionTree: {
+        rootNodeId: structure.decisionTree.rootNodeId,
+        nodes: assembledNodes,
+      },
+      holisticStrategy: structure.holisticStrategy,
+    };
+
+    // ── Validation + targeted retry ──
+    const validation = validateRoadmapCompleteness(result);
+
+    if (!validation.valid) {
+      console.log(
+        `[CRO:decision-tree-builder] Validation found ${validation.issues.length} issues — attempting targeted retry`,
+      );
+
+      result = await this.retryFailingNodes(
+        result,
+        validation.issues,
+        businessContextText,
+        observationsText,
+        structure,
+      );
+    }
+
+    const totalMs = Date.now() - start;
+    console.log(
+      `[CRO:decision-tree-builder] Done in ${totalMs}ms — ` +
+        `${nodeCount} nodes with rich branches`,
     );
 
     return result;
+  }
+
+  /**
+   * Retry only the specific nodes whose branch interpretations failed validation.
+   * Max 1 retry per failing node. Returns an updated result with retried content merged in.
+   */
+  private async retryFailingNodes(
+    result: DecisionTreeResult,
+    issues: readonly RoadmapValidationIssue[],
+    businessContextText: string,
+    observationsText: string,
+    structure: z.infer<typeof treeStructureSchema>,
+  ): Promise<DecisionTreeResult> {
+    // Collect unique node IDs that have branch interpretation issues
+    const failingNodeIds = new Set<string>();
+    for (const issue of issues) {
+      const match = issue.field.match(/^node\[(.+?)\]\.branches\./);
+      if (match?.[1]) {
+        failingNodeIds.add(match[1]);
+      }
+    }
+
+    if (failingNodeIds.size === 0) {
+      // Only non-branch issues (e.g. holisticStrategy) — log and return as-is
+      console.log(
+        `[CRO:decision-tree-builder] No branch issues to retry — ${issues.length} non-branch issues remain`,
+      );
+      return result;
+    }
+
+    console.log(
+      `[CRO:decision-tree-builder] Retrying ${failingNodeIds.size} nodes: ${[...failingNodeIds].join(", ")}`,
+    );
+
+    // Retry each failing node in parallel
+    const retryResults = await Promise.all(
+      result.decisionTree.nodes
+        .filter((node) => failingNodeIds.has(node.id))
+        .map(async (node) => {
+          const structureNode = structure.decisionTree.nodes.find((n) => n.id === node.id);
+          if (!structureNode) return { nodeId: node.id, branches: null };
+
+          try {
+            const retryPrompt = buildNodeBranchesPrompt(
+              { name: node.name, hypothesis: node.hypothesis, rationale: node.rationale },
+              businessContextText,
+              observationsText,
+            ) + `\n\nIMPORTANT: Your previous response was missing required content. ` +
+              `You MUST include the "2. Next Best Test" section with "**Test Idea:**", ` +
+              `"**Hypothesis:**", and "**Why this makes sense:**" lines in EVERY branch interpretation.`;
+
+            const branches = await generateWithClaude(this.anthropic, {
+              model: "claude-haiku-4-5-20251001",
+              system: ROADMAP_SYSTEM,
+              prompt: retryPrompt,
+              imageParts: [],
+              maxTokens: 8192,
+              schema: nodeBranchesSchema,
+              schemaHint: NODE_BRANCHES_SCHEMA_HINT,
+            });
+
+            console.log(`[CRO:decision-tree-builder] Retry succeeded for node "${node.name}"`);
+            return { nodeId: node.id, branches };
+          } catch (err) {
+            console.warn(
+              `[CRO:decision-tree-builder] Retry failed for node "${node.name}": ` +
+                (err instanceof Error ? err.message : String(err)),
+            );
+            return { nodeId: node.id, branches: null };
+          }
+        }),
+    );
+
+    // Merge retried branches into the result
+    const retryMap = new Map(
+      retryResults
+        .filter((r) => r.branches !== null)
+        .map((r) => [r.nodeId, r.branches!]),
+    );
+
+    if (retryMap.size === 0) {
+      console.warn(
+        `[CRO:decision-tree-builder] All retries failed — proceeding with original content`,
+      );
+      return result;
+    }
+
+    const updatedNodes = result.decisionTree.nodes.map((node) => {
+      const retried = retryMap.get(node.id);
+      if (!retried) return node;
+
+      const structureNode = structure.decisionTree.nodes.find((n) => n.id === node.id);
+      return {
+        ...node,
+        branches: {
+          win: { ...retried.win, nextNodeId: structureNode?.branches.win.nextNodeId ?? node.branches.win.nextNodeId },
+          loss: { ...retried.loss, nextNodeId: structureNode?.branches.loss.nextNodeId ?? node.branches.loss.nextNodeId },
+          inconclusive: { ...retried.inconclusive, nextNodeId: structureNode?.branches.inconclusive.nextNodeId ?? node.branches.inconclusive.nextNodeId },
+        },
+      };
+    });
+
+    const updatedResult: DecisionTreeResult = {
+      ...result,
+      decisionTree: { ...result.decisionTree, nodes: updatedNodes },
+    };
+
+    // Re-validate after retry
+    const revalidation = validateRoadmapCompleteness(updatedResult);
+    if (!revalidation.valid) {
+      console.warn(
+        `[CRO:decision-tree-builder] Post-retry validation still has ${revalidation.issues.length} issues: ` +
+          revalidation.issues.map((i) => `${i.field}: ${i.problem}`).join("; "),
+      );
+    } else {
+      console.log(`[CRO:decision-tree-builder] Post-retry validation passed`);
+    }
+
+    return updatedResult;
   }
 }

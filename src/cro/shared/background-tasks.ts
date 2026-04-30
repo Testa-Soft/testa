@@ -8,7 +8,9 @@
  *  - allSettled() / hasFailed() for roadmap-phase polling
  */
 
+import type Database from "better-sqlite3";
 import type { CrawlerLogger } from "../../workflows/funnel-crawl/types.js";
+import { taskRepo } from "./db.js";
 
 // ── Types ──
 
@@ -36,6 +38,8 @@ interface MutableTaskState {
   readonly maxRetries: number;
   readonly resolve: () => void;
   readonly promise: Promise<void>;
+  /** DB task ID — set when db + jobId are provided. */
+  readonly dbTaskId?: string;
 }
 
 export interface EnqueueOptions<T> {
@@ -44,6 +48,8 @@ export interface EnqueueOptions<T> {
   readonly fn: () => Promise<T>;
   readonly onComplete: (result: T) => void;
   readonly maxRetries?: number;
+  /** Job ID for DB task tracking. If provided (along with db), a task record is created. */
+  readonly jobId?: string;
 }
 
 // ── Manager ──
@@ -51,14 +57,16 @@ export interface EnqueueOptions<T> {
 export class BackgroundTaskManager {
   private readonly tasks = new Map<string, MutableTaskState>();
   private readonly logger: CrawlerLogger;
+  private readonly db?: Database.Database;
   private nextId = 1;
 
-  constructor(logger?: CrawlerLogger) {
+  constructor(logger?: CrawlerLogger, db?: Database.Database) {
     this.logger = logger ?? {
       info: (msg: string) => console.log(`[bg-tasks] ${msg}`),
       warning: (msg: string) => console.warn(`[bg-tasks] ${msg}`),
       error: (msg: string) => console.error(`[bg-tasks] ${msg}`),
     };
+    this.db = db;
   }
 
   /**
@@ -72,6 +80,21 @@ export class BackgroundTaskManager {
       resolve = r;
     });
 
+    // Create + start DB task record if db and jobId are provided
+    let dbTaskId: string | undefined;
+    if (this.db && opts.jobId) {
+      try {
+        dbTaskId = `task-${opts.agentName}-${Date.now()}`;
+        taskRepo.create(this.db, dbTaskId, opts.jobId, opts.agentName);
+        taskRepo.start(this.db, dbTaskId);
+      } catch (err) {
+        this.logger.error(
+          `[bg-tasks] DB task create failed for ${opts.agentName}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        dbTaskId = undefined;
+      }
+    }
+
     const state: MutableTaskState = {
       id,
       analysisId: opts.analysisId,
@@ -82,6 +105,7 @@ export class BackgroundTaskManager {
       maxRetries: opts.maxRetries ?? 2,
       resolve: resolve!,
       promise,
+      dbTaskId,
     };
 
     this.tasks.set(id, state);
@@ -166,6 +190,7 @@ export class BackgroundTaskManager {
         state.status = "done";
         state.completedAt = new Date();
         this.logger.info(`[${state.agentName}] completed`);
+        this.completeDbTask(state);
 
         try {
           onComplete(result);
@@ -197,10 +222,33 @@ export class BackgroundTaskManager {
           this.logger.error(
             `[${state.agentName}] permanently failed after ${state.maxRetries + 1} attempts: ${msg}`,
           );
+          this.failDbTask(state, msg);
           state.resolve(); // resolve (not reject) so waitForAgent doesn't throw
           return;
         }
       }
+    }
+  }
+
+  private completeDbTask(state: MutableTaskState): void {
+    if (!this.db || !state.dbTaskId) return;
+    try {
+      taskRepo.complete(this.db, state.dbTaskId);
+    } catch (err) {
+      this.logger.error(
+        `[bg-tasks] DB task complete failed for ${state.agentName}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  private failDbTask(state: MutableTaskState, error: string): void {
+    if (!this.db || !state.dbTaskId) return;
+    try {
+      taskRepo.fail(this.db, state.dbTaskId, error);
+    } catch (err) {
+      this.logger.error(
+        `[bg-tasks] DB task fail failed for ${state.agentName}: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 }

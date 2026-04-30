@@ -11,10 +11,45 @@ import {
   generateVariation,
   DEFAULT_VARIATION_MODEL,
 } from "../../workflows/variation-generator/gemini.js";
-import { VariationStore } from "../../workflows/variation-generator/storage/variation-store.js";
+import {
+  VariationStore,
+  VARIATION_URL_PREFIX,
+} from "../../workflows/variation-generator/storage/variation-store.js";
+import {
+  labelToSlug,
+  seqSlug,
+} from "../../workflows/funnel-crawl/storage/slug.js";
 import { loadSectionScreenshot } from "./screenshot-loader.js";
 import type { SectionMatch } from "./section-matcher.js";
 import type { RoadmapVariation } from "./types.js";
+
+/**
+ * Pre-compute deterministic variation URLs without generating images.
+ *
+ * URLs follow the same pattern as `VariationStore.writeVariation()`:
+ *   `{VARIATION_URL_PREFIX}/{runId}/{seqSlug(seq, labelToSlug(hypothesis))}.png`
+ *
+ * This enables returning the roadmap immediately with variation URLs
+ * while the actual image generation runs in the background.
+ */
+export function computeVariationUrls(
+  matches: readonly SectionMatch[],
+  variationRunId: string,
+  appUrl?: string,
+): readonly RoadmapVariation[] {
+  return matches.map((match, i) => {
+    const slug = labelToSlug(match.hypothesis);
+    const filename = `${seqSlug(i + 1, slug)}.png`;
+    const apiPath = `${VARIATION_URL_PREFIX}/${variationRunId}/${filename}`;
+    const finalUrl = appUrl ? `${appUrl}${apiPath}` : apiPath;
+    return {
+      testSlug: match.testSlug,
+      sectionSlug: match.sectionEntry.semanticSlug,
+      variationUrl: finalUrl,
+      hypothesis: match.hypothesis,
+    };
+  });
+}
 
 /**
  * Generate variation images for each section match and persist them.
@@ -28,6 +63,7 @@ export async function generateVariationsForMatches(
   matches: readonly SectionMatch[],
   variationRunId: string,
   appUrl?: string,
+  businessContext?: string,
 ): Promise<readonly RoadmapVariation[]> {
   if (matches.length === 0) {
     console.log(`[CRO:variation-runner] No matches, skipping`);
@@ -71,6 +107,7 @@ export async function generateVariationsForMatches(
             imagePart.inlineData.data,
             imagePart.inlineData.mimeType,
             match.hypothesis,
+            businessContext,
           );
           console.log(
             `[CRO:variation-runner]   [${i + 1}] Variation generated in ${Date.now() - genStart}ms`,

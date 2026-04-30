@@ -2,6 +2,26 @@
  * CRO domain types — ported verbatim from testa-cro-agent server.ts
  */
 
+// ── Crawl area stats ──
+
+export interface CrawlAreaStat {
+  readonly slug: string;
+  readonly category: string;
+  readonly sectionCount: number;
+  readonly pageCount: number;
+  readonly findingsCount: number;
+}
+
+// ── Critical fixes ──
+
+export interface CriticalFix {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly impact: "High" | "Medium" | "Low";
+  readonly affectedArea: string;
+}
+
 // ── Analysis ──
 
 export interface ImagePart {
@@ -37,6 +57,7 @@ export interface AnalysisResult {
   readonly id: string;
   readonly overallAssessment: string;
   readonly testIdeas: readonly TestIdea[];
+  readonly criticalFixes?: readonly CriticalFix[];
   readonly analysisId?: string;
   readonly shareUrl?: string;
 }
@@ -63,7 +84,7 @@ export interface HolisticStrategyItem {
 }
 
 export interface DecisionTreeBranch {
-  readonly recommendation: string;
+  // readonly recommendation: string;  // disabled — re-enable when recommendation feature is needed
   readonly interpretation: string;
   readonly nextNodeId: string;
 }
@@ -124,6 +145,8 @@ export interface RoadmapResult {
     readonly competitors: readonly CompetitorEntry[];
     readonly insight: string;
   };
+  readonly crawlAreaStats?: readonly CrawlAreaStat[];
+  readonly criticalFixes?: readonly CriticalFix[];
 }
 
 // ── Roadmap generation options ──
@@ -165,6 +188,38 @@ export interface RoadmapVariation {
 // ── CRO provider ──
 
 export type CroProvider = "claude" | "gemini";
+
+// ── Task tracking ──
+
+export type TaskStatus = "pending" | "running" | "complete" | "failed";
+
+export interface TaskRow {
+  readonly id: string;
+  readonly job_id: string;
+  readonly name: string;
+  readonly status: TaskStatus;
+  readonly started_at: string | null;
+  readonly completed_at: string | null;
+  readonly error: string | null;
+  readonly metadata: string | null;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+export const TASK_NAMES = {
+  CRAWL: "crawl",
+  VISUAL_ANALYSIS: "visual-analysis",
+  CLASSIFICATION: "classification",
+  MANIFEST: "manifest",
+  COMPETITIVE_RESEARCHER: "competitive-researcher",
+  INSIGHTS_AGGREGATOR: "insights-aggregator",
+  TEST_SYNTHESIZER: "test-synthesizer",
+  WEBHOOK_DELIVERY: "webhook-delivery",
+  DECISION_TREE: "decision-tree",
+  VARIATION_GENERATION: "variation-generation",
+} as const;
+
+export type TaskName = (typeof TASK_NAMES)[keyof typeof TASK_NAMES];
 
 // ── CRO config ──
 

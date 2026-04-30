@@ -792,7 +792,7 @@ export async function prepareForScreenshot(page: Page): Promise<void> {
   // 4. Wait for any lazy-loaded XHRs/images to settle. Capped so pages
   //    with long-polling (SSE, websockets) don't block indefinitely.
   await page
-    .waitForLoadState("networkidle", { timeout: 2000 })
+    .waitForLoadState("networkidle", { timeout: 5000 })
     .catch(() => {});
 
   // 5. Small settle delay for final layout adjustments after the

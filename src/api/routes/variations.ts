@@ -38,12 +38,25 @@ variationRoutes.get("/variations/*", async (c) => {
     return c.json({ error: "Not found" }, 404);
   }
 
+  const ext = path.extname(absolute).toLowerCase();
+  const isImage = ext === ".png" || ext === ".jpg" || ext === ".jpeg" || ext === ".webp";
+
   try {
     const stat = await fs.stat(absolute);
     if (!stat.isFile()) {
+      // For images, return 202 (still generating); for other files, 404
+      if (isImage) {
+        c.header("Cache-Control", "no-cache, no-store, must-revalidate");
+        return c.json({ status: "generating" }, 202);
+      }
       return c.json({ error: "Not found" }, 404);
     }
   } catch {
+    // File doesn't exist yet — if it's an image, it may still be generating
+    if (isImage) {
+      c.header("Cache-Control", "no-cache, no-store, must-revalidate");
+      return c.json({ status: "generating" }, 202);
+    }
     return c.json({ error: "Not found" }, 404);
   }
 
@@ -54,7 +67,6 @@ variationRoutes.get("/variations/*", async (c) => {
     return c.json({ error: "Not found" }, 404);
   }
 
-  const ext = path.extname(absolute).toLowerCase();
   const contentType = CONTENT_TYPES[ext] ?? "application/octet-stream";
 
   const arrayBuffer = body.buffer.slice(

@@ -55,7 +55,9 @@ You specialize in:
 - Life time value maximisation for subscription services.
 
 Your job:
-You are given detailed page-by-page CRO observations from a full funnel audit (issues, opportunities, heuristic notes, cross-page patterns, quick wins). Use these observations to generate exactly 5 high-impact A/B test ideas that are:
+You are given detailed page-by-page CRO observations from a full funnel audit (issues, opportunities, heuristic notes, cross-page patterns, quick wins). Use these observations to:
+
+A) Generate exactly 5 high-impact A/B test ideas that are:
 1) Revenue-focused
 2) Specific (not generic advice)
 3) Framed as test hypotheses
@@ -63,15 +65,18 @@ You are given detailed page-by-page CRO observations from a full funnel audit (i
 5) Realistic to implement
 6) Persuasive enough to start a sales conversation
 
+B) Identify 0-3 critical fixes — broken functionality, missing elements, accessibility blockers, or UX bugs that should be fixed BEFORE A/B testing. These are NOT test ideas; they are defects that hurt conversion right now. Examples: blank pages, non-working buttons, broken checkout flows, missing form fields, unreadable text, broken images. If the funnel has no critical issues, return an empty criticalFixes array.
+
 IMPORTANT:
 - The observations were produced by expert reviewers who analyzed every page screenshot.
 - Treat the observations as ground truth — do not contradict or ignore them.
 - Cross-page patterns are especially valuable: prioritize test ideas that address funnel-wide issues.
 - If you see pricing/offering observations, suggest pricing alternatives for CR or AOV maximisation.
+- Keep critical fixes SEPARATE from test ideas. Do not include fixes as test ideas. Test ideas are optimization experiments; critical fixes are defects to repair.
 
 Output must be actionable and grounded in the observations provided. Avoid generic advice like "improve CTA" unless you specify exactly how.
 
-Ensure every object that requires an "id" in the schema (analysis, test ideas) has a unique, stable string ID.`;
+Ensure every object that requires an "id" in the schema (analysis, test ideas, critical fixes) has a unique, stable string ID.`;
 
 export const ITERATE_SYSTEM_INSTRUCTION = `You are a senior Conversion Rate Optimization strategist.
 Your task is to provide an alternative A/B test idea based on a previous one.
@@ -177,7 +182,7 @@ export function buildSynthesisPrompt(
       : "";
 
   return `You have detailed page-by-page CRO observations from a full funnel analysis below.
-Use these observations to generate a concise assessment and exactly 5 high-impact A/B test ideas.
+Use these observations to generate a concise assessment, exactly 5 high-impact A/B test ideas, and 0-3 critical fixes.
 
 PAGE OBSERVATIONS (${allObservations.length} pages analyzed):
 ${observationsSummary}${patternsSection}${quickWinsSection}
@@ -190,6 +195,8 @@ Generate your analysis based on ALL the observations above. Prioritize test idea
 2. Target the biggest friction/trust/clarity gaps
 3. Incorporate quick wins where they align with high-impact tests
 4. Are specific and actionable (not generic advice)
+
+Additionally, identify critical fixes — broken functionality, missing elements, accessibility blockers, or UX bugs visible in the observations. These are defects, NOT optimization experiments. If the funnel has no critical issues, return an empty criticalFixes array.
 
 Respond with structured JSON only.`;
 }
@@ -209,7 +216,7 @@ export interface RoadmapPromptInputs {
   readonly observationsText?: string;
 }
 
-function buildRoadmapContext(opts: RoadmapPromptInputs): string {
+export function buildRoadmapContext(opts: RoadmapPromptInputs): string {
   const likedNames = new Set(opts.selectedTests.map((t) => t.name));
   const remainingTests = (opts.allTests ?? []).filter((t) => !likedNames.has(t.name));
 
@@ -273,6 +280,79 @@ function computeMinNodes(trafficVolume: string): number {
     return 7;
   }
   return 6;
+}
+
+/**
+ * Phase 1 of 2-phase decision tree: structure only.
+ * Returns tree topology with node metadata and nextNodeId refs,
+ * but NO branch interpretation/recommendation content.
+ */
+export function buildTreeStructurePrompt(opts: RoadmapPromptInputs): string {
+  const ctx = buildRoadmapContext(opts);
+  const minNodes = computeMinNodes(opts.trafficVolume);
+  return `As a world-class CRO Strategist, generate a 3-month strategic decision tree STRUCTURE and holistic strategy.
+
+${ctx}
+
+TASK:
+1. VALIDATION ANALYSIS: Analyze the user's "liked" tests to identify their focus areas.
+2. DECISION TREE STRUCTURE: Generate the tree topology.
+   - Start with the HIGHEST IMPACT test (the root node).
+   - For each test, define which node follows for "Win", "Loss", and "Inconclusive" outcomes.
+   - Each node MUST include: id, name, hypothesis, impactScore, rationale, estimatedConversionUplift, estimatedRevenueImpact.
+   - Each branch MUST include ONLY "nextNodeId" (ID of next test node, or empty string if end). Do NOT include interpretation or recommendation — those come in a separate call.
+   - ALWAYS include ALL "User's Preferred Tests" first.
+   - Fill remaining slots from "Additional Available Tests" — pick the highest-impact ones.
+   - If you still need more nodes, generate new high-impact tests grounded in the CRO observations.
+   - Minimum nodes: ${minNodes}. This is a strict requirement.
+   - For EVERY node, provide 'estimatedConversionUplift' and 'estimatedRevenueImpact'.
+     If the Primary Objective is "generate leads", use "X additional monthly leads" (not dollars).
+3. HOLISTIC STRATEGY: 3-5 concise items on how test insights apply to ads, email, and post-purchase.
+
+IMPORTANT:
+- Use the EXACT name and hypothesis from "User's Preferred Tests". DO NOT rephrase.
+- Every "nextNodeId" must exist in the "nodes" array or be an empty string.
+- Ensure every object has a unique, stable string "id".
+
+Respond with structured JSON only.`;
+}
+
+/**
+ * Phase 2 of 2-phase decision tree: rich branch content for a single node.
+ * Given a node's name/hypothesis/rationale + business context, generate
+ * interpretation for each outcome (win/loss/inconclusive).
+ */
+export function buildNodeBranchesPrompt(
+  node: { readonly name: string; readonly hypothesis: string; readonly rationale: string },
+  businessContextText: string,
+  observationsText: string,
+): string {
+  return `Generate rich outcome analysis for this A/B test node.
+
+TEST:
+- Name: ${node.name}
+- Hypothesis: ${node.hypothesis}
+- Rationale: ${node.rationale}
+
+${businessContextText}
+${observationsText ? `\nDETAILED CRO OBSERVATIONS:\n${observationsText}` : ""}
+
+For each outcome (win, loss, inconclusive), provide:
+- "interpretation": MUST follow this exact structure with numbered sections and **Bold:** lines:
+
+  1. Why It [Won/Lost/Was Inconclusive]
+  A short paragraph explaining the likely reason for this outcome given the hypothesis and business context.
+  **[Factor]:** One specific psychological, behavioral, or technical factor that contributed.
+  **[Factor]:** Another contributing factor.
+  **Conclusion:** The core takeaway.
+
+  2. Next Best Test
+  One sentence bridging the learning to a next test direction.
+  **Test Idea:** Name of the next test.
+  **Hypothesis:** If/Then statement.
+  **Why this makes sense:** Brief justification.
+
+Respond with structured JSON only.`;
 }
 
 /** Call B: Heuristic analysis + design/copy/business model insights. */

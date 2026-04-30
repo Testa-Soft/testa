@@ -7,7 +7,14 @@
 
 import { rankLexical } from "../../workflows/funnel-crawl/search/lexical-rank.js";
 import type { SectionIndexEntry } from "../../workflows/funnel-crawl/schemas.js";
-import type { TestIdea } from "./types.js";
+
+/** Minimal shape required for section matching — works with TestIdea or DecisionTreeNode. */
+export interface MatchableTest {
+  readonly id: string;
+  readonly name: string;
+  readonly hypothesis: string;
+  readonly slug?: string;
+}
 
 export interface SectionMatch {
   readonly testSlug: string;
@@ -24,7 +31,7 @@ export interface SectionMatch {
  * positive match are silently skipped (no variation will be generated).
  */
 export function matchTestsToSections(
-  testIdeas: readonly TestIdea[],
+  testIdeas: readonly MatchableTest[],
   sections: readonly SectionIndexEntry[],
 ): readonly SectionMatch[] {
   if (sections.length === 0) return [];
