@@ -20,24 +20,17 @@ export interface RoadmapValidationResult {
 const OUTCOME_KEYS = ["win", "loss", "inconclusive"] as const;
 
 /**
- * Check that interpretation contains the "2. Next Best Test" section
- * with at least one "**Test Idea:**" line — mirrors the frontend's
- * `parseInterpretationSections` parsing logic.
- */
-function hasNextBestTestSection(interpretation: string): boolean {
-  const hasHeader = /2\.\s*Next Best Test/i.test(interpretation);
-  const hasTestIdea = /\*\*Test Idea:\*\*/i.test(interpretation);
-  return hasHeader && hasTestIdea;
-}
-
-/**
  * Validate a fully assembled decision tree result for completeness.
  *
  * Checks:
  * 1. holisticStrategy has >= 3 items, each with non-empty channel + recommendation
  * 2. Every node has non-empty name, hypothesis, rationale, estimatedConversionUplift, estimatedRevenueImpact
- * 3. Every branch (win/loss/inconclusive) has non-empty interpretation
- * 4. Every interpretation contains "2. Next Best Test" section + "**Test Idea:**"
+ * 3. Every branch (win/loss/inconclusive) has structured `analysis` + `nextTest` with all required fields populated
+ *
+ * Field-path conventions (used by `decision-tree-builder.ts:retryFailingNodes`
+ * to scope retries to specific failing nodes):
+ *   `node[<id>].branches.<outcome>.analysis.<field>`
+ *   `node[<id>].branches.<outcome>.nextTest.<field>`
  */
 export function validateRoadmapCompleteness(
   result: DecisionTreeResult,
@@ -88,21 +81,63 @@ export function validateRoadmapCompleteness(
       issues.push({ field: `${prefix}.estimatedRevenueImpact`, problem: "Empty estimatedRevenueImpact" });
     }
 
-    // Branch content
+    // Branch content — structured shape (analysis + nextTest).
+    // Empty/missing field paths are precise so retryFailingNodes can target
+    // exactly the nodes that need a re-run.
     for (const outcome of OUTCOME_KEYS) {
       const branch = node.branches[outcome];
       const branchField = `${prefix}.branches.${outcome}`;
 
-      if (!branch.interpretation?.trim()) {
+      if (!branch.analysis) {
         issues.push({
-          field: `${branchField}.interpretation`,
-          problem: "Empty interpretation",
+          field: `${branchField}.analysis`,
+          problem: "Missing analysis object",
         });
-      } else if (!hasNextBestTestSection(branch.interpretation)) {
+      } else {
+        if (!branch.analysis.summary?.trim()) {
+          issues.push({
+            field: `${branchField}.analysis.summary`,
+            problem: "Empty analysis.summary",
+          });
+        }
+        if (!branch.analysis.conclusion?.trim()) {
+          issues.push({
+            field: `${branchField}.analysis.conclusion`,
+            problem: "Empty analysis.conclusion",
+          });
+        }
+        if (!branch.analysis.insights || branch.analysis.insights.length === 0) {
+          issues.push({
+            field: `${branchField}.analysis.insights`,
+            problem: "analysis.insights must contain at least one entry",
+          });
+        }
+      }
+
+      if (!branch.nextTest) {
         issues.push({
-          field: `${branchField}.interpretation`,
-          problem: "Missing '2. Next Best Test' section or '**Test Idea:**' line",
+          field: `${branchField}.nextTest`,
+          problem: "Missing nextTest object",
         });
+      } else {
+        if (!branch.nextTest.testIdea?.trim()) {
+          issues.push({
+            field: `${branchField}.nextTest.testIdea`,
+            problem: "Empty nextTest.testIdea",
+          });
+        }
+        if (!branch.nextTest.hypothesis?.trim()) {
+          issues.push({
+            field: `${branchField}.nextTest.hypothesis`,
+            problem: "Empty nextTest.hypothesis",
+          });
+        }
+        if (!branch.nextTest.rationale?.trim()) {
+          issues.push({
+            field: `${branchField}.nextTest.rationale`,
+            problem: "Empty nextTest.rationale",
+          });
+        }
       }
     }
   }

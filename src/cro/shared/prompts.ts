@@ -337,20 +337,27 @@ TEST:
 ${businessContextText}
 ${observationsText ? `\nDETAILED CRO OBSERVATIONS:\n${observationsText}` : ""}
 
-For each outcome (win, loss, inconclusive), provide:
-- "interpretation": MUST follow this exact structure with numbered sections and **Bold:** lines:
+For each outcome (win, loss, inconclusive), produce TWO structured objects:
 
-  1. Why It [Won/Lost/Was Inconclusive]
-  A short paragraph explaining the likely reason for this outcome given the hypothesis and business context.
-  **[Factor]:** One specific psychological, behavioral, or technical factor that contributed.
-  **[Factor]:** Another contributing factor.
-  **Conclusion:** The core takeaway.
+  "analysis":
+    - "outcome": One of "Why It Won", "Why It Lost", "Why It Was Inconclusive" — match the outcome you're analyzing.
+    - "summary": Opening paragraph (3–5 sentences) explaining the likely reason for this outcome given the hypothesis and business context. Make it specific to this site's data — name the page numbers, metrics, or observations that drive your reasoning. DO NOT repeat the hypothesis verbatim.
+    - "insights": Array of 2–4 named factors. Each insight has:
+        - "title": Short scannable label, 3–6 words. e.g. "Anchoring Psychology", "Cognitive Load Reduction".
+        - "body": One paragraph (3–6 sentences) explaining a specific psychological, behavioral, or technical factor that contributed to the outcome. Reference the site's actual data when possible.
+    - "conclusion": 1–2 sentences stating the core takeaway. The "so what" of the analysis.
 
-  2. Next Best Test
-  One sentence bridging the learning to a next test direction.
-  **Test Idea:** Name of the next test.
-  **Hypothesis:** If/Then statement.
-  **Why this makes sense:** Brief justification.
+  "nextTest":
+    - "bridge" (optional): One sentence connecting the analysis to the suggested next test. Use this when the next test naturally extends the learning from this outcome.
+    - "testIdea": Concise test name (5–12 words).
+    - "hypothesis": Full If/Then statement (1–3 sentences) with concrete change + expected metric impact.
+    - "rationale": 2–4 sentences explaining why this is the right next test given what we just learned. Cite specific funnel pages or observations.
+
+Critical:
+- Each field is a SEPARATE JSON value. Do NOT cram everything into one paragraph.
+- Do NOT include numbered headers like "1." or "2." in any field — those caused parsing bugs in the previous version.
+- Do NOT use Markdown bold like "**Test Idea:**" inside field bodies — the field NAMES already convey the labels.
+- Be specific to this site's observations. Generic CRO advice that could apply to any site fails the rubric.
 
 Respond with structured JSON only.`;
 }

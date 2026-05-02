@@ -258,8 +258,10 @@ export class DecisionTreeBuilder {
               businessContextText,
               observationsText,
             ) + `\n\nIMPORTANT: Your previous response was missing required content. ` +
-              `You MUST include the "2. Next Best Test" section with "**Test Idea:**", ` +
-              `"**Hypothesis:**", and "**Why this makes sense:**" lines in EVERY branch interpretation.`;
+              `EVERY branch (win/loss/inconclusive) MUST contain BOTH:\n` +
+              `  - "analysis": object with non-empty "summary", at least one "insights" entry, and non-empty "conclusion"\n` +
+              `  - "nextTest": object with non-empty "testIdea", "hypothesis", and "rationale"\n` +
+              `Do NOT use numbered "1." / "2." headers or "**Bold:**" markdown — those are not part of the schema.`;
 
             const branches = await generateWithClaude(this.anthropic, {
               model: MODELS.claudeHaiku,

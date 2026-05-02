@@ -38,9 +38,29 @@ import type {
   CroProvider,
 } from "../shared/types.js";
 
+/**
+ * Branch schema used by `decisionTreePartialSchema` — must accept BOTH the
+ * legacy `interpretation` markdown blob (single-call Gemini fallback path)
+ * AND the new structured `analysis` + `nextTest` shape that the per-node
+ * Phase 2 path emits. All three are optional; the validator
+ * (`roadmap-validator.ts`) enforces presence at the right path for the
+ * right code path.
+ */
 const branchSchema = z.object({
   // recommendation: z.string(),  // disabled — re-enable when recommendation feature is needed
-  interpretation: z.string(),
+  interpretation: z.string().optional(),
+  analysis: z.object({
+    outcome: z.string(),
+    summary: z.string(),
+    insights: z.array(z.object({ title: z.string(), body: z.string() })).default([]),
+    conclusion: z.string(),
+  }).optional(),
+  nextTest: z.object({
+    bridge: z.string().optional(),
+    testIdea: z.string(),
+    hypothesis: z.string(),
+    rationale: z.string(),
+  }).optional(),
   nextNodeId: z.string(),
 }).passthrough();
 
@@ -234,9 +254,41 @@ export const treeStructureSchema = z.object({
   ),
 }).passthrough();
 
-/** Branch content without nextNodeId (used in per-node Phase 2 calls). */
+/**
+ * Per-insight schema inside a branch's analysis. Title is short and
+ * scannable; body is a single paragraph.
+ */
+const branchInsightSchema = z.object({
+  title: z.string(),
+  body: z.string(),
+});
+
+/**
+ * Branch content schema for per-node Phase 2 calls.
+ *
+ * Replaces the old single-string `interpretation` markdown blob with two
+ * explicit, structured fields. The frontend reads these directly — no
+ * regex parsing — so prose like "Pages 22 and 23. The hypothesis…" can
+ * never be misread as a section header.
+ *
+ * Backward-compat: keeps `interpretation` as an optional fallback so
+ * pre-migration audits already in flight can still validate.
+ */
 const branchContentSchema = z.object({
-  interpretation: z.string(),
+  analysis: z.object({
+    outcome: z.string(),
+    summary: z.string(),
+    insights: z.array(branchInsightSchema).default([]),
+    conclusion: z.string(),
+  }),
+  nextTest: z.object({
+    bridge: z.string().optional(),
+    testIdea: z.string(),
+    hypothesis: z.string(),
+    rationale: z.string(),
+  }),
+  // Legacy field — emitted by old audits, ignored by the new frontend path.
+  interpretation: z.string().optional(),
   // recommendation: z.string(),  // disabled — re-enable when recommendation feature is needed
 }).passthrough();
 
@@ -272,10 +324,31 @@ export const TREE_STRUCTURE_SCHEMA_HINT = `{
   ]
 }`;
 
+/**
+ * Schema hint shown to Claude alongside the prompt. Mirrors
+ * `branchContentSchema` exactly. The structured shape eliminates the
+ * markdown-parsing fragility that caused entire sections to vanish on
+ * the frontend when prose contained "<digits>. <CapitalLetter>" patterns.
+ */
 export const NODE_BRANCHES_SCHEMA_HINT = `{
-  "win": { "interpretation": "string" },
-  "loss": { "interpretation": "string" },
-  "inconclusive": { "interpretation": "string" }
+  "win": {
+    "analysis": {
+      "outcome": "Why It Won",
+      "summary": "Opening paragraph (2–4 sentences) explaining the likely reason for this outcome given the hypothesis and business context.",
+      "insights": [
+        { "title": "Short label (3–6 words)", "body": "One paragraph explaining a specific psychological / behavioral / technical factor." }
+      ],
+      "conclusion": "1–2 sentence wrap-up stating the core takeaway."
+    },
+    "nextTest": {
+      "bridge": "Optional one-sentence bridge connecting the analysis to the suggested next test.",
+      "testIdea": "Concise test name.",
+      "hypothesis": "If/Then statement.",
+      "rationale": "Brief justification (2–3 sentences) for why this is the right next test."
+    }
+  },
+  "loss": { "analysis": { "outcome": "Why It Lost", ... }, "nextTest": { ... } },
+  "inconclusive": { "analysis": { "outcome": "Why It Was Inconclusive", ... }, "nextTest": { ... } }
 }`;
 
 // ── Schema hints (exported for reuse by agents) ──

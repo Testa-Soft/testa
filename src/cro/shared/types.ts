@@ -83,10 +83,54 @@ export interface HolisticStrategyItem {
   readonly recommendation: string;
 }
 
+/** A single key insight inside a branch's analysis. */
+export interface BranchAnalysisInsight {
+  readonly title: string;
+  readonly body: string;
+}
+
+/**
+ * Structured outcome analysis for a branch. Replaces the old single-string
+ * `interpretation` markdown blob — the prior shape required a regex parser
+ * on the frontend that misfired whenever prose contained "<digits>. <CapitalLetter>"
+ * (e.g. "Pages 22 and 23. The hypothesis…"), causing whole sections to vanish.
+ */
+export interface BranchAnalysis {
+  /** Outcome heading — e.g. "Why It Won" / "Why It Lost" / "Why It Was Inconclusive". */
+  readonly outcome: string;
+  /** Opening paragraph: the "why" of the outcome. */
+  readonly summary: string;
+  /** 1–4 named insights, each a labeled paragraph. */
+  readonly insights: readonly BranchAnalysisInsight[];
+  /** Wrap-up paragraph stating the core takeaway. */
+  readonly conclusion: string;
+}
+
+/** Suggested next test to run, presented when this outcome resolves. */
+export interface BranchNextTest {
+  /** Optional one-sentence bridge connecting the analysis to the next test. */
+  readonly bridge?: string;
+  /** Concise test name. */
+  readonly testIdea: string;
+  /** If/Then hypothesis statement. */
+  readonly hypothesis: string;
+  /** Brief justification for why this is the right next test. */
+  readonly rationale: string;
+}
+
 export interface DecisionTreeBranch {
   // readonly recommendation: string;  // disabled — re-enable when recommendation feature is needed
-  readonly interpretation: string;
   readonly nextNodeId: string;
+  /**
+   * Structured outcome analysis. Required for new audits. Older audits that
+   * predate the structured-JSON migration may only carry `interpretation`
+   * (legacy markdown blob) — frontend falls back to the old parser for those.
+   */
+  readonly analysis?: BranchAnalysis;
+  /** Suggested next test. Same back-compat policy as `analysis`. */
+  readonly nextTest?: BranchNextTest;
+  /** Legacy markdown blob — kept only so existing in-flight audits still render. */
+  readonly interpretation?: string;
 }
 
 export interface DecisionTreeNode {
