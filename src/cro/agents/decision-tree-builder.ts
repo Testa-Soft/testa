@@ -164,12 +164,25 @@ export class DecisionTreeBuilder {
       if (!branches) {
         throw new Error(`Missing branch content for node ${node.id} ("${node.name}")`);
       }
+      // Synthesize a legacy `interpretation` markdown blob from the new
+      // structured fields. Frontends that haven't been updated yet still
+      // parse `interpretation` — keeps them rendering correctly during the
+      // rollout window. Drop this synthesis once all clients consume the
+      // new shape.
+      const withLegacyShape = (
+        b: typeof branches.win,
+        nextNodeId: string,
+      ) => ({
+        ...b,
+        nextNodeId,
+        interpretation: b.interpretation ?? synthesizeInterpretation(b),
+      });
       return {
         ...node,
         branches: {
-          win: { ...branches.win, nextNodeId: node.branches.win.nextNodeId },
-          loss: { ...branches.loss, nextNodeId: node.branches.loss.nextNodeId },
-          inconclusive: { ...branches.inconclusive, nextNodeId: node.branches.inconclusive.nextNodeId },
+          win: withLegacyShape(branches.win, node.branches.win.nextNodeId),
+          loss: withLegacyShape(branches.loss, node.branches.loss.nextNodeId),
+          inconclusive: withLegacyShape(branches.inconclusive, node.branches.inconclusive.nextNodeId),
         },
       };
     });
@@ -332,4 +345,60 @@ export class DecisionTreeBuilder {
 
     return updatedResult;
   }
+}
+
+/**
+ * Render the legacy `interpretation` markdown blob from the new structured
+ * `analysis` + `nextTest` shape. Used as a back-compat fallback so
+ * frontends that still parse the markdown blob keep rendering correctly
+ * during the rollout window. The legacy frontend's `parseInterpretationSections`
+ * looks for `1.` / `2.` numbered headers and `**Label:**` lines — we emit
+ * exactly that format.
+ */
+export function synthesizeInterpretation(b: {
+  readonly analysis?: {
+    readonly outcome: string;
+    readonly summary: string;
+    readonly insights: readonly { readonly title: string; readonly body: string }[];
+    readonly conclusion: string;
+  };
+  readonly nextTest?: {
+    readonly bridge?: string;
+    readonly testIdea: string;
+    readonly hypothesis: string;
+    readonly rationale: string;
+  };
+}): string {
+  if (!b.analysis && !b.nextTest) return "";
+
+  const parts: string[] = [];
+
+  if (b.analysis) {
+    parts.push(`1. ${b.analysis.outcome}`);
+    if (b.analysis.summary?.trim()) parts.push(b.analysis.summary.trim());
+    for (const insight of b.analysis.insights ?? []) {
+      if (insight.title?.trim() && insight.body?.trim()) {
+        parts.push(`**${insight.title.trim()}:** ${insight.body.trim()}`);
+      }
+    }
+    if (b.analysis.conclusion?.trim()) {
+      parts.push(`**Conclusion:** ${b.analysis.conclusion.trim()}`);
+    }
+  }
+
+  if (b.nextTest) {
+    parts.push(`2. Next Best Test`);
+    if (b.nextTest.bridge?.trim()) parts.push(b.nextTest.bridge.trim());
+    if (b.nextTest.testIdea?.trim()) {
+      parts.push(`**Test Idea:** ${b.nextTest.testIdea.trim()}`);
+    }
+    if (b.nextTest.hypothesis?.trim()) {
+      parts.push(`**Hypothesis:** ${b.nextTest.hypothesis.trim()}`);
+    }
+    if (b.nextTest.rationale?.trim()) {
+      parts.push(`**Why this makes sense:** ${b.nextTest.rationale.trim()}`);
+    }
+  }
+
+  return parts.join("\n\n");
 }
