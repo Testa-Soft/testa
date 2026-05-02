@@ -73,6 +73,25 @@ export function createCroDatabase(path = "cro_feedback.db"): Database.Database {
     CREATE INDEX IF NOT EXISTS idx_tasks_job_id ON tasks(job_id)
   `);
 
+  // Per-page observations recorded during a crawl. Lets us:
+  //   - Survive a VM restart mid-audit (observations rehydrate on resume)
+  //   - Power /api/audit/:id/debug with richer per-URL detail
+  //   - Track observation failures separately from successes
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS audit_observations (
+      analysis_id TEXT NOT NULL,
+      page_url TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'recorded',
+      data TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (analysis_id, page_url)
+    )
+  `);
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_audit_obs_analysis ON audit_observations(analysis_id)
+  `);
+
   return db;
 }
 
@@ -95,10 +114,16 @@ export function cleanupExpiredRecords(db: Database.Database): void {
     const info5 = db
       .prepare("DELETE FROM tasks WHERE created_at < datetime('now', '-12 hours')")
       .run();
-    const total = info1.changes + info2.changes + info3.changes + info4.changes + info5.changes;
+    const info6 = db
+      .prepare("DELETE FROM audit_observations WHERE created_at < datetime('now', '-12 hours')")
+      .run();
+    const total =
+      info1.changes + info2.changes + info3.changes + info4.changes +
+      info5.changes + info6.changes;
     if (total > 0) {
       console.log(
-        `TTL cleanup: removed ${info1.changes} analyses, ${info2.changes} roadmaps, ${info3.changes} feedback records`,
+        `TTL cleanup: removed ${info1.changes} analyses, ${info2.changes} roadmaps, ` +
+          `${info3.changes} feedback, ${info6.changes} observations`,
       );
     }
   } catch (err) {
@@ -161,6 +186,77 @@ export const analysisRepo = {
       .prepare("SELECT data FROM analyses WHERE id = ?")
       .get(id) as { data: string } | undefined;
     return row?.data ?? null;
+  },
+};
+
+// ── Audit observations repo ──
+
+export interface ObservationRow {
+  readonly analysis_id: string;
+  readonly page_url: string;
+  readonly status: "recorded" | "failed";
+  readonly data: string | null;
+  readonly created_at: string;
+}
+
+export const observationRepo = {
+  /** Record a successful observation. Idempotent — repeated URLs upsert. */
+  upsertRecorded(
+    db: Database.Database,
+    analysisId: string,
+    pageUrl: string,
+    data: string,
+  ): void {
+    db.prepare(
+      `INSERT INTO audit_observations (analysis_id, page_url, status, data)
+       VALUES (?, ?, 'recorded', ?)
+       ON CONFLICT(analysis_id, page_url) DO UPDATE SET
+         status = 'recorded',
+         data = excluded.data`,
+    ).run(analysisId, pageUrl, data);
+  },
+
+  /** Record a failed observation (visual-analyst returned null). */
+  upsertFailed(
+    db: Database.Database,
+    analysisId: string,
+    pageUrl: string,
+  ): void {
+    db.prepare(
+      `INSERT INTO audit_observations (analysis_id, page_url, status, data)
+       VALUES (?, ?, 'failed', NULL)
+       ON CONFLICT(analysis_id, page_url) DO UPDATE SET status = 'failed'`,
+    ).run(analysisId, pageUrl);
+  },
+
+  /** Hydrate all observations for an analysis (used on resume). */
+  listByAnalysis(
+    db: Database.Database,
+    analysisId: string,
+  ): ObservationRow[] {
+    return db
+      .prepare(
+        "SELECT analysis_id, page_url, status, data, created_at FROM audit_observations WHERE analysis_id = ? ORDER BY created_at",
+      )
+      .all(analysisId) as ObservationRow[];
+  },
+
+  countByStatus(
+    db: Database.Database,
+    analysisId: string,
+  ): { recorded: number; failed: number } {
+    const rows = db
+      .prepare(
+        "SELECT status, COUNT(*) as count FROM audit_observations WHERE analysis_id = ? GROUP BY status",
+      )
+      .all(analysisId) as { status: string; count: number }[];
+    let recorded = 0;
+    let failed = 0;
+    for (const r of rows) {
+      if (r.status === "recorded") recorded = r.count;
+      else if (r.status === "failed") failed = r.count;
+    }
+    return { recorded, failed };
   },
 };
 

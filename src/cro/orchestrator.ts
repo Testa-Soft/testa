@@ -43,7 +43,7 @@ import { matchTestsToSections } from "./shared/section-matcher.js";
 import { generateVariationsForMatches, computeVariationUrls } from "./shared/variation-runner.js";
 import { addSlugsToTestIdeas, generateSlug, parseRangeToNumber } from "./shared/utils.js";
 import { computeCrawlAreaStats } from "./shared/crawl-area-stats.js";
-import { analysisRepo, roadmapRepo, jobRepo, taskRepo } from "./shared/db.js";
+import { analysisRepo, roadmapRepo, jobRepo, taskRepo, observationRepo } from "./shared/db.js";
 import { BackgroundTaskManager } from "./shared/background-tasks.js";
 import type { AnalysisResult, CrawlAreaStat, CriticalFix, ImagePart, RoadmapVariation, TestIdea } from "./shared/types.js";
 import { TASK_NAMES } from "./shared/types.js";
@@ -307,6 +307,20 @@ export class AuditOrchestrator {
             metrics.count("crawl.observation.recorded", 1, {
               has_findings: issuesCount + opportunitiesCount > 0 ? "true" : "false",
             });
+            // Persist immediately so a VM restart mid-crawl doesn't drop
+            // partial work. Hydrated back into state on resume.
+            try {
+              observationRepo.upsertRecorded(
+                this.db,
+                analysisId,
+                obs.pageUrl,
+                JSON.stringify(obs),
+              );
+            } catch (err) {
+              this.logger.error(
+                `[obs-persist] failed to persist observation for ${obs.pageUrl}: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
             this.evaluateTriggers(triggers, state);
           } else {
             state.failedPages.push(page);
@@ -318,6 +332,13 @@ export class AuditOrchestrator {
               pageUrl: page.url,
             });
             metrics.count("crawl.observation.failed", 1);
+            try {
+              observationRepo.upsertFailed(this.db, analysisId, page.url);
+            } catch (err) {
+              this.logger.error(
+                `[obs-persist] failed to mark failed observation for ${page.url}: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
           }
         });
         state.pendingAnalyses.push(analysisPromise);

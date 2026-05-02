@@ -8,7 +8,7 @@
 
 import { Hono } from "hono";
 import type { AuditOrchestrator, AuditAnalysisResult, RoadmapGenerationResult } from "../orchestrator.js";
-import { analysisRepo, jobRepo, taskRepo } from "../shared/db.js";
+import { analysisRepo, jobRepo, taskRepo, observationRepo } from "../shared/db.js";
 import type Database from "better-sqlite3";
 import { createLogger } from "../../logger.js";
 import { metrics } from "../../observability/datadog-metrics.js";
@@ -327,6 +327,107 @@ export function createAuditRoutes(
     }
 
     return c.json({ error: "Audit not found" }, 404);
+  });
+
+  /**
+   * GET /api/audit/:id/debug — Inspect an audit's internal state.
+   *
+   * Returns the full classified pages list (with pageRole / pageType /
+   * sectionRoles), per-page observations (with finding counts), the
+   * computed crawlAreaStats, and links to the on-disk manifest +
+   * screenshots so a partner can answer "why did this audit produce
+   * these numbers?" without re-running the crawl.
+   *
+   * Gated behind a `?debug_token=...` query param matching the
+   * `DEBUG_TOKEN` env var. Returns 404 when DEBUG_TOKEN isn't set in
+   * the environment, so the route is invisible in production unless
+   * explicitly enabled.
+   */
+  app.get("/api/audit/:id/debug", (c) => {
+    const expectedToken = process.env["DEBUG_TOKEN"];
+    if (!expectedToken) {
+      // Gate is closed by default — pretend the route doesn't exist.
+      return c.json({ error: "Not found" }, 404);
+    }
+    const providedToken = c.req.query("debug_token");
+    if (providedToken !== expectedToken) {
+      return c.json({ error: "Forbidden" }, 403);
+    }
+
+    const id = c.req.param("id");
+
+    // Resolve the analysisId. For unified-ID audits, `id` is the
+    // analysisId. For legacy audits, it might be a job ID with a
+    // mapped analysisId in metadata.
+    let analysisId = id;
+    const job = jobRepo.getById(db, id);
+    if (job?.metadata) {
+      try {
+        const meta = JSON.parse(job.metadata);
+        if (meta.analysisId) analysisId = meta.analysisId;
+      } catch {
+        /* ignore malformed metadata */
+      }
+    }
+
+    const raw = analysisRepo.getById(db, analysisId);
+    if (!raw) {
+      return c.json({ error: "Audit/analysis not found" }, 404);
+    }
+
+    let stored: Record<string, unknown>;
+    try {
+      stored = JSON.parse(raw);
+    } catch {
+      return c.json({ error: "Stored analysis is malformed JSON" }, 500);
+    }
+
+    const observations = Array.isArray(stored["observations"])
+      ? (stored["observations"] as Array<{
+          pageUrl?: string;
+          issues?: unknown[];
+          opportunities?: unknown[];
+        }>)
+      : [];
+    const crawlAreaStats = Array.isArray(stored["crawlAreaStats"])
+      ? stored["crawlAreaStats"]
+      : [];
+    const sectionIndex = Array.isArray(stored["sectionIndex"])
+      ? stored["sectionIndex"]
+      : [];
+    const runId = typeof stored["runId"] === "string" ? stored["runId"] : null;
+
+    // Pull live + failed observation rows from the dedicated table.
+    // For audits started before C1 landed, this returns []; the
+    // `observations` array on `stored` is the legacy fallback.
+    const persistedObservations = observationRepo.listByAnalysis(db, analysisId);
+    const observationCounts = observationRepo.countByStatus(db, analysisId);
+
+    return c.json({
+      auditId: id,
+      analysisId,
+      runId,
+      manifestUrl: runId ? `/screenshots/${runId}/manifest.json` : null,
+      transcriptUrl: runId ? `/screenshots/${runId}/transcript.json` : null,
+      observationCount: observations.length || persistedObservations.length,
+      observationCounts,
+      observations: observations.map((obs) => ({
+        pageUrl: obs.pageUrl ?? null,
+        issuesCount: Array.isArray(obs.issues) ? obs.issues.length : 0,
+        opportunitiesCount: Array.isArray(obs.opportunities)
+          ? obs.opportunities.length
+          : 0,
+      })),
+      persistedObservations: persistedObservations.map((row) => ({
+        pageUrl: row.page_url,
+        status: row.status,
+        recordedAt: row.created_at,
+      })),
+      crawlAreaStats,
+      sectionIndex,
+      hasInsights: Boolean(stored["insights"]),
+      hasCompetitive: Boolean(stored["competitive"]),
+    });
   });
 
   /**
