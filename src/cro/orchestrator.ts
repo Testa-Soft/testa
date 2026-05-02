@@ -52,6 +52,7 @@ import { batchObservationSchema, OBSERVATION_SCHEMA_HINT, type BatchObservation 
 import { OBSERVATION_SYSTEM_INSTRUCTION, buildObservationPrompt } from "./shared/prompts.js";
 import { metrics } from "../observability/datadog-metrics.js";
 import { createLogger } from "../logger.js";
+import { logEvent } from "../observability/event-log.js";
 import type pino from "pino";
 
 // ── Types ──
@@ -202,18 +203,15 @@ export class AuditOrchestrator {
     const auditId = generateId();
     const analysisId = generateId();
 
-    this.pinoLog.info(
-      {
-        event: "AUDIT_STARTED",
-        auditId,
-        analysisId,
-        jobId: opts.jobId,
-        startUrl: opts.startUrl,
-        objective: opts.objective,
-        maxPages: opts.maxPages,
-      },
-      `AUDIT_STARTED auditId=${auditId} url=${opts.startUrl}`,
-    );
+    logEvent(this.pinoLog, "info", {
+      event: "AUDIT_STARTED",
+      auditId,
+      analysisId,
+      jobId: opts.jobId,
+      startUrl: opts.startUrl,
+      objective: opts.objective,
+      maxPages: opts.maxPages,
+    });
 
     // Configure test email
     if (opts.testEmail) {
@@ -255,18 +253,15 @@ export class AuditOrchestrator {
     const sessionOptions: CrawlSessionOptions = {
       onPageCaptured: (page: RawPageRecord) => {
         state.pages.push(page);
-        this.pinoLog.info(
-          {
-            event: "AUDIT_CRAWL_PAGE_CAPTURED",
-            auditId,
-            analysisId,
-            runId,
-            url: page.url,
-            pageIndex: state.pages.length,
-            sectionCount: page.sections.length,
-          },
-          `AUDIT_CRAWL_PAGE_CAPTURED url=${page.url} sections=${page.sections.length}`,
-        );
+        logEvent(this.pinoLog, "info", {
+          event: "AUDIT_CRAWL_PAGE_CAPTURED",
+          auditId,
+          analysisId,
+          runId,
+          url: page.url,
+          pageIndex: state.pages.length,
+          sectionCount: page.sections.length,
+        });
         metrics.count("crawl.page.captured", 1);
 
         const analysisPromise = this.analyzePageVisually(visualAnalyst, page).then((obs) => {
@@ -274,35 +269,29 @@ export class AuditOrchestrator {
             state.observations.push(obs);
             const issuesCount = obs.issues?.length ?? 0;
             const opportunitiesCount = obs.opportunities?.length ?? 0;
-            this.pinoLog.info(
-              {
-                event: "AUDIT_OBSERVATION_RECORDED",
-                auditId,
-                analysisId,
-                runId,
-                pageUrl: obs.pageUrl,
-                issuesCount,
-                opportunitiesCount,
-                findingsCount: issuesCount + opportunitiesCount,
-              },
-              `AUDIT_OBSERVATION_RECORDED url=${obs.pageUrl} findings=${issuesCount + opportunitiesCount}`,
-            );
+            logEvent(this.pinoLog, "info", {
+              event: "AUDIT_OBSERVATION_RECORDED",
+              auditId,
+              analysisId,
+              runId,
+              pageUrl: obs.pageUrl,
+              issuesCount,
+              opportunitiesCount,
+              findingsCount: issuesCount + opportunitiesCount,
+            });
             metrics.count("crawl.observation.recorded", 1, {
               has_findings: issuesCount + opportunitiesCount > 0 ? "true" : "false",
             });
             this.evaluateTriggers(triggers, state);
           } else {
             state.failedPages.push(page);
-            this.pinoLog.warn(
-              {
-                event: "AUDIT_OBSERVATION_FAILED",
-                auditId,
-                analysisId,
-                runId,
-                pageUrl: page.url,
-              },
-              `AUDIT_OBSERVATION_FAILED url=${page.url}`,
-            );
+            logEvent(this.pinoLog, "warn", {
+              event: "AUDIT_OBSERVATION_FAILED",
+              auditId,
+              analysisId,
+              runId,
+              pageUrl: page.url,
+            });
             metrics.count("crawl.observation.failed", 1);
           }
         });
@@ -406,21 +395,19 @@ export class AuditOrchestrator {
         // Per-page classification log — the field that explains why a page
         // landed (or didn't land) under a given crawl-area category. Grep on
         // event=AUDIT_CLASSIFY_PAGE_DONE to inspect classification at scale.
-        this.pinoLog.info(
-          {
-            event: "AUDIT_CLASSIFY_PAGE_DONE",
-            auditId,
-            analysisId,
-            url: enriched.url,
-            pageRole: enriched.pageRole,
-            pageType: enriched.pageType,
-            sectionRoles: enriched.sections.map((s) => s.sectionRole),
-            sectionCount: enriched.sections.length,
-            fallback: isFallback,
-            partial: !isFallback && fallbackSectionCount > 0,
-          },
-          `AUDIT_CLASSIFY_PAGE_DONE url=${enriched.url} role=${enriched.pageRole} type=${enriched.pageType}`,
-        );
+        logEvent(this.pinoLog, "info", {
+          event: "AUDIT_CLASSIFY_PAGE_DONE",
+          auditId,
+          analysisId,
+          runId,
+          url: enriched.url,
+          pageRole: enriched.pageRole,
+          pageType: enriched.pageType,
+          sectionRoles: enriched.sections.map((s) => s.sectionRole),
+          sectionCount: enriched.sections.length,
+          fallback: isFallback,
+          partial: !isFallback && fallbackSectionCount > 0,
+        });
       }
       collisionsResolved = allocator.collisionsResolved;
 
@@ -455,25 +442,22 @@ export class AuditOrchestrator {
 
       // Compute crawl area stats from classified pages + observations
       state.crawlAreaStats = computeCrawlAreaStats(enrichedPages, state.observations);
-      this.pinoLog.info(
-        {
-          event: "AUDIT_CRAWL_AREA_STATS_COMPUTED",
-          auditId,
-          analysisId,
-          runId,
-          categoryCount: state.crawlAreaStats.length,
-          totalPages: enrichedPages.length,
-          totalObservations: state.observations.length,
-          stats: state.crawlAreaStats.map((s) => ({
-            slug: s.slug,
-            category: s.category,
-            sectionCount: s.sectionCount,
-            pageCount: s.pageCount,
-            findingsCount: s.findingsCount,
-          })),
-        },
-        `AUDIT_CRAWL_AREA_STATS_COMPUTED categories=${state.crawlAreaStats.length} pages=${enrichedPages.length} observations=${state.observations.length}`,
-      );
+      logEvent(this.pinoLog, "info", {
+        event: "AUDIT_CRAWL_AREA_STATS_COMPUTED",
+        auditId,
+        analysisId,
+        runId,
+        categoryCount: state.crawlAreaStats.length,
+        totalPages: enrichedPages.length,
+        totalObservations: state.observations.length,
+        stats: state.crawlAreaStats.map((s) => ({
+          slug: s.slug,
+          category: s.category,
+          sectionCount: s.sectionCount,
+          pageCount: s.pageCount,
+          findingsCount: s.findingsCount,
+        })),
+      });
       // Per-area metric so dashboards can chart category counts over time.
       for (const s of state.crawlAreaStats) {
         metrics.gauge("crawl.area.findings", s.findingsCount, { slug: s.slug });
@@ -954,9 +938,12 @@ export class AuditOrchestrator {
       taskRepo.create(this.db, taskId, jobId, name);
       taskRepo.start(this.db, taskId);
       this.taskStarts.set(taskId, { name, startedAt: Date.now() });
-      this.logger.info(
-        `event=AUDIT_STEP_STARTED step=${name} jobId=${jobId} taskId=${taskId}`,
-      );
+      logEvent(this.pinoLog, "info", {
+        event: "AUDIT_STEP_STARTED",
+        step: name,
+        jobId,
+        taskId,
+      });
       return taskId;
     } catch (err) {
       this.logger.error(
@@ -1008,10 +995,13 @@ export class AuditOrchestrator {
     });
     metrics.count("step.completed", 1, { step: start.name, outcome });
     const event = outcome === "success" ? "AUDIT_STEP_COMPLETED" : "AUDIT_STEP_FAILED";
-    this.logger.info(
-      `event=${event} step=${start.name} durationMs=${durationMs}` +
-        (error ? ` err="${error}"` : ""),
-    );
+    logEvent(this.pinoLog, outcome === "success" ? "info" : "error", {
+      event,
+      step: start.name,
+      taskId,
+      durationMs,
+      ...(error ? { err: error } : {}),
+    });
   }
 
   // ── Trigger system ──

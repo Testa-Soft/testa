@@ -12,6 +12,7 @@ import { analysisRepo, jobRepo, taskRepo } from "../shared/db.js";
 import type Database from "better-sqlite3";
 import { createLogger } from "../../logger.js";
 import { metrics } from "../../observability/datadog-metrics.js";
+import { logEvent } from "../../observability/event-log.js";
 
 const log = createLogger("cro.audit.routes");
 
@@ -88,18 +89,15 @@ export function createAuditRoutes(
     const auditId = generateId();
     const auditStart = Date.now();
 
-    log.info(
-      {
-        event: "AUDIT_REQUEST_RECEIVED",
-        auditId,
-        startUrl,
-        name,
-        maxPages,
-        objective,
-        hasWebhook: Boolean(webhookUrl),
-      },
-      `AUDIT_REQUEST_RECEIVED auditId=${auditId} url=${startUrl}`,
-    );
+    logEvent(log, "info", {
+      event: "AUDIT_REQUEST_RECEIVED",
+      auditId,
+      startUrl,
+      name,
+      maxPages,
+      objective,
+      hasWebhook: Boolean(webhookUrl),
+    });
     metrics.count("audit.started", 1, {
       has_webhook: webhookUrl ? "true" : "false",
     });
@@ -138,29 +136,28 @@ export function createAuditRoutes(
             "UPDATE jobs SET metadata = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
           ).run(JSON.stringify(meta), auditId);
         }
-        log.info(
-          {
-            event: "AUDIT_COMPLETED",
-            auditId,
-            analysisId: result.analysisId,
-            runId: result.runId,
-            durationMs,
-            pageCount: result.pageCount,
-            observationCount: result.observationCount,
-            testIdeaCount: result.testIdeas.length,
-          },
-          `AUDIT_COMPLETED auditId=${auditId} durationMs=${durationMs}`,
-        );
+        logEvent(log, "info", {
+          event: "AUDIT_COMPLETED",
+          auditId,
+          analysisId: result.analysisId,
+          runId: result.runId,
+          durationMs,
+          pageCount: result.pageCount,
+          observationCount: result.observationCount,
+          testIdeaCount: result.testIdeas.length,
+        });
         metrics.distribution("audit.duration_ms", durationMs);
         metrics.count("audit.completed", 1, { outcome: "success" });
       })
       .catch((err) => {
         const durationMs = Date.now() - auditStart;
         const msg = err instanceof Error ? err.message : String(err);
-        log.error(
-          { event: "AUDIT_FAILED", auditId, err: msg, durationMs },
-          `AUDIT_FAILED auditId=${auditId}: ${msg}`,
-        );
+        logEvent(log, "error", {
+          event: "AUDIT_FAILED",
+          auditId,
+          err: msg,
+          durationMs,
+        });
         jobRepo.fail(db, auditId, msg);
         metrics.distribution("audit.duration_ms", durationMs);
         metrics.count("audit.completed", 1, { outcome: "failure" });
@@ -204,17 +201,14 @@ export function createAuditRoutes(
     const roadmapId = generateId();
     const roadmapStart = Date.now();
 
-    log.info(
-      {
-        event: "ROADMAP_REQUEST_RECEIVED",
-        auditId: id,
-        analysisId,
-        roadmapId,
-        likedSlugCount: likedSlugs.length,
-        likedSlugs,
-      },
-      `ROADMAP_REQUEST_RECEIVED roadmapId=${roadmapId} auditId=${id}`,
-    );
+    logEvent(log, "info", {
+      event: "ROADMAP_REQUEST_RECEIVED",
+      auditId: id,
+      analysisId,
+      roadmapId,
+      likedSlugCount: likedSlugs.length,
+      likedSlugs,
+    });
     metrics.count("roadmap.started", 1);
 
     // Create roadmap job in DB
@@ -235,27 +229,27 @@ export function createAuditRoutes(
       .then((result) => {
         const durationMs = Date.now() - roadmapStart;
         jobRepo.complete(db, roadmapId, toV1RoadmapShape(result, appUrl));
-        log.info(
-          {
-            event: "ROADMAP_COMPLETED",
-            roadmapId,
-            auditId: id,
-            durationMs,
-            decisionTreeNodeCount: result.roadmapResult.decisionTree?.nodes?.length ?? 0,
-            variationCount: result.variations.length,
-          },
-          `ROADMAP_COMPLETED roadmapId=${roadmapId} durationMs=${durationMs}`,
-        );
+        logEvent(log, "info", {
+          event: "ROADMAP_COMPLETED",
+          roadmapId,
+          auditId: id,
+          durationMs,
+          decisionTreeNodeCount: result.roadmapResult.decisionTree?.nodes?.length ?? 0,
+          variationCount: result.variations.length,
+        });
         metrics.distribution("roadmap.duration_ms", durationMs);
         metrics.count("roadmap.completed", 1, { outcome: "success" });
       })
       .catch((err) => {
         const durationMs = Date.now() - roadmapStart;
         const msg = err instanceof Error ? err.message : String(err);
-        log.error(
-          { event: "ROADMAP_FAILED", roadmapId, auditId: id, err: msg, durationMs },
-          `ROADMAP_FAILED roadmapId=${roadmapId}: ${msg}`,
-        );
+        logEvent(log, "error", {
+          event: "ROADMAP_FAILED",
+          roadmapId,
+          auditId: id,
+          err: msg,
+          durationMs,
+        });
         jobRepo.fail(db, roadmapId, msg);
         metrics.distribution("roadmap.duration_ms", durationMs);
         metrics.count("roadmap.completed", 1, { outcome: "failure" });

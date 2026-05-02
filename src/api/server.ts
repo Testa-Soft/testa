@@ -3,6 +3,7 @@ import { cors } from "hono/cors";
 import { randomUUID } from "node:crypto";
 import { createLogger } from "../logger.js";
 import { metrics } from "../observability/datadog-metrics.js";
+import { logEvent } from "../observability/event-log.js";
 import type { WorkflowRegistry } from "../workflows/registry.js";
 import type { WorkflowEngine } from "../core/workflow-engine.js";
 import type { WebhookRouter } from "../webhooks/webhook-router.js";
@@ -48,6 +49,8 @@ export function createApp(deps: ServerDeps): Hono {
       const statusClass = `${Math.floor(status / 100)}xx`;
       const isHealth = HEALTHCHECK_PATHS.has(path);
 
+      const queryObj = c.req.query();
+      const hasQuery = queryObj && Object.keys(queryObj).length > 0;
       const fields = {
         event: errored || status >= 500 ? "HTTP_REQUEST_FAILED" : "HTTP_REQUEST_COMPLETED",
         requestId,
@@ -56,21 +59,22 @@ export function createApp(deps: ServerDeps): Hono {
         status,
         statusClass,
         durationMs: duration,
-        query: c.req.query() && Object.keys(c.req.query()).length > 0 ? c.req.query() : undefined,
-        userAgent: c.req.header("user-agent"),
-        ip: c.req.header("fly-client-ip") ?? c.req.header("x-forwarded-for") ?? undefined,
+        ...(hasQuery ? { query: queryObj } : {}),
+        ...(c.req.header("user-agent") ? { userAgent: c.req.header("user-agent") } : {}),
+        ...((c.req.header("fly-client-ip") ?? c.req.header("x-forwarded-for"))
+          ? { ip: c.req.header("fly-client-ip") ?? c.req.header("x-forwarded-for") }
+          : {}),
         ...(errored ? { err: errored instanceof Error ? errored.message : String(errored) } : {}),
       };
-      const msg = `${method} ${path} ${status} ${duration}ms`;
 
       if (errored || status >= 500) {
-        httpLog.error(fields, msg);
+        logEvent(httpLog, "error", fields);
       } else if (status >= 400) {
-        httpLog.warn(fields, msg);
+        logEvent(httpLog, "warn", fields);
       } else if (!isHealth) {
-        httpLog.info(fields, msg);
+        logEvent(httpLog, "info", fields);
       } else {
-        httpLog.debug(fields, msg);
+        logEvent(httpLog, "debug", fields);
       }
 
       // Skip healthchecks in metrics — they'd dominate the volume.

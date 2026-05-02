@@ -14,6 +14,7 @@
 
 import { createLogger } from "../logger.js";
 import { metrics } from "./datadog-metrics.js";
+import { logEvent } from "./event-log.js";
 
 const log = createLogger("llm");
 
@@ -63,22 +64,19 @@ export async function withLlmCall<T>(
     const usage = extractUsage(result);
     const finishReason = extractFinishReason(result);
 
-    log.info(
-      {
-        event: "LLM_CALL_COMPLETED",
-        provider: ctx.provider,
-        model: ctx.model,
-        op: ctx.op,
-        outcome: "ok" satisfies LlmOutcome,
-        durationMs,
-        ...(usage.inputTokens !== undefined ? { inputTokens: usage.inputTokens } : {}),
-        ...(usage.outputTokens !== undefined ? { outputTokens: usage.outputTokens } : {}),
-        ...(finishReason ? { finishReason } : {}),
-        ...(ctx.auditId ? { auditId: ctx.auditId } : {}),
-        ...(ctx.runId ? { runId: ctx.runId } : {}),
-      },
-      `LLM_CALL_COMPLETED provider=${ctx.provider} op=${ctx.op} durationMs=${durationMs}`,
-    );
+    logEvent(log, "info", {
+      event: "LLM_CALL_COMPLETED",
+      provider: ctx.provider,
+      model: ctx.model,
+      op: ctx.op,
+      outcome: "ok" satisfies LlmOutcome,
+      durationMs,
+      ...(usage.inputTokens !== undefined ? { inputTokens: usage.inputTokens } : {}),
+      ...(usage.outputTokens !== undefined ? { outputTokens: usage.outputTokens } : {}),
+      ...(finishReason ? { finishReason } : {}),
+      ...(ctx.auditId ? { auditId: ctx.auditId } : {}),
+      ...(ctx.runId ? { runId: ctx.runId } : {}),
+    });
 
     metrics.distribution("llm.duration_ms", durationMs, {
       provider: ctx.provider,
@@ -100,21 +98,18 @@ export async function withLlmCall<T>(
     const message = err instanceof Error ? err.message : String(err);
     const status = (err as { status?: number }).status;
 
-    log.error(
-      {
-        event: "LLM_CALL_FAILED",
-        provider: ctx.provider,
-        model: ctx.model,
-        op: ctx.op,
-        outcome,
-        durationMs,
-        ...(status !== undefined ? { status } : {}),
-        err: message,
-        ...(ctx.auditId ? { auditId: ctx.auditId } : {}),
-        ...(ctx.runId ? { runId: ctx.runId } : {}),
-      },
-      `LLM_CALL_FAILED provider=${ctx.provider} op=${ctx.op} outcome=${outcome} durationMs=${durationMs}`,
-    );
+    logEvent(log, "error", {
+      event: "LLM_CALL_FAILED",
+      provider: ctx.provider,
+      model: ctx.model,
+      op: ctx.op,
+      outcome,
+      durationMs,
+      ...(status !== undefined ? { status } : {}),
+      err: message,
+      ...(ctx.auditId ? { auditId: ctx.auditId } : {}),
+      ...(ctx.runId ? { runId: ctx.runId } : {}),
+    });
 
     metrics.distribution("llm.duration_ms", durationMs, {
       provider: ctx.provider,
