@@ -8,6 +8,7 @@ import {
   iterateResponseSchema,
 } from "../shared/gemini.js";
 import { ITERATE_SYSTEM_INSTRUCTION } from "../shared/prompts.js";
+import { MODELS } from "../../config.js";
 import type { ImagePart } from "../shared/types.js";
 
 export interface IterateService {
@@ -27,13 +28,13 @@ export function createIterateService(ai: GoogleGenAI): IterateService {
   return {
     async iterate(originalIdea, images = []) {
       console.log(
-        ">>> STARTING AI ITERATION with model: gemini-2.5-flash",
+        `>>> STARTING AI ITERATION with model: ${MODELS.geminiFlash}`,
       );
       const startTime = Date.now();
 
       const response = await withRetry(() =>
         ai.models.generateContent({
-          model: "gemini-2.5-flash",
+          model: MODELS.geminiFlash,
           contents: [
             {
               parts: [

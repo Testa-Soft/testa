@@ -8,6 +8,7 @@ import {
   buildOutcomeSystemPrompt,
   buildOutcomeUserPrompt,
 } from "../shared/prompts.js";
+import { MODELS } from "../../config.js";
 import type { ImagePart } from "../shared/types.js";
 
 export interface OutcomeService {
@@ -29,13 +30,13 @@ export function createOutcomeService(ai: GoogleGenAI): OutcomeService {
       );
 
       console.log(
-        ">>> STARTING AI OUTCOME ANALYSIS with model: gemini-2.5-flash",
+        `>>> STARTING AI OUTCOME ANALYSIS with model: ${MODELS.geminiFlash}`,
       );
       const startTime = Date.now();
 
       const response = await withRetry(() =>
         ai.models.generateContent({
-          model: "gemini-2.5-flash",
+          model: MODELS.geminiFlash,
           contents: [
             {
               parts: [...(images as ImagePart[]), { text: userPrompt }],

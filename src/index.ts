@@ -35,6 +35,7 @@ import { echoWorkflow } from "./workflows/echo.js";
 import { buildFunnelCrawlWorkflow } from "./workflows/funnel-crawl/index.js";
 import { buildVariationGeneratorWorkflow } from "./workflows/variation-generator/index.js";
 import { createCroRoutes } from "./cro/index.js";
+import { MODELS } from "./config.js";
 
 // ─── Bootstrap ───
 
@@ -51,11 +52,9 @@ const engine = new WorkflowEngine({
 });
 
 // Claude clients
-const claudeHaiku = new ClaudeClient({ model: "claude-haiku-4-5-20251001" });
+const claudeHaiku = new ClaudeClient({ model: MODELS.claudeHaiku });
 
-const crawlModel =
-  process.env["FUNNEL_CRAWL_MODEL"] ?? "claude-haiku-4-5-20251001";
-const claudeCrawl = new ClaudeClient({ model: crawlModel });
+const claudeCrawl = new ClaudeClient({ model: MODELS.funnelCrawl });
 
 // Register built-in workflows
 registry.register(echoWorkflow);

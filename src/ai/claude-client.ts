@@ -3,8 +3,9 @@ import type { z } from "zod";
 import type { ToolRegistry } from "../tools/tool-registry.js";
 import { AiError } from "../core/errors.js";
 import { withLlmCall } from "../observability/llm-instrument.js";
+import { MODELS } from "../config.js";
 
-const DEFAULT_MODEL = "claude-sonnet-4-5-20250929";
+const DEFAULT_MODEL = MODELS.claudeDefault;
 const MAX_TOOL_ROUNDS = 20;
 
 export interface ClaudeClientOptions {

@@ -21,6 +21,7 @@ import {
   buildObservationPrompt,
   buildSynthesisPrompt,
 } from "./prompts.js";
+import { MODELS } from "../../config.js";
 
 // ── Configuration ──
 
@@ -169,7 +170,7 @@ async function observeBatch(
   const prompt = buildObservationPrompt(manifestSummary, imageParts.length);
 
   const result = await generateWithClaude(client, {
-    model: "claude-haiku-4-5-20251001",
+    model: MODELS.claudeHaiku,
     system: OBSERVATION_SYSTEM_INSTRUCTION,
     prompt,
     imageParts,
@@ -219,7 +220,7 @@ async function synthesizeTestIdeas(
   const prompt = buildSynthesisPrompt(observations, opts.businessContext);
 
   const result = await generateWithClaude(client, {
-    model: "claude-haiku-4-5-20251001",
+    model: MODELS.claudeHaiku,
     system: SYNTHESIS_SYSTEM_INSTRUCTION,
     prompt,
     imageParts: [], // text-only — no images needed

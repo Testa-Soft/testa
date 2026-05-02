@@ -14,10 +14,11 @@ import type { z } from "zod";
 import { extractJson } from "../../ai/claude-client.js";
 import { withRetry } from "./gemini.js";
 import { withLlmCall } from "../../observability/llm-instrument.js";
+import { MODELS } from "../../config.js";
 import type { ImagePart } from "./types.js";
 
-const DEFAULT_CRO_MODEL = "claude-sonnet-4-5-20250929";
-const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+const DEFAULT_CRO_MODEL = MODELS.claudeSonnet;
+const DEFAULT_GEMINI_MODEL = MODELS.geminiFlash;
 
 export interface GenerateWithClaudeOptions<T> {
   readonly model?: string;

@@ -22,6 +22,7 @@ import {
   type ManifestPageSummary,
   type BatchObservation,
 } from "../shared/batch-analysis.js";
+import { MODELS } from "../../config.js";
 import type { AnalysisOptions, AnalysisResult, CroProvider, ImagePart } from "../shared/types.js";
 
 /** Internal result that may carry observations from batched analysis. */
@@ -286,7 +287,7 @@ Provide these as strings in the 'estimatedConversionUplift' and 'estimatedRevenu
     const startTime = Date.now();
 
     const result = await generateWithClaude(anthropic!, {
-      model: "claude-haiku-4-5-20251001",
+      model: MODELS.claudeHaiku,
       system: options.systemInstruction ?? ANALYSIS_SYSTEM_INSTRUCTION,
       prompt: promptText,
       imageParts: options.imageParts,
@@ -310,13 +311,13 @@ Provide these as strings in the 'estimatedConversionUplift' and 'estimatedRevenu
     promptText: string,
   ): Promise<AnalysisResult> {
     console.log(
-      ">>> STARTING AI ANALYSIS with model: gemini-2.5-flash",
+      `>>> STARTING AI ANALYSIS with model: ${MODELS.geminiFlash}`,
     );
     const startTime = Date.now();
 
     const response = await withRetry(() =>
       ai.models.generateContent({
-        model: "gemini-2.5-flash",
+        model: MODELS.geminiFlash,
         contents: [
           {
             parts: [

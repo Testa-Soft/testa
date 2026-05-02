@@ -16,8 +16,9 @@ import {
   insightsPartialSchema,
   INSIGHTS_SCHEMA_HINT,
 } from "../roadmap/service.js";
+import { MODELS } from "../../config.js";
 
-const DEFAULT_MODEL = "claude-sonnet-4-5-20250929";
+const DEFAULT_MODEL = MODELS.claudeSonnet;
 const INSIGHTS_SYSTEM = `You are a world-class CRO Strategist and Business Consultant. You specialize in heuristic analysis, design system review, and copywriting assessment. Respond with structured JSON only.`;
 
 export type InsightsResult = z.infer<typeof insightsPartialSchema>;

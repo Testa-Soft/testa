@@ -23,8 +23,9 @@ import {
 } from "../analysis/service.js";
 import { analysisResponseSchema } from "../shared/gemini.js";
 import { addSlugsToTestIdeas } from "../shared/utils.js";
+import { MODELS } from "../../config.js";
 
-const DEFAULT_MODEL = "claude-sonnet-4-5-20250929";
+const DEFAULT_MODEL = MODELS.claudeSonnet;
 
 /** Convert VisualAnalystObservation[] to the batch format expected by buildSynthesisPrompt. */
 function toBatchFormat(observations: readonly VisualAnalystObservation[]) {

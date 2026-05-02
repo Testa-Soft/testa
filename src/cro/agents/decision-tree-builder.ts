@@ -25,8 +25,9 @@ import {
   NODE_BRANCHES_SCHEMA_HINT,
 } from "../roadmap/service.js";
 import { validateRoadmapCompleteness, type RoadmapValidationIssue } from "../shared/roadmap-validator.js";
+import { MODELS } from "../../config.js";
 
-const DEFAULT_MODEL = "claude-sonnet-4-5-20250929";
+const DEFAULT_MODEL = MODELS.claudeSonnet;
 const ROADMAP_SYSTEM = `You are a world-class CRO Strategist and Business Consultant. You specialize in A/B testing roadmaps, conversion optimization, competitive analysis, and business growth strategy. Respond with structured JSON only.`;
 
 export type DecisionTreeResult = z.infer<typeof decisionTreePartialSchema>;
@@ -126,7 +127,7 @@ export class DecisionTreeBuilder {
         );
 
         const branches = await generateWithClaude(this.anthropic, {
-          model: "claude-haiku-4-5-20251001",
+          model: MODELS.claudeHaiku,
           system: ROADMAP_SYSTEM,
           prompt: buildNodeBranchesPrompt(
             { name: node.name, hypothesis: node.hypothesis, rationale: node.rationale },
@@ -261,7 +262,7 @@ export class DecisionTreeBuilder {
               `"**Hypothesis:**", and "**Why this makes sense:**" lines in EVERY branch interpretation.`;
 
             const branches = await generateWithClaude(this.anthropic, {
-              model: "claude-haiku-4-5-20251001",
+              model: MODELS.claudeHaiku,
               system: ROADMAP_SYSTEM,
               prompt: retryPrompt,
               imageParts: [],

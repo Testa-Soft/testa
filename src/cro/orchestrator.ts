@@ -53,6 +53,8 @@ import { OBSERVATION_SYSTEM_INSTRUCTION, buildObservationPrompt } from "./shared
 import { metrics } from "../observability/datadog-metrics.js";
 import { createLogger } from "../logger.js";
 import { logEvent } from "../observability/event-log.js";
+import { generateAuditId } from "./shared/audit-id.js";
+import { MODELS } from "../config.js";
 import type pino from "pino";
 
 // ── Types ──
@@ -73,6 +75,14 @@ export interface AuditOptions {
   readonly webhookSecret?: string;
   /** If provided, task records will be created under this job ID. */
   readonly jobId?: string;
+  /**
+   * Caller-supplied audit ID. When present, this value is used as the
+   * single ID for `auditId`, `analysisId`, and (unless a separate
+   * `runId` / `name` is provided) the screenshot folder. When absent,
+   * the orchestrator generates a fresh `aud_xxx` ID. Routes typically
+   * pass this in so the same ID is returned in the 202 response.
+   */
+  readonly auditId?: string;
 }
 
 export interface AuditAnalysisResult {
@@ -100,6 +110,12 @@ export interface RoadmapGenerationOptions {
   readonly webhookSecret?: string;
   /** If provided, job status will be updated as roadmap progresses. */
   readonly roadmapJobId?: string;
+  /**
+   * Caller-supplied roadmap ID. When present, the orchestrator stores the
+   * roadmap under this ID instead of generating a fresh one — keeps the
+   * job-tracking ID and the persisted roadmap ID in sync.
+   */
+  readonly roadmapId?: string;
 }
 
 export interface RoadmapGenerationResult {
@@ -200,8 +216,11 @@ export class AuditOrchestrator {
    */
   async runAudit(opts: AuditOptions): Promise<AuditAnalysisResult> {
     const pipelineStart = Date.now();
-    const auditId = generateId();
-    const analysisId = generateId();
+    // Single ID for the whole audit. Falls back to fresh generation
+    // when the caller didn't pre-allocate one. `analysisId` is just an
+    // alias today — the separate-ID era is over.
+    const auditId = opts.auditId ?? generateAuditId();
+    const analysisId = auditId;
 
     logEvent(this.pinoLog, "info", {
       event: "AUDIT_STARTED",
@@ -221,11 +240,17 @@ export class AuditOrchestrator {
     const viewportWidth = opts.viewportWidth ?? 1440;
     const viewportHeight = opts.viewportHeight ?? 1080;
 
-    const runId = await resolveRunId({
-      name: opts.name,
-      runId: opts.runId,
-      fallbackId: auditId,
-    });
+    // runId is the screenshot folder name. With the unified-ID world,
+    // it equals auditId for new audits. Legacy callers can still force
+    // an explicit `runId` or use a slugified `name` for backwards
+    // compatibility — kept so existing fixtures and webhooks don't break.
+    const runId = (opts.runId || opts.name)
+      ? await resolveRunId({
+          name: opts.name,
+          runId: opts.runId,
+          fallbackId: auditId,
+        })
+      : auditId;
 
     const store = new ScreenshotStore(runId);
     await store.init();
@@ -363,7 +388,7 @@ export class AuditOrchestrator {
 
       // Classify
       const classifyTaskId = this.createAndStartTask(opts.jobId, TASK_NAMES.CLASSIFICATION);
-      const classifyModel = "claude-haiku-4-5-20251001";
+      const classifyModel = MODELS.claudeHaiku;
       const allocator = new SemanticSlugAllocator();
       const enrichedPages: PageRecord[] = [];
       const sectionIndex: Record<string, SectionIndexEntry> = {};
@@ -865,8 +890,10 @@ export class AuditOrchestrator {
       this.logger.info(`Precomputed data available — proceeding with roadmap`);
     }
 
-    // Save roadmap
-    const roadmapId = generateId();
+    // Save roadmap. Caller (routes) passes roadmapId so the job-tracking
+    // ID and the persisted ID are the same string. Falls back to a fresh
+    // generation only when called outside the routes (e.g. tests).
+    const roadmapId = opts.roadmapId ?? generateId();
     roadmapRepo.save(this.db, roadmapId, JSON.stringify({
       ...enrichedTree,
       heuristicAnalysis: insights.heuristicAnalysis,
@@ -1275,7 +1302,7 @@ export class AuditOrchestrator {
       );
 
       const batch = await generateWithClaude<BatchObservation>(this.anthropic, {
-        model: "claude-haiku-4-5-20251001",
+        model: MODELS.claudeHaiku,
         system: OBSERVATION_SYSTEM_INSTRUCTION,
         prompt,
         imageParts,

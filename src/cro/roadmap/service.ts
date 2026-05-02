@@ -27,6 +27,7 @@ import {
   buildAnalysisContextText,
 } from "../shared/batch-analysis.js";
 import { validateRoadmapCompleteness } from "../shared/roadmap-validator.js";
+import { MODELS } from "../../config.js";
 import type { SectionIndexEntry } from "../../workflows/funnel-crawl/schemas.js";
 import type {
   ImagePart,
@@ -458,7 +459,7 @@ export function createRoadmapService(
         console.log("[CRO:roadmap:parallel] Call A: Decision tree + holistic strategy...");
         const callStart = Date.now();
         const r = await generateWithClaude(anthropic!, {
-          model: "claude-haiku-4-5-20251001",
+          model: MODELS.claudeHaiku,
           system: ROADMAP_SYSTEM,
           prompt: buildDecisionTreePrompt(promptInputs),
           imageParts: [],
@@ -483,7 +484,7 @@ export function createRoadmapService(
         const callStart = Date.now();
         try {
           const r = await generateWithClaude(anthropic!, {
-            model: "claude-haiku-4-5-20251001",
+            model: MODELS.claudeHaiku,
             system: ROADMAP_SYSTEM,
             prompt: buildInsightsPrompt(promptInputs),
             imageParts: [],
@@ -531,7 +532,7 @@ export function createRoadmapService(
             const response = await withRetry(
               () =>
                 ai.models.generateContent({
-                  model: "gemini-2.5-flash",
+                  model: MODELS.geminiFlash,
                   contents: [{ parts: [{ text: buildCompetitivePrompt(promptInputs) }] }],
                   config: {
                     // googleSearch + responseMimeType:"application/json" are incompatible
@@ -567,7 +568,7 @@ export function createRoadmapService(
           }
           // Fallback: Claude for competitive positioning (Haiku — simpler task)
           const r = await generateWithClaude(anthropic!, {
-            model: "claude-haiku-4-5-20251001",
+            model: MODELS.claudeHaiku,
             system: ROADMAP_SYSTEM,
             prompt: buildCompetitivePrompt(promptInputs),
             imageParts: [],
@@ -628,14 +629,14 @@ export function createRoadmapService(
     prompt: string,
   ): Promise<RoadmapResult> {
     console.log(
-      ">>> STARTING AI ROADMAP GENERATION with model: gemini-2.5-flash",
+      `>>> STARTING AI ROADMAP GENERATION with model: ${MODELS.geminiFlash}`,
     );
     const startTime = Date.now();
 
     const response = await withRetry(
       () =>
         ai.models.generateContent({
-          model: "gemini-2.5-flash",
+          model: MODELS.geminiFlash,
           contents: [
             {
               parts: [

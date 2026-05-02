@@ -13,8 +13,9 @@ import type { GoogleGenAI } from "@google/genai";
 import type { PageObservation } from "../shared/batch-analysis.js";
 import { withRetry } from "../shared/gemini.js";
 import { withLlmCall } from "../../observability/llm-instrument.js";
+import { MODELS } from "../../config.js";
 
-const DEFAULT_MODEL = "gemini-2.5-flash";
+const DEFAULT_MODEL = MODELS.geminiFlash;
 
 /** Minimal page info needed by the visual analyst. */
 export interface VisualAnalystPageInput {

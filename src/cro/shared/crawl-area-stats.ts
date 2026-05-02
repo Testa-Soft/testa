@@ -33,10 +33,20 @@ interface CategoryDef {
 
 const CATEGORY_DEFS: readonly CategoryDef[] = [
   {
-    slug: "landing-hero",
-    category: "Landing & Hero",
-    matchPage: (role) => role === "home" || role === "landing",
+    // Home page — distinct from a marketing landing page so the user
+    // sees an honest count when both are crawled (a "/" + "/v2" site
+    // would otherwise show "2 landings" and the user can't tell which
+    // is which).
+    slug: "home",
+    category: "Home Page",
+    matchPage: (role) => role === "home",
     matchSection: (role) => role === "hero",
+  },
+  {
+    slug: "landing-page",
+    category: "Landing Page",
+    matchPage: (role) => role === "landing",
+    matchSection: () => false,
   },
   {
     slug: "quiz-forms",

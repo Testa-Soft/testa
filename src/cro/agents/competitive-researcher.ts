@@ -18,6 +18,7 @@ import {
   competitivePartialSchema,
   COMPETITIVE_SCHEMA_HINT,
 } from "../roadmap/service.js";
+import { MODELS } from "../../config.js";
 
 const ROADMAP_SYSTEM = `You are a world-class CRO Strategist and Business Consultant. You specialize in A/B testing roadmaps, conversion optimization, competitive analysis, and business growth strategy. Respond with structured JSON only.`;
 
@@ -79,9 +80,9 @@ export class CompetitiveResearcher {
       const response = await withRetry(
         () =>
           withLlmCall(
-            { provider: "gemini", model: "gemini-2.5-flash", op: "competitive_research" },
+            { provider: "gemini", model: MODELS.geminiFlash, op: "competitive_research" },
             () => this.gemini.models.generateContent({
-              model: "gemini-2.5-flash",
+              model: MODELS.geminiFlash,
               contents: [{ parts: [{ text: prompt }] }],
               config: {
                 tools: [{ googleSearch: {} }],
@@ -122,7 +123,7 @@ export class CompetitiveResearcher {
     // Claude fallback
     if (this.anthropic) {
       const result = await generateWithClaude(this.anthropic, {
-        model: "claude-haiku-4-5-20251001",
+        model: MODELS.claudeHaiku,
         system: ROADMAP_SYSTEM,
         prompt,
         imageParts: [],

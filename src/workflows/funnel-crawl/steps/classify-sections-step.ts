@@ -41,8 +41,9 @@ import {
   isClassifyFallback,
 } from "../classification/classify-page.js";
 import { pLimit } from "../crawler/async-utils.js";
+import { MODELS } from "../../../config.js";
 
-const DEFAULT_HAIKU_MODEL = "claude-haiku-4-5-20251001";
+const DEFAULT_HAIKU_MODEL = MODELS.claudeHaiku;
 const CLASSIFY_CONCURRENCY = 3;
 
 export interface ClassifySectionsStepOptions {

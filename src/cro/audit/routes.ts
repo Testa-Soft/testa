@@ -13,6 +13,11 @@ import type Database from "better-sqlite3";
 import { createLogger } from "../../logger.js";
 import { metrics } from "../../observability/datadog-metrics.js";
 import { logEvent } from "../../observability/event-log.js";
+import {
+  generateAuditId,
+  generateRoadmapId,
+  isAuditId,
+} from "../shared/audit-id.js";
 
 const log = createLogger("cro.audit.routes");
 
@@ -85,8 +90,9 @@ export function createAuditRoutes(
       return c.json({ error: "startUrl is required" }, 400);
     }
 
-    // Generate auditId upfront so we can return it immediately
-    const auditId = generateId();
+    // Generate the canonical audit ID upfront so we can return it
+    // immediately and use it as analysisId / runId / jobId everywhere.
+    const auditId = generateAuditId();
     const auditStart = Date.now();
 
     logEvent(log, "info", {
@@ -122,19 +128,24 @@ export function createAuditRoutes(
       webhookUrl,
       webhookSecret,
       jobId: auditId,
+      auditId,
     })
       .then((result) => {
         const durationMs = Date.now() - auditStart;
         const v1Result = toV1Shape(result, appUrl);
         jobRepo.complete(db, auditId, v1Result);
-        // Store the analysisId mapping in job metadata
-        const existing = jobRepo.getById(db, auditId);
-        if (existing) {
-          const meta = existing.metadata ? JSON.parse(existing.metadata) : {};
-          meta.analysisId = result.analysisId;
-          db.prepare(
-            "UPDATE jobs SET metadata = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-          ).run(JSON.stringify(meta), auditId);
+        // analysisId === auditId in the unified-ID world, so the legacy
+        // metadata mapping is redundant. Kept as a no-op write only when
+        // they actually differ (won't happen for new audits).
+        if (result.analysisId !== auditId) {
+          const existing = jobRepo.getById(db, auditId);
+          if (existing) {
+            const meta = existing.metadata ? JSON.parse(existing.metadata) : {};
+            meta.analysisId = result.analysisId;
+            db.prepare(
+              "UPDATE jobs SET metadata = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            ).run(JSON.stringify(meta), auditId);
+          }
         }
         logEvent(log, "info", {
           event: "AUDIT_COMPLETED",
@@ -198,7 +209,12 @@ export function createAuditRoutes(
       return c.json({ error: "Audit/analysis not found" }, 404);
     }
 
-    const roadmapId = generateId();
+    // Roadmap ID derives from the audit ID + a sequence number (1, 2, ...)
+    // when auditId is canonical. Falls back to a random ID for legacy
+    // audits whose IDs don't fit the new prefix scheme.
+    const roadmapId = isAuditId(id)
+      ? generateRoadmapId(id, nextRoadmapSequence(db, id))
+      : generateId();
     const roadmapStart = Date.now();
 
     logEvent(log, "info", {
@@ -225,6 +241,7 @@ export function createAuditRoutes(
       webhookUrl,
       webhookSecret,
       roadmapJobId: roadmapId,
+      roadmapId,
     })
       .then((result) => {
         const durationMs = Date.now() - roadmapStart;
@@ -436,4 +453,20 @@ function generateId(): string {
     Math.random().toString(36).substring(2, 15) +
     Math.random().toString(36).substring(2, 15)
   );
+}
+
+/**
+ * Compute the next sequence number for a roadmap derived from `auditId`.
+ * Counts existing `rmp_<suffix>_*` jobs in the jobs table, then increments.
+ * Returns 1 for the first roadmap.
+ */
+function nextRoadmapSequence(db: Database.Database, auditId: string): number {
+  const suffix = auditId.slice("aud_".length);
+  const prefix = `rmp_${suffix}_`;
+  const row = db
+    .prepare<[string], { count: number }>(
+      "SELECT COUNT(*) as count FROM jobs WHERE id LIKE ?",
+    )
+    .get(prefix + "%");
+  return (row?.count ?? 0) + 1;
 }

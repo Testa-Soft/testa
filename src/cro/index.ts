@@ -30,6 +30,7 @@ import { CroServices } from "./services.js";
 import { AuditOrchestrator } from "./orchestrator.js";
 import { ClaudeClient } from "../ai/claude-client.js";
 import { createCrawlerLogger } from "../logger.js";
+import { MODELS } from "../config.js";
 import type { CroConfig, CroProvider } from "./shared/types.js";
 
 export function createCroRoutes(config: CroConfig): Hono {
@@ -70,9 +71,7 @@ export function createCroRoutes(config: CroConfig): Hono {
         gemini: ai,
         db,
         appUrl,
-        claude: new ClaudeClient({
-          model: process.env["FUNNEL_CRAWL_MODEL"] ?? "claude-haiku-4-5-20251001",
-        }),
+        claude: new ClaudeClient({ model: MODELS.funnelCrawl }),
         logger: createCrawlerLogger("audit"),
       })
     : undefined;
