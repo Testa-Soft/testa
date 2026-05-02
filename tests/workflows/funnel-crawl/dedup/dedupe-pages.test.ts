@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import type { RawPageRecord } from "../../../../src/workflows/funnel-crawl/schemas.js";
-import { dedupePages } from "../../../../src/workflows/funnel-crawl/dedup/dedupe-pages.js";
+import {
+  dedupePages,
+  chooseDedupThreshold,
+} from "../../../../src/workflows/funnel-crawl/dedup/dedupe-pages.js";
 import { SIMILARITY_THRESHOLD } from "../../../../src/workflows/funnel-crawl/dedup/dhash.js";
 
 /** Create a solid-color JPEG buffer. */
@@ -188,5 +191,68 @@ describe("dedupePages", () => {
     const result = await dedupePages(pages);
 
     expect(result.kept).toHaveLength(1);
+  });
+
+  it("reports the threshold actually used", async () => {
+    const result = await dedupePages([], 7);
+    expect(result.thresholdUsed).toBe(7);
+  });
+});
+
+describe("chooseDedupThreshold (budget-aware ramping)", () => {
+  it("stays loose with lots of headroom", () => {
+    // 10 pages out of 50 → 20% full → loosest tier (4)
+    expect(chooseDedupThreshold(10, 50)).toBe(4);
+  });
+
+  it("ramps to medium as the crawl fills up", () => {
+    // 30 pages out of 50 → 60% full → medium (7)
+    expect(chooseDedupThreshold(30, 50)).toBe(7);
+  });
+
+  it("uses the legacy threshold near 70-90% full", () => {
+    // 40 pages out of 50 → 80% full → 10 (legacy default)
+    expect(chooseDedupThreshold(40, 50)).toBe(10);
+  });
+
+  it("ramps aggressive at the cap", () => {
+    // 48 pages out of 50 → 96% full → 14 (aggressive)
+    expect(chooseDedupThreshold(48, 50)).toBe(14);
+  });
+
+  it("falls back to legacy threshold for invalid maxPages", () => {
+    expect(chooseDedupThreshold(10, 0)).toBe(SIMILARITY_THRESHOLD);
+    expect(chooseDedupThreshold(10, -1)).toBe(SIMILARITY_THRESHOLD);
+    expect(chooseDedupThreshold(10, Number.POSITIVE_INFINITY)).toBe(SIMILARITY_THRESHOLD);
+  });
+
+  it("supports differently sized budgets", () => {
+    // 20 pages out of 100 → 20% → loose
+    expect(chooseDedupThreshold(20, 100)).toBe(4);
+    // 80 pages out of 100 → 80% → legacy
+    expect(chooseDedupThreshold(80, 100)).toBe(10);
+  });
+});
+
+describe("dedupePages — budget-aware threshold integration", () => {
+  it("uses dynamic threshold when maxPages is provided", async () => {
+    const dir = await setup();
+    const img = join(dir, "lo.jpg");
+    await writeFile(img, await solidJpeg(50, 50, 50));
+    const pages = [makePage(1, img)];
+
+    // 1 page out of 50 = 2% full → loose tier (4)
+    const result = await dedupePages(pages, { maxPages: 50 });
+    expect(result.thresholdUsed).toBe(4);
+  });
+
+  it("legacy number signature still applies a fixed threshold", async () => {
+    const result = await dedupePages([], 7);
+    expect(result.thresholdUsed).toBe(7);
+  });
+
+  it("explicit threshold wins over maxPages ramping", async () => {
+    const result = await dedupePages([], { maxPages: 50, threshold: 9 });
+    expect(result.thresholdUsed).toBe(9);
   });
 });

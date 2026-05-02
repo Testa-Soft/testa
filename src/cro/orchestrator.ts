@@ -401,11 +401,24 @@ export class AuditOrchestrator {
       this.logger.info(`Crawl complete: ${rawPages.length} raw pages`);
       this.completeTask(crawlTaskId);
 
-      // Dedup
-      const { kept: dedupedPages } = await dedupePages(rawPages);
-      this.logger.info(
-        `Dedup: ${rawPages.length} → ${dedupedPages.length} pages`,
-      );
+      // Dedup. Threshold ramps with budget consumption — loose when we
+      // have headroom, aggressive only as we approach the cap. See
+      // crawler-invariants R16 + chooseDedupThreshold for the policy.
+      const dedupBudget = opts.maxPages ?? 50;
+      const { kept: dedupedPages, removed: dedupedRemoved, thresholdUsed } =
+        await dedupePages(rawPages, { maxPages: dedupBudget });
+      logEvent(this.pinoLog, "info", {
+        event: "AUDIT_CRAWL_DEDUP_COMPLETE",
+        auditId,
+        analysisId,
+        runId,
+        rawPages: rawPages.length,
+        keptPages: dedupedPages.length,
+        removedPages: dedupedRemoved.length,
+        thresholdUsed,
+        budgetMaxPages: dedupBudget,
+        budgetFraction: rawPages.length / dedupBudget,
+      });
 
       // Classify
       const classifyTaskId = this.createAndStartTask(opts.jobId, TASK_NAMES.CLASSIFICATION);
