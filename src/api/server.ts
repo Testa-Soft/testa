@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { randomUUID } from "node:crypto";
 import { createLogger } from "../logger.js";
+import { metrics } from "../observability/datadog-metrics.js";
 import type { WorkflowRegistry } from "../workflows/registry.js";
 import type { WorkflowEngine } from "../core/workflow-engine.js";
 import type { WebhookRouter } from "../webhooks/webhook-router.js";
@@ -21,17 +23,68 @@ export interface ServerDeps {
   readonly croApp?: Hono;
 }
 
+const HEALTHCHECK_PATHS = new Set(["/health", "/healthz"]);
+
 export function createApp(deps: ServerDeps): Hono {
   const app = new Hono();
 
   const httpLog = createLogger("http");
   app.use("*", async (c, next) => {
     const start = Date.now();
-    await next();
-    httpLog.info(
-      { method: c.req.method, path: c.req.path, status: c.res.status, duration: Date.now() - start },
-      `${c.req.method} ${c.req.path} ${c.res.status} ${Date.now() - start}ms`,
-    );
+    const requestId = c.req.header("x-request-id") ?? randomUUID();
+    c.header("x-request-id", requestId);
+
+    let errored: unknown = null;
+    try {
+      await next();
+    } catch (err) {
+      errored = err;
+      throw err;
+    } finally {
+      const duration = Date.now() - start;
+      const status = c.res.status;
+      const path = c.req.path;
+      const method = c.req.method;
+      const statusClass = `${Math.floor(status / 100)}xx`;
+      const isHealth = HEALTHCHECK_PATHS.has(path);
+
+      const fields = {
+        event: errored || status >= 500 ? "HTTP_REQUEST_FAILED" : "HTTP_REQUEST_COMPLETED",
+        requestId,
+        method,
+        path,
+        status,
+        statusClass,
+        durationMs: duration,
+        query: c.req.query() && Object.keys(c.req.query()).length > 0 ? c.req.query() : undefined,
+        userAgent: c.req.header("user-agent"),
+        ip: c.req.header("fly-client-ip") ?? c.req.header("x-forwarded-for") ?? undefined,
+        ...(errored ? { err: errored instanceof Error ? errored.message : String(errored) } : {}),
+      };
+      const msg = `${method} ${path} ${status} ${duration}ms`;
+
+      if (errored || status >= 500) {
+        httpLog.error(fields, msg);
+      } else if (status >= 400) {
+        httpLog.warn(fields, msg);
+      } else if (!isHealth) {
+        httpLog.info(fields, msg);
+      } else {
+        httpLog.debug(fields, msg);
+      }
+
+      // Skip healthchecks in metrics — they'd dominate the volume.
+      if (!isHealth) {
+        metrics.distribution("http.request.duration_ms", duration, {
+          method,
+          status_class: statusClass,
+        });
+        metrics.count("http.requests", 1, {
+          method,
+          status_class: statusClass,
+        });
+      }
+    }
   });
   app.use("*", cors());
 

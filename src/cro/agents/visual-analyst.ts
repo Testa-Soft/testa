@@ -12,6 +12,7 @@ import { Type } from "@google/genai";
 import type { GoogleGenAI } from "@google/genai";
 import type { PageObservation } from "../shared/batch-analysis.js";
 import { withRetry } from "../shared/gemini.js";
+import { withLlmCall } from "../../observability/llm-instrument.js";
 
 const DEFAULT_MODEL = "gemini-2.5-flash";
 
@@ -121,27 +122,30 @@ export class VisualAnalyst {
 
     const response = await withRetry(
       () =>
-        this.gemini.models.generateContent({
-          model: this.model,
-          contents: [
-            {
-              parts: [
-                {
-                  inlineData: {
-                    mimeType: "image/jpeg",
-                    data: imageBase64,
+        withLlmCall(
+          { provider: "gemini", model: this.model, op: "visual_analyst.analyze" },
+          () => this.gemini.models.generateContent({
+            model: this.model,
+            contents: [
+              {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: "image/jpeg",
+                      data: imageBase64,
+                    },
                   },
-                },
-                { text: prompt },
-              ],
+                  { text: prompt },
+                ],
+              },
+            ],
+            config: {
+              systemInstruction: SYSTEM_INSTRUCTION,
+              responseMimeType: "application/json",
+              responseSchema: observationResponseSchema,
             },
-          ],
-          config: {
-            systemInstruction: SYSTEM_INSTRUCTION,
-            responseMimeType: "application/json",
-            responseSchema: observationResponseSchema,
-          },
-        }),
+          }),
+        ),
       3,
       2000,
     );

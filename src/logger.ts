@@ -3,15 +3,20 @@
  *
  * Stdout: pretty-printed in dev, JSON in production.
  * File:   always JSON, daily rotation via pino-roll.
+ * Datadog: when DD_API_KEY is set, an additional transport ships logs to
+ *          Datadog's HTTP intake (no agent / no fly-log-shipper required).
  *
  * Env vars:
  *   LOG_LEVEL  — pino level string (default: "info")
  *   LOG_FILE   — path to log file (default: "./logs/testa-agent.log")
  *   NODE_ENV   — "production" disables pretty-printing on stdout
+ *   DD_API_KEY — Datadog API key. When set, enables the Datadog transport.
+ *   DD_SITE    — datadoghq.com / datadoghq.eu / us3.datadoghq.com / ... (default: datadoghq.com)
  *   DD_SERVICE / DD_ENV / DD_VERSION — Datadog log correlation fields
  */
 
 import pino from "pino";
+import { fileURLToPath } from "node:url";
 import type { CrawlerLogger } from "./workflows/funnel-crawl/types.js";
 
 const LOG_LEVEL = process.env["LOG_LEVEL"] ?? "info";
@@ -42,6 +47,24 @@ const targets: pino.TransportTargetOptions[] = [
     level: LOG_LEVEL,
   },
 ];
+
+// 3. Datadog HTTP intake — only when DD_API_KEY is provided. Resolved
+//    via a file URL so pino's worker can locate the compiled transport.
+const ddApiKey = process.env["DD_API_KEY"];
+if (ddApiKey) {
+  const ddTransportUrl = new URL("./observability/dd-log-transport.js", import.meta.url);
+  targets.push({
+    target: fileURLToPath(ddTransportUrl),
+    level: process.env["DD_LOG_LEVEL"] ?? LOG_LEVEL,
+    options: {
+      apiKey: ddApiKey,
+      site: process.env["DD_SITE"] ?? "datadoghq.com",
+      service: process.env["DD_SERVICE"] ?? "testa-agent",
+      env: process.env["DD_ENV"] ?? process.env["NODE_ENV"] ?? "development",
+      version: process.env["DD_VERSION"] ?? "0.0.0",
+    },
+  });
+}
 
 /** Root pino logger. Prefer `createLogger(module)` for child loggers. */
 export const logger = pino({

@@ -7,9 +7,23 @@
 import "dotenv/config";
 
 import { logger, installConsoleOverride } from "./logger.js";
+import { initMetrics } from "./observability/datadog-metrics.js";
 
 // Route all console.* calls through pino before any other import runs.
 installConsoleOverride();
+
+// Initialize Datadog metrics client. No-op when DD_API_KEY is absent.
+initMetrics();
+if (process.env["DD_API_KEY"]) {
+  logger.info(
+    {
+      site: process.env["DD_SITE"] ?? "datadoghq.com",
+      service: process.env["DD_SERVICE"] ?? "testa-agent",
+      env: process.env["DD_ENV"] ?? process.env["NODE_ENV"] ?? "development",
+    },
+    "Datadog observability enabled (logs + metrics)",
+  );
+}
 
 import { WorkflowEngine } from "./core/workflow-engine.js";
 import { WorkflowRegistry } from "./workflows/registry.js";

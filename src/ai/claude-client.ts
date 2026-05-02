@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { z } from "zod";
 import type { ToolRegistry } from "../tools/tool-registry.js";
 import { AiError } from "../core/errors.js";
+import { withLlmCall } from "../observability/llm-instrument.js";
 
 const DEFAULT_MODEL = "claude-sonnet-4-5-20250929";
 const MAX_TOOL_ROUNDS = 20;
@@ -103,14 +104,18 @@ export class ClaudeClient {
       }
 
       const apiStart = Date.now();
-      const response = await this.client.messages.create({
-        model: this.model,
-        max_tokens: options.maxTokens ?? this.defaultMaxTokens,
-        system: options.system ?? "",
-        messages: windowedMessages,
-        tools: tools?.length ? tools : undefined,
-        temperature: options.temperature,
-      });
+      const response = await withLlmCall(
+        { provider: "claude", model: this.model, op: "complete" },
+        () =>
+          this.client.messages.create({
+            model: this.model,
+            max_tokens: options.maxTokens ?? this.defaultMaxTokens,
+            system: options.system ?? "",
+            messages: windowedMessages,
+            tools: tools?.length ? tools : undefined,
+            temperature: options.temperature,
+          }),
+      );
       const roundDurationMs = Date.now() - apiStart;
       options.onApiCall?.({
         round,

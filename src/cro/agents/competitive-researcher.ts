@@ -11,6 +11,7 @@ import type { GoogleGenAI } from "@google/genai";
 import type { z } from "zod";
 import type { VisualAnalystObservation } from "./visual-analyst.js";
 import { withRetry } from "../shared/gemini.js";
+import { withLlmCall } from "../../observability/llm-instrument.js";
 import { generateWithClaude } from "../shared/claude-cro.js";
 import { buildCompetitivePrompt, type RoadmapPromptInputs } from "../shared/prompts.js";
 import {
@@ -77,13 +78,16 @@ export class CompetitiveResearcher {
     try {
       const response = await withRetry(
         () =>
-          this.gemini.models.generateContent({
-            model: "gemini-2.5-flash",
-            contents: [{ parts: [{ text: prompt }] }],
-            config: {
-              tools: [{ googleSearch: {} }],
-            },
-          }),
+          withLlmCall(
+            { provider: "gemini", model: "gemini-2.5-flash", op: "competitive_research" },
+            () => this.gemini.models.generateContent({
+              model: "gemini-2.5-flash",
+              contents: [{ parts: [{ text: prompt }] }],
+              config: {
+                tools: [{ googleSearch: {} }],
+              },
+            }),
+          ),
         2,
         2000,
       );

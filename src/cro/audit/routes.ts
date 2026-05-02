@@ -10,16 +10,25 @@ import { Hono } from "hono";
 import type { AuditOrchestrator, AuditAnalysisResult, RoadmapGenerationResult } from "../orchestrator.js";
 import { analysisRepo, jobRepo, taskRepo } from "../shared/db.js";
 import type Database from "better-sqlite3";
+import { createLogger } from "../../logger.js";
+import { metrics } from "../../observability/datadog-metrics.js";
+
+const log = createLogger("cro.audit.routes");
 
 /**
  * Reshape orchestrator result into v1-compatible AnalysisResult shape.
  *
  * v1 returns: { id, overallAssessment, testIdeas, analysisId, shareUrl }
- * We keep that shape and add insights/competitive as additive fields.
+ * We keep that shape and add insights/competitive + runId as additive fields.
+ *
+ * `runId` is included so callers can fetch the raw funnel-crawl manifest at
+ * `/screenshots/{runId}/manifest.json` for debugging — see CLAUDE.md for the
+ * manifest URL contract.
  */
 function toV1Shape(result: AuditAnalysisResult, baseUrl: string) {
   return {
     analysisId: result.analysisId,
+    runId: result.runId,
     overallAssessment: result.overallAssessment,
     testIdeas: result.testIdeas,
     shareUrl: `${baseUrl}/?analysis=${result.analysisId}`,
@@ -77,6 +86,23 @@ export function createAuditRoutes(
 
     // Generate auditId upfront so we can return it immediately
     const auditId = generateId();
+    const auditStart = Date.now();
+
+    log.info(
+      {
+        event: "AUDIT_REQUEST_RECEIVED",
+        auditId,
+        startUrl,
+        name,
+        maxPages,
+        objective,
+        hasWebhook: Boolean(webhookUrl),
+      },
+      `AUDIT_REQUEST_RECEIVED auditId=${auditId} url=${startUrl}`,
+    );
+    metrics.count("audit.started", 1, {
+      has_webhook: webhookUrl ? "true" : "false",
+    });
 
     // Create job record in DB
     jobRepo.create(db, auditId, "audit", { startUrl, name });
@@ -100,6 +126,7 @@ export function createAuditRoutes(
       jobId: auditId,
     })
       .then((result) => {
+        const durationMs = Date.now() - auditStart;
         const v1Result = toV1Shape(result, appUrl);
         jobRepo.complete(db, auditId, v1Result);
         // Store the analysisId mapping in job metadata
@@ -111,11 +138,32 @@ export function createAuditRoutes(
             "UPDATE jobs SET metadata = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
           ).run(JSON.stringify(meta), auditId);
         }
+        log.info(
+          {
+            event: "AUDIT_COMPLETED",
+            auditId,
+            analysisId: result.analysisId,
+            runId: result.runId,
+            durationMs,
+            pageCount: result.pageCount,
+            observationCount: result.observationCount,
+            testIdeaCount: result.testIdeas.length,
+          },
+          `AUDIT_COMPLETED auditId=${auditId} durationMs=${durationMs}`,
+        );
+        metrics.distribution("audit.duration_ms", durationMs);
+        metrics.count("audit.completed", 1, { outcome: "success" });
       })
       .catch((err) => {
+        const durationMs = Date.now() - auditStart;
         const msg = err instanceof Error ? err.message : String(err);
-        console.error(`[audit] Audit ${auditId} failed:`, msg);
+        log.error(
+          { event: "AUDIT_FAILED", auditId, err: msg, durationMs },
+          `AUDIT_FAILED auditId=${auditId}: ${msg}`,
+        );
         jobRepo.fail(db, auditId, msg);
+        metrics.distribution("audit.duration_ms", durationMs);
+        metrics.count("audit.completed", 1, { outcome: "failure" });
       });
 
     return c.json({ auditId, status: "started" }, 202);
@@ -154,6 +202,20 @@ export function createAuditRoutes(
     }
 
     const roadmapId = generateId();
+    const roadmapStart = Date.now();
+
+    log.info(
+      {
+        event: "ROADMAP_REQUEST_RECEIVED",
+        auditId: id,
+        analysisId,
+        roadmapId,
+        likedSlugCount: likedSlugs.length,
+        likedSlugs,
+      },
+      `ROADMAP_REQUEST_RECEIVED roadmapId=${roadmapId} auditId=${id}`,
+    );
+    metrics.count("roadmap.started", 1);
 
     // Create roadmap job in DB
     jobRepo.create(db, roadmapId, "roadmap", { auditId: id, analysisId }, id);
@@ -171,12 +233,32 @@ export function createAuditRoutes(
       roadmapJobId: roadmapId,
     })
       .then((result) => {
+        const durationMs = Date.now() - roadmapStart;
         jobRepo.complete(db, roadmapId, toV1RoadmapShape(result, appUrl));
+        log.info(
+          {
+            event: "ROADMAP_COMPLETED",
+            roadmapId,
+            auditId: id,
+            durationMs,
+            decisionTreeNodeCount: result.roadmapResult.decisionTree?.nodes?.length ?? 0,
+            variationCount: result.variations.length,
+          },
+          `ROADMAP_COMPLETED roadmapId=${roadmapId} durationMs=${durationMs}`,
+        );
+        metrics.distribution("roadmap.duration_ms", durationMs);
+        metrics.count("roadmap.completed", 1, { outcome: "success" });
       })
       .catch((err) => {
+        const durationMs = Date.now() - roadmapStart;
         const msg = err instanceof Error ? err.message : String(err);
-        console.error(`[audit] Roadmap ${roadmapId} failed:`, msg);
+        log.error(
+          { event: "ROADMAP_FAILED", roadmapId, auditId: id, err: msg, durationMs },
+          `ROADMAP_FAILED roadmapId=${roadmapId}: ${msg}`,
+        );
         jobRepo.fail(db, roadmapId, msg);
+        metrics.distribution("roadmap.duration_ms", durationMs);
+        metrics.count("roadmap.completed", 1, { outcome: "failure" });
       });
 
     return c.json({ auditId: id, roadmapId, status: "started" }, 202);

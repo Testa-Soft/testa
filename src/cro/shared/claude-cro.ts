@@ -13,6 +13,7 @@ import type { GoogleGenAI } from "@google/genai";
 import type { z } from "zod";
 import { extractJson } from "../../ai/claude-client.js";
 import { withRetry } from "./gemini.js";
+import { withLlmCall } from "../../observability/llm-instrument.js";
 import type { ImagePart } from "./types.js";
 
 const DEFAULT_CRO_MODEL = "claude-sonnet-4-5-20250929";
@@ -157,12 +158,16 @@ export async function generateWithClaude<T>(
   console.log(`[CRO:claude] Step 1: Primary API request...`);
   const apiStart = Date.now();
 
-  const response = await client.messages.create({
-    model,
-    max_tokens: opts.maxTokens,
-    system: opts.system,
-    messages: [{ role: "user", content: userContent }],
-  });
+  const response = await withLlmCall(
+    { provider: "claude", model, op: "cro.generate" },
+    () =>
+      client.messages.create({
+        model,
+        max_tokens: opts.maxTokens,
+        system: opts.system,
+        messages: [{ role: "user", content: userContent }],
+      }),
+  );
 
   const apiMs = Date.now() - apiStart;
   console.log(
@@ -205,14 +210,17 @@ export async function generateWithClaude<T>(
     const repairStart = Date.now();
 
     try {
-      const repairResponse = await client.messages.create({
-        model,
-        max_tokens: Math.max(opts.maxTokens, 8192),
-        system: "You are a JSON repair assistant. Fix the JSON to match the required schema exactly. Return ONLY valid JSON.",
-        messages: [
-          {
-            role: "user",
-            content: `The following JSON response has validation errors. Fix it to match the required schema.
+      const repairResponse = await withLlmCall(
+        { provider: "claude", model, op: "cro.repair" },
+        () =>
+          client.messages.create({
+            model,
+            max_tokens: Math.max(opts.maxTokens, 8192),
+            system: "You are a JSON repair assistant. Fix the JSON to match the required schema exactly. Return ONLY valid JSON.",
+            messages: [
+              {
+                role: "user",
+                content: `The following JSON response has validation errors. Fix it to match the required schema.
 
 VALIDATION ERRORS:
 ${primaryResult.error}
@@ -224,9 +232,10 @@ BROKEN JSON:
 ${primaryResult.rawJson ?? responseText}
 
 Return ONLY the fixed JSON. No explanation, no markdown, no code blocks.`,
-          },
-        ],
-      });
+              },
+            ],
+          }),
+      );
 
       const repairMs = Date.now() - repairStart;
       const repairText = repairResponse.content
@@ -262,7 +271,9 @@ Return ONLY the fixed JSON. No explanation, no markdown, no code blocks.`,
     try {
       const geminiResponse = await withRetry(
         () =>
-          opts.gemini!.models.generateContent({
+          withLlmCall(
+            { provider: "gemini", model: DEFAULT_GEMINI_MODEL, op: "cro.format_fallback" },
+            () => opts.gemini!.models.generateContent({
             model: DEFAULT_GEMINI_MODEL,
             contents: [
               {
@@ -285,6 +296,7 @@ Structure this into the required JSON format.`,
               responseSchema: opts.geminiResponseSchema,
             },
           }),
+          ),
         3,
         2000,
       );
