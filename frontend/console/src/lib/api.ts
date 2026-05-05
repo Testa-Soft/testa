@@ -135,6 +135,15 @@ export interface PromptInfo {
   active: string;
 }
 
+export interface StartAuditInput {
+  startUrl: string;
+  name?: string;
+  objective?: string;
+  trafficVolume?: string;
+  monthlyTransactions?: string;
+  maxPages?: number;
+}
+
 // ── API surface ───────────────────────────────────────────────────────────
 
 export const api = {
@@ -143,6 +152,12 @@ export const api = {
   listCalls: (auditId: string) =>
     request<{ calls: CallSummary[] }>(`/api/console/audits/${auditId}/calls`),
   getCall: (callId: string) => request<CallDetail>(`/api/console/calls/${callId}`),
+
+  startAudit: (input: StartAuditInput) =>
+    request<{ auditId: string; status: string }>("/api/audit", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
 
   listPrompts: () => request<{ prompts: PromptInfo[] }>("/api/console/prompts"),
   getPrompt: (name: string) =>
