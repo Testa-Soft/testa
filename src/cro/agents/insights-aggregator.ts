@@ -17,9 +17,11 @@ import {
   INSIGHTS_SCHEMA_HINT,
 } from "../roadmap/service.js";
 import { MODELS } from "../../config.js";
+import { getPrompt } from "../console/prompt-registry.js";
 
 const DEFAULT_MODEL = MODELS.claudeSonnet;
-const INSIGHTS_SYSTEM = `You are a world-class CRO Strategist and Business Consultant. You specialize in heuristic analysis, design system review, and copywriting assessment. Respond with structured JSON only.`;
+/** Stable name for the prompt registry / override editor. */
+const INSIGHTS_PROMPT_NAME = "insights.system";
 
 export type InsightsResult = z.infer<typeof insightsPartialSchema>;
 
@@ -76,7 +78,7 @@ export class InsightsAggregator {
 
     const result = await generateWithClaude(this.anthropic, {
       model: this.model,
-      system: INSIGHTS_SYSTEM,
+      system: getPrompt(INSIGHTS_PROMPT_NAME),
       prompt: buildInsightsPrompt(promptInputs),
       imageParts: [],
       maxTokens: 4096,

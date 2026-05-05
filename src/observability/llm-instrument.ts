@@ -15,6 +15,7 @@
 import { createLogger } from "../logger.js";
 import { metrics } from "./datadog-metrics.js";
 import { logEvent } from "./event-log.js";
+import { getAmbientLlmContext } from "./llm-context.js";
 
 const log = createLogger("llm");
 
@@ -37,6 +38,67 @@ export interface LlmCallContext {
   /** Optional correlation IDs added to logs/metrics. */
   readonly auditId?: string;
   readonly runId?: string;
+  /**
+   * Optional pipeline correlation. Filled in by the orchestrator so the
+   * console can group LLM calls by stage (visual-analysis, synthesis…).
+   */
+  readonly jobId?: string;
+  readonly taskName?: string;
+  /**
+   * Logical prompt id (e.g. "synthesis", "decision-tree.structure"). When set
+   * the console can show which prompt produced the call and link to the
+   * prompt-override editor.
+   */
+  readonly promptName?: string;
+  /**
+   * Best-effort serialization of the inbound payload (messages array,
+   * generated user prompt + system, etc.). Anything serializable. The
+   * recorder persists this verbatim so colleagues can replay/diff calls.
+   */
+  readonly input?: unknown;
+}
+
+/**
+ * Record passed to the optional recorder. Captured for every call regardless
+ * of outcome — the recorder decides what to persist.
+ */
+export interface LlmCallRecord {
+  readonly ctx: LlmCallContext;
+  readonly outcome: LlmOutcome;
+  readonly durationMs: number;
+  readonly output: unknown;
+  readonly error?: unknown;
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+}
+
+export type LlmCallRecorder = (record: LlmCallRecord) => void | Promise<void>;
+
+let activeRecorder: LlmCallRecorder | null = null;
+
+/**
+ * Install a recorder invoked after every withLlmCall (success or failure).
+ * The cro module registers one at startup that persists I/O to llm_call_log
+ * when auditId is present. Pass `null` to disable.
+ */
+export function setLlmCallRecorder(recorder: LlmCallRecorder | null): void {
+  activeRecorder = recorder;
+}
+
+/**
+ * Internal — invoked by withLlmCall. Recorder errors are swallowed to a
+ * logged warning so observability never breaks the request path.
+ */
+async function fireRecorder(record: LlmCallRecord): Promise<void> {
+  if (!activeRecorder) return;
+  try {
+    await activeRecorder(record);
+  } catch (err) {
+    log.warn(
+      { err: err instanceof Error ? err.message : String(err) },
+      "llm call recorder threw — observability data dropped",
+    );
+  }
 }
 
 interface MaybeUsage {
@@ -54,9 +116,21 @@ interface MaybeUsage {
 }
 
 export async function withLlmCall<T>(
-  ctx: LlmCallContext,
+  rawCtx: LlmCallContext,
   fn: () => Promise<T>,
 ): Promise<T> {
+  // Merge ambient context (set by the audit runner via AsyncLocalStorage)
+  // into the explicit ctx. Explicit fields win — call sites that already
+  // pass auditId keep their precedence.
+  const ambient = getAmbientLlmContext();
+  const ctx: LlmCallContext = ambient
+    ? {
+        ...rawCtx,
+        auditId: rawCtx.auditId ?? ambient.auditId,
+        jobId: rawCtx.jobId ?? ambient.jobId,
+        taskName: rawCtx.taskName ?? ambient.taskName,
+      }
+    : rawCtx;
   const start = Date.now();
   try {
     const result = await fn();
@@ -91,6 +165,15 @@ export async function withLlmCall<T>(
       outcome: "ok",
     });
 
+    await fireRecorder({
+      ctx,
+      outcome: "ok",
+      durationMs,
+      output: result,
+      ...(usage.inputTokens !== undefined ? { inputTokens: usage.inputTokens } : {}),
+      ...(usage.outputTokens !== undefined ? { outputTokens: usage.outputTokens } : {}),
+    });
+
     return result;
   } catch (err) {
     const durationMs = Date.now() - start;
@@ -122,6 +205,14 @@ export async function withLlmCall<T>(
       model: ctx.model,
       op: ctx.op,
       outcome,
+    });
+
+    await fireRecorder({
+      ctx,
+      outcome,
+      durationMs,
+      output: null,
+      error: err,
     });
 
     throw err;

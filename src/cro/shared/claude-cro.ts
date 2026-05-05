@@ -49,6 +49,18 @@ export interface GenerateWithClaudeOptions<T> {
   readonly geminiResponseSchema?: Record<string, unknown>;
   /** Optional normalizer applied to parsed JSON before schema validation (handles field name mismatches). */
   readonly normalize?: (parsed: Record<string, unknown>) => Record<string, unknown>;
+  /**
+   * Optional observability passthrough. When `auditId` is set, every LLM
+   * call this function makes (primary, repair, gemini-formatting) gets
+   * persisted to `llm_call_log` for the operator console. `promptName`
+   * lets the console link back to the prompt-override editor.
+   */
+  readonly observability?: {
+    readonly auditId?: string;
+    readonly jobId?: string;
+    readonly taskName?: string;
+    readonly promptName?: string;
+  };
 }
 
 /** Convert ImagePart[] (Gemini format) to Anthropic ImageBlockParam[]. */
@@ -176,7 +188,30 @@ export async function generateWithClaude<T>(
   const response = await callWithRetry(
     () =>
       withLlmCall(
-        { provider: "claude", model, op: "cro.generate" },
+        {
+          provider: "claude",
+          model,
+          op: "cro.generate",
+          ...(opts.observability?.auditId
+            ? { auditId: opts.observability.auditId }
+            : {}),
+          ...(opts.observability?.jobId
+            ? { jobId: opts.observability.jobId }
+            : {}),
+          ...(opts.observability?.taskName
+            ? { taskName: opts.observability.taskName }
+            : {}),
+          ...(opts.observability?.promptName
+            ? { promptName: opts.observability.promptName }
+            : {}),
+          input: {
+            system: opts.system,
+            prompt: opts.prompt,
+            schemaHint: opts.schemaHint,
+            maxTokens: opts.maxTokens,
+            imageCount: opts.imageParts.length,
+          },
+        },
         () =>
           client.messages.create({
             model,

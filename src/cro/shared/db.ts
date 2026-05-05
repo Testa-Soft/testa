@@ -83,6 +83,44 @@ CREATE INDEX IF NOT EXISTS idx_tasks_job_id ON tasks(job_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_status_heartbeat
   ON jobs (status, heartbeat_at)
   WHERE status IN ('pending', 'running');
+
+-- ── Console / debug-layer tables ─────────────────────────────────────────────
+-- Additive only. Existing pipeline does not depend on these. They are written
+-- by withLlmCall (when an auditId is present) and by the prompt registry's
+-- override store. Read by the operator console.
+
+CREATE TABLE IF NOT EXISTS llm_call_log (
+  id TEXT PRIMARY KEY,
+  audit_id TEXT,
+  job_id TEXT,
+  task_name TEXT,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  op TEXT NOT NULL,
+  prompt_name TEXT,
+  input TEXT,
+  output TEXT,
+  outcome TEXT NOT NULL,
+  error TEXT,
+  duration_ms INTEGER NOT NULL,
+  input_tokens INTEGER,
+  output_tokens INTEGER,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_llm_call_log_audit_id
+  ON llm_call_log(audit_id, started_at)
+  WHERE audit_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_llm_call_log_started_at
+  ON llm_call_log(started_at DESC);
+
+CREATE TABLE IF NOT EXISTS prompt_overrides (
+  name TEXT PRIMARY KEY,
+  content TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_by TEXT
+);
 `;
 
 let migrationsReady: Promise<void> | null = null;
@@ -436,5 +474,149 @@ export const taskRepo = {
       counts[row.status] = Number(row.count);
     }
     return counts;
+  },
+};
+
+// ── Console / debug-layer repos ──────────────────────────────────────────────
+
+export interface LlmCallLogRow {
+  readonly id: string;
+  readonly audit_id: string | null;
+  readonly job_id: string | null;
+  readonly task_name: string | null;
+  readonly provider: string;
+  readonly model: string;
+  readonly op: string;
+  readonly prompt_name: string | null;
+  readonly input: string | null;
+  readonly output: string | null;
+  readonly outcome: string;
+  readonly error: string | null;
+  readonly duration_ms: number;
+  readonly input_tokens: number | null;
+  readonly output_tokens: number | null;
+  readonly started_at: string;
+}
+
+export interface InsertLlmCallInput {
+  readonly id: string;
+  readonly auditId?: string | null;
+  readonly jobId?: string | null;
+  readonly taskName?: string | null;
+  readonly provider: string;
+  readonly model: string;
+  readonly op: string;
+  readonly promptName?: string | null;
+  readonly input?: string | null;
+  readonly output?: string | null;
+  readonly outcome: string;
+  readonly error?: string | null;
+  readonly durationMs: number;
+  readonly inputTokens?: number | null;
+  readonly outputTokens?: number | null;
+}
+
+export const llmCallLogRepo = {
+  async insert(db: Db, row: InsertLlmCallInput): Promise<void> {
+    await ensureReady();
+    await db.query(
+      `INSERT INTO llm_call_log (
+         id, audit_id, job_id, task_name, provider, model, op, prompt_name,
+         input, output, outcome, error, duration_ms, input_tokens, output_tokens
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+      [
+        row.id,
+        row.auditId ?? null,
+        row.jobId ?? null,
+        row.taskName ?? null,
+        row.provider,
+        row.model,
+        row.op,
+        row.promptName ?? null,
+        row.input ?? null,
+        row.output ?? null,
+        row.outcome,
+        row.error ?? null,
+        row.durationMs,
+        row.inputTokens ?? null,
+        row.outputTokens ?? null,
+      ],
+    );
+  },
+
+  async listByAuditId(db: Db, auditId: string): Promise<LlmCallLogRow[]> {
+    await ensureReady();
+    const r = await db.query<LlmCallLogRow>(
+      "SELECT * FROM llm_call_log WHERE audit_id = $1 ORDER BY started_at ASC",
+      [auditId],
+    );
+    return r.rows;
+  },
+
+  async getById(db: Db, id: string): Promise<LlmCallLogRow | null> {
+    await ensureReady();
+    const r = await db.query<LlmCallLogRow>(
+      "SELECT * FROM llm_call_log WHERE id = $1",
+      [id],
+    );
+    return r.rows[0] ?? null;
+  },
+
+  async listRecent(db: Db, limit = 100): Promise<LlmCallLogRow[]> {
+    await ensureReady();
+    const r = await db.query<LlmCallLogRow>(
+      "SELECT * FROM llm_call_log ORDER BY started_at DESC LIMIT $1",
+      [limit],
+    );
+    return r.rows;
+  },
+};
+
+export interface PromptOverrideRow {
+  readonly name: string;
+  readonly content: string;
+  readonly updated_at: string;
+  readonly updated_by: string | null;
+}
+
+export const promptOverrideRepo = {
+  async upsert(
+    db: Db,
+    name: string,
+    content: string,
+    updatedBy?: string,
+  ): Promise<void> {
+    await ensureReady();
+    await db.query(
+      `INSERT INTO prompt_overrides (name, content, updated_at, updated_by)
+       VALUES ($1, $2, CURRENT_TIMESTAMP, $3)
+       ON CONFLICT (name) DO UPDATE SET
+         content = EXCLUDED.content,
+         updated_at = CURRENT_TIMESTAMP,
+         updated_by = EXCLUDED.updated_by`,
+      [name, content, updatedBy ?? null],
+    );
+  },
+
+  async getByName(db: Db, name: string): Promise<PromptOverrideRow | null> {
+    await ensureReady();
+    const r = await db.query<PromptOverrideRow>(
+      "SELECT * FROM prompt_overrides WHERE name = $1",
+      [name],
+    );
+    return r.rows[0] ?? null;
+  },
+
+  async listAll(db: Db): Promise<PromptOverrideRow[]> {
+    await ensureReady();
+    const r = await db.query<PromptOverrideRow>(
+      "SELECT * FROM prompt_overrides ORDER BY name",
+    );
+    return r.rows;
+  },
+
+  async delete(db: Db, name: string): Promise<void> {
+    await ensureReady();
+    await db.query("DELETE FROM prompt_overrides WHERE name = $1", [name]);
   },
 };

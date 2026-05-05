@@ -13,6 +13,7 @@
 import type { AuditOrchestrator, AuditAnalysisResult, RoadmapGenerationResult } from "../orchestrator.js";
 import { jobRepo, type Db } from "../shared/db.js";
 import type { AuditRequest, RoadmapRequest } from "../shared/types.js";
+import { runWithLlmContext } from "../../observability/llm-context.js";
 
 /**
  * Reshape orchestrator result into v1-compatible AnalysisResult shape.
@@ -62,8 +63,13 @@ export function startAudit(
   auditId: string,
   request: AuditRequest,
 ): void {
-  orchestrator
-    .runAudit({ ...request, jobId: auditId })
+  // Wrap the orchestrator run in an ambient LLM context so every nested
+  // withLlmCall (agents, services, gemini fallbacks, repair calls) is
+  // auto-tagged with this auditId. The recorder then persists those calls
+  // to llm_call_log without requiring per-call-site refactors.
+  runWithLlmContext({ auditId, jobId: auditId }, () =>
+    orchestrator.runAudit({ ...request, jobId: auditId }),
+  )
     .then(async (result) => {
       const v1Result = toV1Shape(result, appUrl);
       await jobRepo.complete(db, auditId, v1Result);
@@ -94,17 +100,23 @@ export function startRoadmap(
   roadmapId: string,
   request: RoadmapRequest,
 ): void {
-  orchestrator
-    .generateRoadmap({
-      auditId: request.analysisId,
-      likedSlugs: request.likedSlugs,
-      objective: request.objective,
-      trafficVolume: request.trafficVolume,
-      monthlyTransactions: request.monthlyTransactions,
-      webhookUrl: request.webhookUrl,
-      webhookSecret: request.webhookSecret,
-      roadmapJobId: roadmapId,
-    })
+  // The roadmap stage continues an existing audit run — tag every nested
+  // LLM call with the original analysisId so the console can group
+  // crawl→analyze→roadmap calls under one audit timeline.
+  runWithLlmContext(
+    { auditId: request.analysisId, jobId: roadmapId, taskName: "roadmap" },
+    () =>
+      orchestrator.generateRoadmap({
+        auditId: request.analysisId,
+        likedSlugs: request.likedSlugs,
+        objective: request.objective,
+        trafficVolume: request.trafficVolume,
+        monthlyTransactions: request.monthlyTransactions,
+        webhookUrl: request.webhookUrl,
+        webhookSecret: request.webhookSecret,
+        roadmapJobId: roadmapId,
+      }),
+  )
     .then(async (result) => {
       await jobRepo.complete(db, roadmapId, toV1RoadmapShape(result, appUrl));
     })

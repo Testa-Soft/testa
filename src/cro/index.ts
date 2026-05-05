@@ -27,6 +27,9 @@ import { createOutcomeRoutes } from "./outcome/routes.js";
 import { createQuizRoutes } from "./quiz/routes.js";
 import { createAuditRoutes } from "./audit/routes.js";
 import { createCroServiceRoutes } from "./services/routes.js";
+import { createConsoleRoutes } from "./console/routes.js";
+import { installLlmCallRecorder } from "./console/llm-recorder.js";
+import { refreshPromptCache } from "./console/prompt-registry.js";
 import { CroServices } from "./services.js";
 import { AuditOrchestrator } from "./orchestrator.js";
 import { ClaudeClient } from "../ai/claude-client.js";
@@ -57,6 +60,18 @@ export function createCroRoutes(config: CroConfig): Hono {
 
   // Start TTL cleanup interval
   startCleanupInterval(db);
+
+  // ── Operator console wiring (additive, observation-only) ────────────────
+  // Install the recorder before any audit runs so every LLM call inside an
+  // audit context lands in `llm_call_log`. Warm the prompt-override cache
+  // so getPrompt() returns the user-tuned content from the very first call.
+  installLlmCallRecorder(db);
+  refreshPromptCache(db).catch((err) => {
+    console.error(
+      "[cro-console] prompt cache warmup failed:",
+      err instanceof Error ? err.message : String(err),
+    );
+  });
 
   // Services
   const analysisService = createAnalysisService(ai, db, appUrl, anthropic, provider);
@@ -119,6 +134,7 @@ export function createCroRoutes(config: CroConfig): Hono {
   app.use("/api/audit", auth);
   app.use("/api/audit/*", auth);
   app.use("/api/cro/*", auth);
+  app.use("/api/console/*", auth);
 
   // Mount all domain routes
   app.route("/", analysisRoutes);
@@ -151,6 +167,11 @@ export function createCroRoutes(config: CroConfig): Hono {
     const serviceRoutes = createCroServiceRoutes(croServices);
     app.route("/", serviceRoutes);
   }
+
+  // Mount the operator console routes (read audits/calls + edit prompts).
+  // Available regardless of provider since it only reads existing state.
+  const consoleRoutes = createConsoleRoutes(db, appUrl);
+  app.route("/", consoleRoutes);
 
   return app;
 }
