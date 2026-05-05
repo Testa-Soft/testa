@@ -17,11 +17,14 @@
  */
 
 import { Hono } from "hono";
+import { randomUUID } from "node:crypto";
+import type Anthropic from "@anthropic-ai/sdk";
 import {
   jobRepo,
   taskRepo,
   llmCallLogRepo,
   promptOverrideRepo,
+  promptPresetRepo,
   type Db,
 } from "../shared/db.js";
 import {
@@ -31,10 +34,27 @@ import {
   getCanonicalPrompt,
   refreshPromptCache,
 } from "./prompt-registry.js";
+import { replayCall } from "./replay.js";
 import { serverError } from "../../api/middleware/error-handler.js";
 
 interface ScreenshotsManifest {
   readonly pages?: readonly { readonly seq?: number; readonly slug?: string }[];
+}
+
+function parsePresetOverrides(raw: string): Record<string, string> {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof v === "string") out[k] = v;
+      }
+      return out;
+    }
+  } catch {
+    // fall through
+  }
+  return {};
 }
 
 async function loadManifest(
@@ -52,7 +72,11 @@ async function loadManifest(
   }
 }
 
-export function createConsoleRoutes(db: Db, appUrl: string): Hono {
+export function createConsoleRoutes(
+  db: Db,
+  appUrl: string,
+  anthropic?: Anthropic,
+): Hono {
   const app = new Hono();
 
   // ── Audits ────────────────────────────────────────────────────────────────
@@ -311,6 +335,136 @@ export function createConsoleRoutes(db: Db, appUrl: string): Hono {
       await promptOverrideRepo.delete(db, name);
       await refreshPromptCache(db);
       return c.json({ ok: true, name, active: getPrompt(name) });
+    } catch (err) {
+      return serverError(c, err);
+    }
+  });
+
+  // ── Presets ────────────────────────────────────────────────────────────────
+
+  /** List all saved prompt presets. */
+  app.get("/api/console/presets", async (c) => {
+    try {
+      const rows = await promptPresetRepo.listAll(db);
+      return c.json({
+        presets: rows.map((row) => ({
+          id: row.id,
+          name: row.name,
+          description: row.description,
+          overrides: parsePresetOverrides(row.overrides),
+          createdAt: row.created_at,
+          createdBy: row.created_by,
+        })),
+      });
+    } catch (err) {
+      return serverError(c, err);
+    }
+  });
+
+  /**
+   * POST /api/console/presets — snapshot the *current* override set as a
+   * named preset. Body: { name, description? }. Response includes the new
+   * preset id so the UI can immediately select it.
+   */
+  app.post("/api/console/presets", async (c) => {
+    try {
+      const body = (await c.req.json()) as {
+        name?: unknown;
+        description?: unknown;
+        createdBy?: unknown;
+      };
+      if (typeof body.name !== "string" || !body.name.trim()) {
+        return c.json({ error: "name (string) required" }, 400);
+      }
+      const description =
+        typeof body.description === "string" ? body.description : null;
+      const createdBy =
+        typeof body.createdBy === "string" ? body.createdBy : undefined;
+
+      // Snapshot the current overrides — note: this is the *persisted* set,
+      // not just whatever the registry cache holds (they should match, but
+      // reading from the DB is the source of truth).
+      const overrides = await promptOverrideRepo.listAll(db);
+      const map: Record<string, string> = {};
+      for (const o of overrides) map[o.name] = o.content;
+
+      const id = randomUUID();
+      await promptPresetRepo.create(db, id, body.name, description, map, createdBy);
+      return c.json({ id, name: body.name, count: Object.keys(map).length });
+    } catch (err) {
+      return serverError(c, err);
+    }
+  });
+
+  /**
+   * POST /api/console/presets/:id/apply — replace ALL current overrides with
+   * the preset. Atomic: the prompt_overrides table is wiped and refilled in
+   * a transaction, then the registry cache is re-warmed.
+   */
+  app.post("/api/console/presets/:id/apply", async (c) => {
+    const id = c.req.param("id");
+    try {
+      const preset = await promptPresetRepo.getById(db, id);
+      if (!preset) return c.json({ error: "preset not found" }, 404);
+      const overrides = parsePresetOverrides(preset.overrides);
+      let updatedBy: string | undefined;
+      try {
+        const body = (await c.req.json()) as { updatedBy?: unknown };
+        if (typeof body.updatedBy === "string") updatedBy = body.updatedBy;
+      } catch {
+        // empty body is fine
+      }
+      await promptOverrideRepo.replaceAll(db, overrides, updatedBy);
+      await refreshPromptCache(db);
+      return c.json({
+        ok: true,
+        presetId: id,
+        applied: Object.keys(overrides).length,
+      });
+    } catch (err) {
+      return serverError(c, err);
+    }
+  });
+
+  app.delete("/api/console/presets/:id", async (c) => {
+    const id = c.req.param("id");
+    try {
+      await promptPresetRepo.delete(db, id);
+      return c.json({ ok: true, id });
+    } catch (err) {
+      return serverError(c, err);
+    }
+  });
+
+  // ── Replay ────────────────────────────────────────────────────────────────
+
+  /**
+   * POST /api/console/calls/:callId/replay — re-run a captured Claude call
+   * with the current prompt registry (or an explicit systemOverride). Lets
+   * colleagues validate a prompt edit on a real audit's data without
+   * starting a fresh crawl. Persists the new call as a sibling row tagged
+   * `replay.<op>` so it appears in the same audit timeline.
+   */
+  app.post("/api/console/calls/:callId/replay", async (c) => {
+    if (!anthropic) {
+      return c.json(
+        {
+          error:
+            "replay requires Anthropic client — set ANTHROPIC_API_KEY to enable.",
+        },
+        503,
+      );
+    }
+    const callId = c.req.param("callId");
+    try {
+      let body: { systemOverride?: string; modelOverride?: string } = {};
+      try {
+        body = await c.req.json();
+      } catch {
+        // empty body is fine — replay with the current registry
+      }
+      const result = await replayCall(db, anthropic, callId, body);
+      return c.json(result);
     } catch (err) {
       return serverError(c, err);
     }

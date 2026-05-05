@@ -5,6 +5,7 @@ import type { CrawlSession } from "./crawl-session.js";
 import type { ScreenshotStore } from "../storage/screenshot-store.js";
 import { createBrowserTools, type BrowserToolContext } from "../tools/index.js";
 import { buildCrawlerSystemPrompt } from "../agent-prompt.js";
+import { getPrompt, hasOverride } from "../../../cro/console/prompt-registry.js";
 
 const AGENT_MAX_ROUNDS = 3;
 
@@ -60,7 +61,11 @@ export async function escalateToAgent(
 
     await Promise.race([
       claude.complete(prompt, {
-        system: buildCrawlerSystemPrompt(),
+        // Use the registry override when colleagues have tuned crawler.system,
+        // otherwise fall back to the canonical prompt builder result.
+        system: hasOverride("crawler.system")
+          ? getPrompt("crawler.system")
+          : buildCrawlerSystemPrompt(),
         tools,
         maxRounds: AGENT_MAX_ROUNDS,
         maxTokens: 4096,

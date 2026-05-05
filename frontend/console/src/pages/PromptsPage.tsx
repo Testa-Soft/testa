@@ -1,11 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
-import { Loader2, Save, RotateCcw, Pencil, CheckCircle2 } from "lucide-react";
-import { api, type PromptInfo } from "../lib/api";
+import {
+  Loader2,
+  Save,
+  RotateCcw,
+  Pencil,
+  CheckCircle2,
+  Package,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { api, type PromptInfo, type PresetInfo } from "../lib/api";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { cn } from "../lib/cn";
 
 export default function PromptsPage() {
   const [prompts, setPrompts] = useState<PromptInfo[] | null>(null);
+  const [presets, setPresets] = useState<PresetInfo[] | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [selectedName, setSelectedName] = useState<string | null>(null);
   const [draft, setDraft] = useState<string>("");
@@ -15,11 +25,12 @@ export default function PromptsPage() {
   const reload = async () => {
     setError(null);
     try {
-      const r = await api.listPrompts();
-      setPrompts(r.prompts);
-      if (!selectedName && r.prompts.length > 0) {
-        setSelectedName(r.prompts[0]!.name);
-        setDraft(r.prompts[0]!.override ?? r.prompts[0]!.canonical);
+      const [p, pr] = await Promise.all([api.listPrompts(), api.listPresets()]);
+      setPrompts(p.prompts);
+      setPresets(pr.presets);
+      if (!selectedName && p.prompts.length > 0) {
+        setSelectedName(p.prompts[0]!.name);
+        setDraft(p.prompts[0]!.override ?? p.prompts[0]!.canonical);
       }
     } catch (err) {
       setError(err);
@@ -92,6 +103,12 @@ export default function PromptsPage() {
       </div>
 
       <ErrorBanner err={error} />
+
+      <PresetsPanel
+        presets={presets}
+        prompts={prompts}
+        onChanged={reload}
+      />
 
       {!prompts && !error && (
         <div className="flex items-center gap-2 text-slate-500 py-8">
@@ -221,6 +238,198 @@ export default function PromptsPage() {
             )}
           </section>
         </div>
+      )}
+    </div>
+  );
+}
+
+function PresetsPanel({
+  presets,
+  prompts,
+  onChanged,
+}: {
+  presets: PresetInfo[] | null;
+  prompts: PromptInfo[] | null;
+  onChanged: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<unknown>(null);
+  const [showSaveForm, setShowSaveForm] = useState(false);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+
+  const overrideCount = prompts?.filter((p) => p.override).length ?? 0;
+
+  const onSave = async () => {
+    if (!name.trim()) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.savePreset(name.trim(), description.trim() || undefined);
+      setName("");
+      setDescription("");
+      setShowSaveForm(false);
+      await onChanged();
+    } catch (e) {
+      setErr(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onApply = async (preset: PresetInfo) => {
+    if (
+      !confirm(
+        `Apply preset "${preset.name}"? This replaces all current prompt overrides with ${
+          Object.keys(preset.overrides).length
+        } from the preset.`,
+      )
+    )
+      return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.applyPreset(preset.id);
+      await onChanged();
+    } catch (e) {
+      setErr(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onDelete = async (preset: PresetInfo) => {
+    if (!confirm(`Delete preset "${preset.name}"?`)) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.deletePreset(preset.id);
+      await onChanged();
+    } catch (e) {
+      setErr(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="rounded-md border border-slate-200 bg-white p-3 space-y-2">
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-semibold text-slate-700 inline-flex items-center gap-2">
+          <Package className="w-4 h-4" /> Presets
+        </h2>
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-slate-500">
+            {overrideCount} active override{overrideCount === 1 ? "" : "s"}
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowSaveForm((v) => !v)}
+            disabled={busy || overrideCount === 0}
+            className={cn(
+              "inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs",
+              overrideCount === 0
+                ? "bg-slate-100 text-slate-400 cursor-not-allowed"
+                : "bg-indigo-50 text-indigo-700 hover:bg-indigo-100",
+            )}
+            title={
+              overrideCount === 0
+                ? "Edit a prompt before saving a preset"
+                : "Save the current set of overrides as a named preset"
+            }
+          >
+            <Upload className="w-3 h-3" />
+            Save current as preset
+          </button>
+        </div>
+      </div>
+
+      <ErrorBanner err={err} />
+
+      {showSaveForm && (
+        <div className="rounded border border-slate-200 bg-slate-50 p-2 space-y-2">
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Preset name (e.g. Beauty ecommerce v3)"
+            className="w-full text-sm rounded border border-slate-300 px-2 py-1"
+            autoFocus
+          />
+          <input
+            type="text"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Description (optional)"
+            className="w-full text-sm rounded border border-slate-300 px-2 py-1"
+          />
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onSave}
+              disabled={busy || !name.trim()}
+              className="inline-flex items-center gap-1 px-3 py-1 rounded bg-indigo-600 text-white text-sm hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400"
+            >
+              {busy && <Loader2 className="w-3 h-3 animate-spin" />}
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowSaveForm(false);
+                setName("");
+                setDescription("");
+              }}
+              className="text-sm text-slate-600 hover:text-slate-900"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {presets && presets.length > 0 ? (
+        <ul className="space-y-1">
+          {presets.map((p) => (
+            <li
+              key={p.id}
+              className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-slate-50"
+            >
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-medium truncate">{p.name}</div>
+                <div className="text-xs text-slate-500 truncate">
+                  {Object.keys(p.overrides).length} override
+                  {Object.keys(p.overrides).length === 1 ? "" : "s"}
+                  {p.description && ` · ${p.description}`}
+                  {" · "}
+                  {new Date(p.createdAt).toLocaleString()}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onApply(p)}
+                disabled={busy}
+                className="text-xs px-2 py-1 rounded bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+              >
+                Apply
+              </button>
+              <button
+                type="button"
+                onClick={() => onDelete(p)}
+                disabled={busy}
+                className="text-slate-400 hover:text-red-600"
+                title="Delete preset"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-slate-500">
+          No presets saved yet. Edit a prompt and save the current overrides as
+          a named preset to reuse later.
+        </p>
       )}
     </div>
   );

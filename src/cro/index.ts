@@ -168,9 +168,9 @@ export function createCroRoutes(config: CroConfig): Hono {
     app.route("/", serviceRoutes);
   }
 
-  // Mount the operator console routes (read audits/calls + edit prompts).
-  // Available regardless of provider since it only reads existing state.
-  const consoleRoutes = createConsoleRoutes(db, appUrl);
+  // Mount the operator console routes (read audits/calls + edit prompts +
+  // replay calls when Anthropic is configured).
+  const consoleRoutes = createConsoleRoutes(db, appUrl, anthropic);
   app.route("/", consoleRoutes);
 
   return app;

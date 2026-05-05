@@ -15,12 +15,8 @@ import type { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
 import type { ImagePart, AnalysisResult } from "./types.js";
 import { generateWithClaude } from "./claude-cro.js";
-import {
-  OBSERVATION_SYSTEM_INSTRUCTION,
-  SYNTHESIS_SYSTEM_INSTRUCTION,
-  buildObservationPrompt,
-  buildSynthesisPrompt,
-} from "./prompts.js";
+import { buildObservationPrompt, buildSynthesisPrompt } from "./prompts.js";
+import { getPrompt } from "../console/prompt-registry.js";
 import { MODELS } from "../../config.js";
 
 // ── Configuration ──
@@ -171,13 +167,14 @@ async function observeBatch(
 
   const result = await generateWithClaude(client, {
     model: MODELS.claudeHaiku,
-    system: OBSERVATION_SYSTEM_INSTRUCTION,
+    system: getPrompt("observation.system"),
     prompt,
     imageParts,
     maxTokens: 16384,
     schema: batchObservationSchema,
     schemaHint: OBSERVATION_SCHEMA_HINT,
     gemini,
+    observability: { promptName: "observation.system", taskName: "visual-analysis" },
   });
 
   console.log(
@@ -221,7 +218,7 @@ async function synthesizeTestIdeas(
 
   const result = await generateWithClaude(client, {
     model: MODELS.claudeHaiku,
-    system: SYNTHESIS_SYSTEM_INSTRUCTION,
+    system: getPrompt("synthesis.system"),
     prompt,
     imageParts: [], // text-only — no images needed
     maxTokens: 8192,
@@ -230,6 +227,7 @@ async function synthesizeTestIdeas(
     gemini: opts.gemini,
     geminiResponseSchema: opts.geminiResponseSchema,
     normalize: opts.normalize,
+    observability: { promptName: "synthesis.system", taskName: "test-synthesizer" },
   });
 
   console.log(

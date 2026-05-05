@@ -26,9 +26,10 @@ import {
 } from "../roadmap/service.js";
 import { validateRoadmapCompleteness, type RoadmapValidationIssue } from "../shared/roadmap-validator.js";
 import { MODELS } from "../../config.js";
+import { getPrompt } from "../console/prompt-registry.js";
 
 const DEFAULT_MODEL = MODELS.claudeSonnet;
-const ROADMAP_SYSTEM = `You are a world-class CRO Strategist and Business Consultant. You specialize in A/B testing roadmaps, conversion optimization, competitive analysis, and business growth strategy. Respond with structured JSON only.`;
+const ROADMAP_PROMPT_NAME = "roadmap.system";
 
 export type DecisionTreeResult = z.infer<typeof decisionTreePartialSchema>;
 
@@ -94,7 +95,7 @@ export class DecisionTreeBuilder {
 
     const structure = await generateWithClaude(this.anthropic, {
       model: this.model,
-      system: ROADMAP_SYSTEM,
+      system: getPrompt(ROADMAP_PROMPT_NAME),
       prompt: buildTreeStructurePrompt(promptInputs),
       imageParts: [],
       maxTokens: 4096,
@@ -128,7 +129,7 @@ export class DecisionTreeBuilder {
 
         const branches = await generateWithClaude(this.anthropic, {
           model: MODELS.claudeHaiku,
-          system: ROADMAP_SYSTEM,
+          system: getPrompt(ROADMAP_PROMPT_NAME),
           prompt: buildNodeBranchesPrompt(
             { name: node.name, hypothesis: node.hypothesis, rationale: node.rationale },
             businessContextText,
@@ -278,7 +279,7 @@ export class DecisionTreeBuilder {
 
             const branches = await generateWithClaude(this.anthropic, {
               model: MODELS.claudeHaiku,
-              system: ROADMAP_SYSTEM,
+              system: getPrompt(ROADMAP_PROMPT_NAME),
               prompt: retryPrompt,
               imageParts: [],
               maxTokens: 8192,

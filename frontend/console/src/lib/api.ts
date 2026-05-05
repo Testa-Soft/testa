@@ -160,4 +160,57 @@ export const api = {
       `/api/console/prompts/${encodeURIComponent(name)}`,
       { method: "DELETE" },
     ),
+
+  replayCall: (
+    callId: string,
+    body: { systemOverride?: string; modelOverride?: string } = {},
+  ) =>
+    request<ReplayResult>(`/api/console/calls/${callId}/replay`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  listPresets: () =>
+    request<{ presets: PresetInfo[] }>("/api/console/presets"),
+  savePreset: (name: string, description?: string, createdBy?: string) =>
+    request<{ id: string; name: string; count: number }>(
+      "/api/console/presets",
+      {
+        method: "POST",
+        body: JSON.stringify({ name, description, createdBy }),
+      },
+    ),
+  applyPreset: (id: string, updatedBy?: string) =>
+    request<{ ok: true; presetId: string; applied: number }>(
+      `/api/console/presets/${id}/apply`,
+      {
+        method: "POST",
+        body: JSON.stringify({ updatedBy }),
+      },
+    ),
+  deletePreset: (id: string) =>
+    request<{ ok: true; id: string }>(`/api/console/presets/${id}`, {
+      method: "DELETE",
+    }),
 };
+
+export interface PresetInfo {
+  id: string;
+  name: string;
+  description: string | null;
+  overrides: Record<string, string>;
+  createdAt: string;
+  createdBy: string | null;
+}
+
+export interface ReplayResult {
+  originalCallId: string;
+  replayCallId: string;
+  model: string;
+  systemUsed: string;
+  outputText: string;
+  durationMs: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  stopReason: string | null;
+}

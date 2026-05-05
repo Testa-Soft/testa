@@ -49,7 +49,8 @@ import type { AnalysisResult, CrawlAreaStat, CriticalFix, ImagePart, RoadmapVari
 import { TASK_NAMES } from "./shared/types.js";
 import { generateWithClaude } from "./shared/claude-cro.js";
 import { batchObservationSchema, OBSERVATION_SCHEMA_HINT, type BatchObservation } from "./shared/batch-analysis.js";
-import { OBSERVATION_SYSTEM_INSTRUCTION, buildObservationPrompt } from "./shared/prompts.js";
+import { buildObservationPrompt } from "./shared/prompts.js";
+import { getPrompt } from "./console/prompt-registry.js";
 
 // ── Types ──
 
@@ -1241,12 +1242,13 @@ export class AuditOrchestrator {
 
       const batch = await generateWithClaude<BatchObservation>(this.anthropic, {
         model: "claude-haiku-4-5-20251001",
-        system: OBSERVATION_SYSTEM_INSTRUCTION,
+        system: getPrompt("observation.system"),
         prompt,
         imageParts,
         maxTokens: 8192,
         schema: batchObservationSchema,
         schemaHint: OBSERVATION_SCHEMA_HINT,
+        observability: { promptName: "observation.system", taskName: "visual-analysis" },
       });
 
       // Schema returns BatchObservation; with one page it should produce

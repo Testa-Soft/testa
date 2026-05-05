@@ -12,10 +12,10 @@ import type { GoogleGenAI } from "@google/genai";
 import type { AnalysisResult } from "../shared/types.js";
 import type { VisualAnalystObservation } from "./visual-analyst.js";
 import { generateWithClaude } from "../shared/claude-cro.js";
-import {
-  SYNTHESIS_SYSTEM_INSTRUCTION,
-  buildSynthesisPrompt,
-} from "../shared/prompts.js";
+import { buildSynthesisPrompt } from "../shared/prompts.js";
+import { getPrompt } from "../console/prompt-registry.js";
+
+const SYNTHESIS_PROMPT_NAME = "synthesis.system";
 import {
   analysisZodSchema,
   normalizeAnalysisResponse,
@@ -86,7 +86,7 @@ export class TestSynthesizer {
 
     const result = await generateWithClaude(this.anthropic, {
       model: this.model,
-      system: SYNTHESIS_SYSTEM_INSTRUCTION,
+      system: getPrompt(SYNTHESIS_PROMPT_NAME),
       prompt,
       imageParts: [],
       maxTokens: 8192,
@@ -95,6 +95,7 @@ export class TestSynthesizer {
       gemini: this.gemini,
       geminiResponseSchema: analysisResponseSchema,
       normalize: normalizeAnalysisResponse,
+      observability: { promptName: SYNTHESIS_PROMPT_NAME, taskName: "test-synthesizer" },
     });
 
     const analysis: AnalysisResult = {

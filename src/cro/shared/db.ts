@@ -121,6 +121,15 @@ CREATE TABLE IF NOT EXISTS prompt_overrides (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_by TEXT
 );
+
+CREATE TABLE IF NOT EXISTS prompt_presets (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  description TEXT,
+  overrides TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_by TEXT
+);
 `;
 
 let migrationsReady: Promise<void> | null = null;
@@ -618,5 +627,81 @@ export const promptOverrideRepo = {
   async delete(db: Db, name: string): Promise<void> {
     await ensureReady();
     await db.query("DELETE FROM prompt_overrides WHERE name = $1", [name]);
+  },
+
+  /** Replace all overrides with the given map atomically. */
+  async replaceAll(
+    db: Db,
+    overrides: Record<string, string>,
+    updatedBy?: string,
+  ): Promise<void> {
+    await ensureReady();
+    const client = await db.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("DELETE FROM prompt_overrides");
+      for (const [name, content] of Object.entries(overrides)) {
+        await client.query(
+          `INSERT INTO prompt_overrides (name, content, updated_at, updated_by)
+           VALUES ($1, $2, CURRENT_TIMESTAMP, $3)`,
+          [name, content, updatedBy ?? null],
+        );
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  },
+};
+
+export interface PromptPresetRow {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string | null;
+  readonly overrides: string;
+  readonly created_at: string;
+  readonly created_by: string | null;
+}
+
+export const promptPresetRepo = {
+  async create(
+    db: Db,
+    id: string,
+    name: string,
+    description: string | null,
+    overrides: Record<string, string>,
+    createdBy?: string,
+  ): Promise<void> {
+    await ensureReady();
+    await db.query(
+      `INSERT INTO prompt_presets (id, name, description, overrides, created_by)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [id, name, description, JSON.stringify(overrides), createdBy ?? null],
+    );
+  },
+
+  async listAll(db: Db): Promise<PromptPresetRow[]> {
+    await ensureReady();
+    const r = await db.query<PromptPresetRow>(
+      "SELECT * FROM prompt_presets ORDER BY created_at DESC",
+    );
+    return r.rows;
+  },
+
+  async getById(db: Db, id: string): Promise<PromptPresetRow | null> {
+    await ensureReady();
+    const r = await db.query<PromptPresetRow>(
+      "SELECT * FROM prompt_presets WHERE id = $1",
+      [id],
+    );
+    return r.rows[0] ?? null;
+  },
+
+  async delete(db: Db, id: string): Promise<void> {
+    await ensureReady();
+    await db.query("DELETE FROM prompt_presets WHERE id = $1", [id]);
   },
 };

@@ -19,8 +19,9 @@ import {
   COMPETITIVE_SCHEMA_HINT,
 } from "../roadmap/service.js";
 import { MODELS } from "../../config.js";
+import { getPrompt } from "../console/prompt-registry.js";
 
-const ROADMAP_SYSTEM = `You are a world-class CRO Strategist and Business Consultant. You specialize in A/B testing roadmaps, conversion optimization, competitive analysis, and business growth strategy. Respond with structured JSON only.`;
+const ROADMAP_PROMPT_NAME = "roadmap.system";
 
 export type CompetitiveResult = z.infer<typeof competitivePartialSchema>;
 
@@ -124,12 +125,13 @@ export class CompetitiveResearcher {
     if (this.anthropic) {
       const result = await generateWithClaude(this.anthropic, {
         model: MODELS.claudeHaiku,
-        system: ROADMAP_SYSTEM,
+        system: getPrompt(ROADMAP_PROMPT_NAME),
         prompt,
         imageParts: [],
         maxTokens: 4096,
         schema: competitivePartialSchema,
         schemaHint: COMPETITIVE_SCHEMA_HINT,
+        observability: { promptName: ROADMAP_PROMPT_NAME, taskName: "competitive-researcher" },
       });
 
       console.log(
