@@ -1,0 +1,163 @@
+/**
+ * Typed client for /api/console/*. One place that injects X-API-Key and
+ * surfaces a structured error so call sites can render messages without
+ * each one re-stringifying response bodies.
+ */
+
+const API_KEY =
+  (import.meta.env.VITE_CRO_API_KEY as string | undefined) ?? "cro-secret-123";
+
+export interface ApiError extends Error {
+  status: number;
+  requestId?: string;
+  body?: unknown;
+}
+
+async function request<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set("X-API-Key", API_KEY);
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const res = await fetch(path, { ...init, headers });
+  const text = await res.text();
+  let parsed: unknown = undefined;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = text;
+    }
+  }
+  if (!res.ok) {
+    const err = new Error(
+      (parsed as { error?: string })?.error ??
+        `Request failed (${res.status})`,
+    ) as ApiError;
+    err.status = res.status;
+    err.requestId = (parsed as { requestId?: string })?.requestId;
+    err.body = parsed;
+    throw err;
+  }
+  return parsed as T;
+}
+
+// ── Audits ────────────────────────────────────────────────────────────────
+
+export interface AuditSummary {
+  id: string;
+  status: string;
+  step: string | null;
+  error: string | null;
+  startUrl: string | null;
+  name: string | null;
+  objective: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AuditTask {
+  id: string;
+  name: string;
+  status: "pending" | "running" | "complete" | "failed";
+  started_at: string | null;
+  completed_at: string | null;
+  error: string | null;
+  metadata: string | null;
+}
+
+export interface AuditDetail {
+  id: string;
+  type: string;
+  status: string;
+  step: string | null;
+  error: string | null;
+  metadata: Record<string, unknown>;
+  result: unknown;
+  createdAt: string;
+  updatedAt: string;
+  tasks: AuditTask[];
+  callsByTask: Record<string, number>;
+  manifestSummary: { pageCount: number; manifestUrl: string } | null;
+  children: { id: string; type: string; status: string; createdAt: string }[];
+}
+
+export interface CallSummary {
+  id: string;
+  op: string;
+  provider: string;
+  model: string;
+  taskName: string | null;
+  promptName: string | null;
+  outcome: string;
+  error: string | null;
+  durationMs: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  startedAt: string;
+  inputBytes: number;
+  outputBytes: number;
+}
+
+export interface CallDetail {
+  id: string;
+  auditId: string | null;
+  jobId: string | null;
+  taskName: string | null;
+  provider: string;
+  model: string;
+  op: string;
+  promptName: string | null;
+  input: string | null;
+  output: string | null;
+  outcome: string;
+  error: string | null;
+  durationMs: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  startedAt: string;
+}
+
+// ── Prompts ───────────────────────────────────────────────────────────────
+
+export interface PromptInfo {
+  name: string;
+  label: string;
+  stage: string;
+  description: string;
+  canonical: string;
+  override: string | null;
+  overrideUpdatedAt: string | null;
+  overrideUpdatedBy: string | null;
+  active: string;
+}
+
+// ── API surface ───────────────────────────────────────────────────────────
+
+export const api = {
+  listAudits: () => request<{ audits: AuditSummary[] }>("/api/console/audits"),
+  getAudit: (id: string) => request<AuditDetail>(`/api/console/audits/${id}`),
+  listCalls: (auditId: string) =>
+    request<{ calls: CallSummary[] }>(`/api/console/audits/${auditId}/calls`),
+  getCall: (callId: string) => request<CallDetail>(`/api/console/calls/${callId}`),
+
+  listPrompts: () => request<{ prompts: PromptInfo[] }>("/api/console/prompts"),
+  getPrompt: (name: string) =>
+    request<PromptInfo>(`/api/console/prompts/${encodeURIComponent(name)}`),
+  savePrompt: (name: string, content: string, updatedBy?: string) =>
+    request<{ ok: true; name: string; active: string }>(
+      `/api/console/prompts/${encodeURIComponent(name)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ content, updatedBy }),
+      },
+    ),
+  revertPrompt: (name: string) =>
+    request<{ ok: true; name: string; active: string }>(
+      `/api/console/prompts/${encodeURIComponent(name)}`,
+      { method: "DELETE" },
+    ),
+};

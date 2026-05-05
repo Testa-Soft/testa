@@ -17,6 +17,15 @@ const UI_DIST_DIR = path.resolve(
   process.env["UI_DIST_DIR"] ?? "./frontend/cro/dist",
 );
 
+/**
+ * The operator console is served as a separate Vite app at /console/*.
+ * Built with `base: '/console/'` so the request path (post-prefix-strip)
+ * maps directly onto a file under this dist directory.
+ */
+const CONSOLE_DIST_DIR = path.resolve(
+  process.env["CONSOLE_DIST_DIR"] ?? "./frontend/console/dist",
+);
+
 const CONTENT_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
@@ -67,24 +76,19 @@ async function tryServeFile(
 
 export const uiRoutes = new Hono();
 
-uiRoutes.get("*", async (c: Context) => {
-  const reqPath = c.req.path;
-
-  // Never intercept API / backend routes
-  if (API_PREFIXES.some((p) => reqPath.startsWith(p))) {
-    return c.notFound();
-  }
-
+async function serveFromDist(
+  c: Context,
+  distDir: string,
+  reqPath: string,
+): Promise<Response> {
   // Map "/" to "/index.html"
-  const filePath = reqPath === "/" ? "/index.html" : reqPath;
+  const filePath = reqPath === "/" || reqPath === "" ? "/index.html" : reqPath;
   const decoded = decodeURIComponent(filePath.replace(/^\//, ""));
-  const absolute = path.resolve(UI_DIST_DIR, decoded);
+  const absolute = path.resolve(distDir, decoded);
 
   // Path traversal guard
-  const rootWithSep = UI_DIST_DIR.endsWith(path.sep)
-    ? UI_DIST_DIR
-    : UI_DIST_DIR + path.sep;
-  if (absolute !== UI_DIST_DIR && !absolute.startsWith(rootWithSep)) {
+  const rootWithSep = distDir.endsWith(path.sep) ? distDir : distDir + path.sep;
+  if (absolute !== distDir && !absolute.startsWith(rootWithSep)) {
     return c.json({ error: "Not found" }, 404);
   }
 
@@ -93,19 +97,16 @@ uiRoutes.get("*", async (c: Context) => {
   if (file) {
     c.header("Content-Type", file.contentType);
     c.header("Content-Length", String(file.body.byteLength));
-
-    // Hashed assets get long cache; index.html gets no-cache
     if (file.ext !== ".html" && absolute.includes("/assets/")) {
       c.header("Cache-Control", "public, max-age=31536000, immutable");
     } else {
       c.header("Cache-Control", "no-cache");
     }
-
     return c.body(file.body);
   }
 
   // SPA fallback — serve index.html for client-side routes
-  const indexPath = path.join(UI_DIST_DIR, "index.html");
+  const indexPath = path.join(distDir, "index.html");
   const indexFile = await tryServeFile(indexPath);
   if (indexFile) {
     c.header("Content-Type", indexFile.contentType);
@@ -115,4 +116,23 @@ uiRoutes.get("*", async (c: Context) => {
   }
 
   return c.notFound();
+}
+
+uiRoutes.get("*", async (c: Context) => {
+  const reqPath = c.req.path;
+
+  // Never intercept API / backend routes
+  if (API_PREFIXES.some((p) => reqPath.startsWith(p))) {
+    return c.notFound();
+  }
+
+  // Operator console is mounted at /console/* and built with base='/console/'.
+  // Strip the prefix and serve from its own dist dir so the SPA's relative
+  // asset URLs (/console/assets/...) resolve correctly.
+  if (reqPath === "/console" || reqPath.startsWith("/console/")) {
+    const stripped = reqPath === "/console" ? "/" : reqPath.slice("/console".length);
+    return serveFromDist(c, CONSOLE_DIST_DIR, stripped);
+  }
+
+  return serveFromDist(c, UI_DIST_DIR, reqPath);
 });

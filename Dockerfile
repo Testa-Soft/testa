@@ -11,7 +11,7 @@ COPY tsconfig.json ./
 COPY src/ src/
 RUN pnpm build
 
-# ── Frontend build stage ──
+# ── Frontend build stage (CRO sandbox) ──
 FROM node:22-slim AS frontend-builder
 
 RUN corepack enable && corepack prepare pnpm@latest --activate
@@ -21,6 +21,18 @@ COPY frontend/cro/package.json frontend/cro/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 
 COPY frontend/cro/ .
+RUN pnpm build
+
+# ── Frontend build stage (operator console) ──
+FROM node:22-slim AS console-builder
+
+RUN corepack enable && corepack prepare pnpm@latest --activate
+
+WORKDIR /app/frontend/console
+COPY frontend/console/package.json frontend/console/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+
+COPY frontend/console/ .
 RUN pnpm build
 
 # ── Production stage ──
@@ -46,6 +58,7 @@ COPY --from=builder /app/dist/ dist/
 
 # Copy frontend build output
 COPY --from=frontend-builder /app/frontend/cro/dist/ frontend/cro/dist/
+COPY --from=console-builder /app/frontend/console/dist/ frontend/console/dist/
 
 # Install Playwright Chromium binary
 RUN npx playwright install chromium
@@ -57,6 +70,7 @@ VOLUME /app/storage/screenshots
 ENV NODE_ENV=production
 ENV SCREENSHOT_ROOT=/app/storage/screenshots
 ENV UI_DIST_DIR=/app/frontend/cro/dist
+ENV CONSOLE_DIST_DIR=/app/frontend/console/dist
 
 EXPOSE 3000
 
