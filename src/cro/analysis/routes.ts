@@ -84,10 +84,10 @@ export function createAnalysisRoutes(service: AnalysisService): Hono {
   });
 
   // Retrieve saved analysis (public — no auth)
-  app.get("/api/analyses/:id", (c) => {
+  app.get("/api/analyses/:id", async (c) => {
     const id = c.req.param("id");
     try {
-      const result = service.getAnalysis(id);
+      const result = await service.getAnalysis(id);
       if (!result) {
         return c.json({ error: "Analysis not found." }, 404);
       }

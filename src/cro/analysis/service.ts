@@ -2,7 +2,6 @@
  * Analysis service — runs CRO screenshot analysis via Claude (preferred) or Gemini (fallback).
  */
 
-import type Database from "better-sqlite3";
 import type { GoogleGenAI } from "@google/genai";
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
@@ -12,7 +11,7 @@ import {
 } from "../shared/gemini.js";
 import { ANALYSIS_SYSTEM_INSTRUCTION } from "../shared/prompts.js";
 import { addSlugsToTestIdeas, parseRangeToNumber } from "../shared/utils.js";
-import { feedbackRepo, analysisRepo } from "../shared/db.js";
+import { feedbackRepo, analysisRepo, type Db } from "../shared/db.js";
 import { fetchImageAsBase64 } from "../shared/image-utils.js";
 import { loadCrawlScreenshots } from "../shared/screenshot-loader.js";
 import { generateWithClaude } from "../shared/claude-cro.js";
@@ -189,12 +188,12 @@ export interface AnalysisService {
     monthlyTransactions?: string;
     conversionRate?: string;
   }): Promise<AnalysisResult & { analysisId: string; shareUrl: string }>;
-  getAnalysis(id: string): AnalysisResult | null;
+  getAnalysis(id: string): Promise<AnalysisResult | null>;
 }
 
 export function createAnalysisService(
   ai: GoogleGenAI,
-  db: Database.Database,
+  db: Db,
   appUrl: string,
   anthropic?: Anthropic,
   provider?: CroProvider,
@@ -364,7 +363,7 @@ Provide these as strings in the 'estimatedConversionUplift' and 'estimatedRevenu
     // Fetch "liked" ideas from the database to "learn" from them
     let likedContext = "";
     try {
-      const likedRows = feedbackRepo.getLikedRecent(db);
+      const likedRows = await feedbackRepo.getLikedRecent(db);
       console.log(`[CRO:analysis] Loaded ${likedRows.length} liked ideas from DB for context`);
       if (likedRows.length > 0) {
         likedContext =
@@ -432,7 +431,7 @@ Provide these as strings in the 'estimatedConversionUplift' and 'estimatedRevenu
 
       const analysisId = Math.random().toString(36).substring(2, 15);
       const storedData = JSON.stringify({ result, imageUrls: opts.imageUrls });
-      analysisRepo.save(db, analysisId, storedData);
+      await analysisRepo.save(db, analysisId, storedData);
 
       const shareUrl = `${appUrl}/?analysis=${analysisId}`;
       return { ...result, analysisId, shareUrl };
@@ -482,7 +481,7 @@ Provide these as strings in the 'estimatedConversionUplift' and 'estimatedRevenu
         // Persist observations so the roadmap can reuse them (text-only, no images)
         ...(observations ? { observations } : {}),
       });
-      analysisRepo.save(db, analysisId, storedData);
+      await analysisRepo.save(db, analysisId, storedData);
       console.log(
         `[CRO:analysis:crawl] Saved analysisId=${analysisId}, sectionIndex entries=${sectionIndex.length}, ` +
           `observations=${observations?.length ?? 0} batches`,
@@ -492,8 +491,8 @@ Provide these as strings in the 'estimatedConversionUplift' and 'estimatedRevenu
       return { ...result, analysisId, shareUrl };
     },
 
-    getAnalysis(id) {
-      const raw = analysisRepo.getById(db, id);
+    async getAnalysis(id) {
+      const raw = await analysisRepo.getById(db, id);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       return parsed.result ?? parsed;

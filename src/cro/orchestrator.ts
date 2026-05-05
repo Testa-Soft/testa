@@ -16,7 +16,6 @@
 import { chromium } from "playwright";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { GoogleGenAI } from "@google/genai";
-import type Database from "better-sqlite3";
 import { promises as fs } from "node:fs";
 import type { ClaudeClient } from "../ai/claude-client.js";
 import { CrawlSession, type CrawlSessionOptions } from "../workflows/funnel-crawl/crawler/crawl-session.js";
@@ -43,19 +42,13 @@ import { matchTestsToSections } from "./shared/section-matcher.js";
 import { generateVariationsForMatches, computeVariationUrls } from "./shared/variation-runner.js";
 import { addSlugsToTestIdeas, generateSlug, parseRangeToNumber } from "./shared/utils.js";
 import { computeCrawlAreaStats } from "./shared/crawl-area-stats.js";
-import { analysisRepo, roadmapRepo, jobRepo, taskRepo, observationRepo } from "./shared/db.js";
+import { analysisRepo, roadmapRepo, jobRepo, taskRepo, type Db } from "./shared/db.js";
 import { BackgroundTaskManager } from "./shared/background-tasks.js";
 import type { AnalysisResult, CrawlAreaStat, CriticalFix, ImagePart, RoadmapVariation, TestIdea } from "./shared/types.js";
 import { TASK_NAMES } from "./shared/types.js";
 import { generateWithClaude } from "./shared/claude-cro.js";
 import { batchObservationSchema, OBSERVATION_SCHEMA_HINT, type BatchObservation } from "./shared/batch-analysis.js";
 import { OBSERVATION_SYSTEM_INSTRUCTION, buildObservationPrompt } from "./shared/prompts.js";
-import { metrics } from "../observability/datadog-metrics.js";
-import { createLogger } from "../logger.js";
-import { logEvent } from "../observability/event-log.js";
-import { generateAuditId } from "./shared/audit-id.js";
-import { MODELS } from "../config.js";
-import type pino from "pino";
 
 // ── Types ──
 
@@ -75,14 +68,6 @@ export interface AuditOptions {
   readonly webhookSecret?: string;
   /** If provided, task records will be created under this job ID. */
   readonly jobId?: string;
-  /**
-   * Caller-supplied audit ID. When present, this value is used as the
-   * single ID for `auditId`, `analysisId`, and (unless a separate
-   * `runId` / `name` is provided) the screenshot folder. When absent,
-   * the orchestrator generates a fresh `aud_xxx` ID. Routes typically
-   * pass this in so the same ID is returned in the 202 response.
-   */
-  readonly auditId?: string;
 }
 
 export interface AuditAnalysisResult {
@@ -110,12 +95,6 @@ export interface RoadmapGenerationOptions {
   readonly webhookSecret?: string;
   /** If provided, job status will be updated as roadmap progresses. */
   readonly roadmapJobId?: string;
-  /**
-   * Caller-supplied roadmap ID. When present, the orchestrator stores the
-   * roadmap under this ID instead of generating a fresh one — keeps the
-   * job-tracking ID and the persisted roadmap ID in sync.
-   */
-  readonly roadmapId?: string;
 }
 
 export interface RoadmapGenerationResult {
@@ -155,7 +134,7 @@ interface AgentTrigger {
   /** Create and run the agent work. Receives current state (snapshot arrays). */
   readonly run: (state: Readonly<AuditState>) => Promise<unknown>;
   /** Handle result — typically update DB and/or fire webhook. */
-  readonly onComplete: (result: unknown, state: AuditState) => void;
+  readonly onComplete: (result: unknown, state: AuditState) => void | Promise<void>;
   /** Internal: has this non-repeatable trigger already fired? */
   fired: boolean;
 }
@@ -165,21 +144,16 @@ interface AgentTrigger {
 export class AuditOrchestrator {
   private readonly anthropic: Anthropic;
   private readonly gemini: GoogleGenAI;
-  private readonly db: Database.Database;
+  private readonly db: Db;
   private readonly appUrl: string;
   private readonly claude?: ClaudeClient;
   private readonly logger: CrawlerLogger;
-  /** Structured pino logger for `event=...` payloads. Distinct from `logger`,
-   *  which is the string-only `CrawlerLogger` interface used by shared code. */
-  private readonly pinoLog: pino.Logger = createLogger("orchestrator");
   private readonly taskManager: BackgroundTaskManager;
-  /** Track task start times for per-step duration metrics. */
-  private readonly taskStarts = new Map<string, { name: string; startedAt: number }>();
 
   constructor(options: {
     readonly anthropic: Anthropic;
     readonly gemini: GoogleGenAI;
-    readonly db: Database.Database;
+    readonly db: Db;
     readonly appUrl: string;
     readonly claude?: ClaudeClient;
     readonly logger?: CrawlerLogger;
@@ -216,21 +190,26 @@ export class AuditOrchestrator {
    */
   async runAudit(opts: AuditOptions): Promise<AuditAnalysisResult> {
     const pipelineStart = Date.now();
-    // Single ID for the whole audit. Falls back to fresh generation
-    // when the caller didn't pre-allocate one. `analysisId` is just an
-    // alias today — the separate-ID era is over.
-    const auditId = opts.auditId ?? generateAuditId();
-    const analysisId = auditId;
+    const auditId = generateId();
+    const analysisId = generateId();
 
-    logEvent(this.pinoLog, "info", {
-      event: "AUDIT_STARTED",
-      auditId,
-      analysisId,
-      jobId: opts.jobId,
-      startUrl: opts.startUrl,
-      objective: opts.objective,
-      maxPages: opts.maxPages,
-    });
+    const heartbeat = this.startHeartbeat(opts.jobId);
+    try {
+      return await this.runAuditInner(opts, pipelineStart, auditId, analysisId);
+    } finally {
+      heartbeat.stop();
+    }
+  }
+
+  private async runAuditInner(
+    opts: AuditOptions,
+    pipelineStart: number,
+    auditId: string,
+    analysisId: string,
+  ): Promise<AuditAnalysisResult> {
+    this.logger.info(
+      `Starting audit ${auditId} for ${opts.startUrl}`,
+    );
 
     // Configure test email
     if (opts.testEmail) {
@@ -240,17 +219,11 @@ export class AuditOrchestrator {
     const viewportWidth = opts.viewportWidth ?? 1440;
     const viewportHeight = opts.viewportHeight ?? 1080;
 
-    // runId is the screenshot folder name. With the unified-ID world,
-    // it equals auditId for new audits. Legacy callers can still force
-    // an explicit `runId` or use a slugified `name` for backwards
-    // compatibility — kept so existing fixtures and webhooks don't break.
-    const runId = (opts.runId || opts.name)
-      ? await resolveRunId({
-          name: opts.name,
-          runId: opts.runId,
-          fallbackId: auditId,
-        })
-      : auditId;
+    const runId = await resolveRunId({
+      name: opts.name,
+      runId: opts.runId,
+      fallbackId: auditId,
+    });
 
     const store = new ScreenshotStore(runId);
     await store.init();
@@ -278,67 +251,12 @@ export class AuditOrchestrator {
     const sessionOptions: CrawlSessionOptions = {
       onPageCaptured: (page: RawPageRecord) => {
         state.pages.push(page);
-        logEvent(this.pinoLog, "info", {
-          event: "AUDIT_CRAWL_PAGE_CAPTURED",
-          auditId,
-          analysisId,
-          runId,
-          url: page.url,
-          pageIndex: state.pages.length,
-          sectionCount: page.sections.length,
-        });
-        metrics.count("crawl.page.captured", 1);
-
         const analysisPromise = this.analyzePageVisually(visualAnalyst, page).then((obs) => {
           if (obs) {
             state.observations.push(obs);
-            const issuesCount = obs.issues?.length ?? 0;
-            const opportunitiesCount = obs.opportunities?.length ?? 0;
-            logEvent(this.pinoLog, "info", {
-              event: "AUDIT_OBSERVATION_RECORDED",
-              auditId,
-              analysisId,
-              runId,
-              pageUrl: obs.pageUrl,
-              issuesCount,
-              opportunitiesCount,
-              findingsCount: issuesCount + opportunitiesCount,
-            });
-            metrics.count("crawl.observation.recorded", 1, {
-              has_findings: issuesCount + opportunitiesCount > 0 ? "true" : "false",
-            });
-            // Persist immediately so a VM restart mid-crawl doesn't drop
-            // partial work. Hydrated back into state on resume.
-            try {
-              observationRepo.upsertRecorded(
-                this.db,
-                analysisId,
-                obs.pageUrl,
-                JSON.stringify(obs),
-              );
-            } catch (err) {
-              this.logger.error(
-                `[obs-persist] failed to persist observation for ${obs.pageUrl}: ${err instanceof Error ? err.message : String(err)}`,
-              );
-            }
             this.evaluateTriggers(triggers, state);
           } else {
             state.failedPages.push(page);
-            logEvent(this.pinoLog, "warn", {
-              event: "AUDIT_OBSERVATION_FAILED",
-              auditId,
-              analysisId,
-              runId,
-              pageUrl: page.url,
-            });
-            metrics.count("crawl.observation.failed", 1);
-            try {
-              observationRepo.upsertFailed(this.db, analysisId, page.url);
-            } catch (err) {
-              this.logger.error(
-                `[obs-persist] failed to mark failed observation for ${page.url}: ${err instanceof Error ? err.message : String(err)}`,
-              );
-            }
           }
         });
         state.pendingAnalyses.push(analysisPromise);
@@ -401,28 +319,15 @@ export class AuditOrchestrator {
       this.logger.info(`Crawl complete: ${rawPages.length} raw pages`);
       this.completeTask(crawlTaskId);
 
-      // Dedup. Threshold ramps with budget consumption — loose when we
-      // have headroom, aggressive only as we approach the cap. See
-      // crawler-invariants R16 + chooseDedupThreshold for the policy.
-      const dedupBudget = opts.maxPages ?? 50;
-      const { kept: dedupedPages, removed: dedupedRemoved, thresholdUsed } =
-        await dedupePages(rawPages, { maxPages: dedupBudget });
-      logEvent(this.pinoLog, "info", {
-        event: "AUDIT_CRAWL_DEDUP_COMPLETE",
-        auditId,
-        analysisId,
-        runId,
-        rawPages: rawPages.length,
-        keptPages: dedupedPages.length,
-        removedPages: dedupedRemoved.length,
-        thresholdUsed,
-        budgetMaxPages: dedupBudget,
-        budgetFraction: rawPages.length / dedupBudget,
-      });
+      // Dedup
+      const { kept: dedupedPages } = await dedupePages(rawPages);
+      this.logger.info(
+        `Dedup: ${rawPages.length} → ${dedupedPages.length} pages`,
+      );
 
       // Classify
       const classifyTaskId = this.createAndStartTask(opts.jobId, TASK_NAMES.CLASSIFICATION);
-      const classifyModel = MODELS.claudeHaiku;
+      const classifyModel = "claude-haiku-4-5-20251001";
       const allocator = new SemanticSlugAllocator();
       const enrichedPages: PageRecord[] = [];
       const sectionIndex: Record<string, SectionIndexEntry> = {};
@@ -450,23 +355,6 @@ export class AuditOrchestrator {
         } else {
           haikuOk++;
         }
-
-        // Per-page classification log — the field that explains why a page
-        // landed (or didn't land) under a given crawl-area category. Grep on
-        // event=AUDIT_CLASSIFY_PAGE_DONE to inspect classification at scale.
-        logEvent(this.pinoLog, "info", {
-          event: "AUDIT_CLASSIFY_PAGE_DONE",
-          auditId,
-          analysisId,
-          runId,
-          url: enriched.url,
-          pageRole: enriched.pageRole,
-          pageType: enriched.pageType,
-          sectionRoles: enriched.sections.map((s) => s.sectionRole),
-          sectionCount: enriched.sections.length,
-          fallback: isFallback,
-          partial: !isFallback && fallbackSectionCount > 0,
-        });
       }
       collisionsResolved = allocator.collisionsResolved;
 
@@ -501,28 +389,10 @@ export class AuditOrchestrator {
 
       // Compute crawl area stats from classified pages + observations
       state.crawlAreaStats = computeCrawlAreaStats(enrichedPages, state.observations);
-      logEvent(this.pinoLog, "info", {
-        event: "AUDIT_CRAWL_AREA_STATS_COMPUTED",
-        auditId,
-        analysisId,
-        runId,
-        categoryCount: state.crawlAreaStats.length,
-        totalPages: enrichedPages.length,
-        totalObservations: state.observations.length,
-        stats: state.crawlAreaStats.map((s) => ({
-          slug: s.slug,
-          category: s.category,
-          sectionCount: s.sectionCount,
-          pageCount: s.pageCount,
-          findingsCount: s.findingsCount,
-        })),
-      });
-      // Per-area metric so dashboards can chart category counts over time.
-      for (const s of state.crawlAreaStats) {
-        metrics.gauge("crawl.area.findings", s.findingsCount, { slug: s.slug });
-        metrics.gauge("crawl.area.pages", s.pageCount, { slug: s.slug });
-        metrics.gauge("crawl.area.sections", s.sectionCount, { slug: s.slug });
-      }
+      this.logger.info(
+        `Crawl area stats: ${state.crawlAreaStats.length} categories ` +
+          `(${state.crawlAreaStats.map((s) => `${s.slug}:${s.sectionCount}s/${s.pageCount}p/${s.findingsCount}f`).join(", ")})`,
+      );
 
       // Populate section index on state for triggers to reference
       state.sectionIndex = Object.values(manifest.sectionIndex);
@@ -571,7 +441,7 @@ export class AuditOrchestrator {
     await this.taskManager.waitForAgent(analysisId, "test-synthesizer");
 
     // Read test-synth result from DB
-    const storedRaw = analysisRepo.getById(this.db, analysisId);
+    const storedRaw = await analysisRepo.getById(this.db, analysisId);
     const stored = storedRaw ? JSON.parse(storedRaw) : {};
     const analysisResult: AnalysisResult | undefined = stored.result;
 
@@ -632,6 +502,17 @@ export class AuditOrchestrator {
    * redundant LLM calls), runs decision tree + variations.
    */
   async generateRoadmap(opts: RoadmapGenerationOptions): Promise<RoadmapGenerationResult> {
+    const heartbeat = this.startHeartbeat(opts.roadmapJobId);
+    try {
+      return await this.generateRoadmapInner(opts);
+    } finally {
+      heartbeat.stop();
+    }
+  }
+
+  private async generateRoadmapInner(
+    opts: RoadmapGenerationOptions,
+  ): Promise<RoadmapGenerationResult> {
     const pipelineStart = Date.now();
 
     this.logger.info(
@@ -639,7 +520,7 @@ export class AuditOrchestrator {
     );
 
     // Load stored analysis
-    const raw = analysisRepo.getById(this.db, opts.auditId);
+    const raw = await analysisRepo.getById(this.db, opts.auditId);
     if (!raw) {
       throw Object.assign(new Error("Audit not found"), { statusCode: 404 });
     }
@@ -697,7 +578,13 @@ export class AuditOrchestrator {
     const updateJobStep = opts.roadmapJobId
       ? (step: string, detail?: string) => {
           const fullStep = detail ? `${step} (${detail})` : step;
-          jobRepo.updateStatus(this.db, opts.roadmapJobId!, "running", fullStep);
+          // Fire-and-forget: status updates are best-effort UI feedback.
+          jobRepo.updateStatus(this.db, opts.roadmapJobId!, "running", fullStep)
+            .catch((err) =>
+              this.logger.error(
+                `[job-status] update failed: ${err instanceof Error ? err.message : String(err)}`,
+              ),
+            );
         }
       : undefined;
 
@@ -824,7 +711,7 @@ export class AuditOrchestrator {
         await new Promise((resolve) => setTimeout(resolve, pollInterval));
         // Exponential backoff: 5s → 10s → 20s → 40s → cap at 60s
         pollInterval = Math.min(pollInterval * 2, 60_000);
-        const freshRaw = analysisRepo.getById(this.db, opts.auditId);
+        const freshRaw = await analysisRepo.getById(this.db, opts.auditId);
         if (freshRaw) {
           const fresh = JSON.parse(freshRaw);
           insights = fresh.insights ?? undefined;
@@ -863,7 +750,7 @@ export class AuditOrchestrator {
               setTimeout(() => reject(new Error("timeout")), 120_000),
             ),
           ]);
-          this.updateAnalysisField(opts.auditId, "competitive", competitive);
+          await this.updateAnalysisField(opts.auditId, "competitive", competitive);
         } catch (err) {
           this.logger.warning(
             `[roadmap] Re-trigger competitive failed: ${err instanceof Error ? err.message : err} — using fallback`,
@@ -901,7 +788,7 @@ export class AuditOrchestrator {
               setTimeout(() => reject(new Error("timeout")), 120_000),
             ),
           ]);
-          this.updateAnalysisField(opts.auditId, "insights", insights);
+          await this.updateAnalysisField(opts.auditId, "insights", insights);
         } catch (err) {
           this.logger.warning(
             `[roadmap] Re-trigger insights failed: ${err instanceof Error ? err.message : err} — using fallback`,
@@ -924,11 +811,9 @@ export class AuditOrchestrator {
       this.logger.info(`Precomputed data available — proceeding with roadmap`);
     }
 
-    // Save roadmap. Caller (routes) passes roadmapId so the job-tracking
-    // ID and the persisted ID are the same string. Falls back to a fresh
-    // generation only when called outside the routes (e.g. tests).
-    const roadmapId = opts.roadmapId ?? generateId();
-    roadmapRepo.save(this.db, roadmapId, JSON.stringify({
+    // Save roadmap
+    const roadmapId = generateId();
+    await roadmapRepo.save(this.db, roadmapId, JSON.stringify({
       ...enrichedTree,
       heuristicAnalysis: insights.heuristicAnalysis,
       designSystemInsights: insights.designSystemInsights,
@@ -989,79 +874,71 @@ export class AuditOrchestrator {
     };
   }
 
+  // ── Heartbeat ──
+
+  /**
+   * Tick `jobs.heartbeat_at` every 15 s for the duration of a pipeline run.
+   * The recovery sweep at boot uses this column to distinguish a live job
+   * from one whose owning process died. Always paired with a `finally` block
+   * that calls `stop()` so the interval cannot outlive the pipeline.
+   */
+  private startHeartbeat(jobId: string | undefined): { stop: () => void } {
+    if (!jobId) return { stop: () => {} };
+
+    const tick = () => {
+      jobRepo.heartbeat(this.db, jobId).catch((err) =>
+        this.logger.error(
+          `[heartbeat] update failed for ${jobId}: ${err instanceof Error ? err.message : String(err)}`,
+        ),
+      );
+    };
+
+    tick();
+    const interval = setInterval(tick, 15_000);
+    return {
+      stop: () => clearInterval(interval),
+    };
+  }
+
   // ── Task tracking helpers ──
 
-  /** Create a task record and immediately mark it as running. Returns the task ID or undefined. */
+  /**
+   * Create a task record and immediately mark it as running. Returns the
+   * synthesized task ID. DB writes are fire-and-forget — task tracking is
+   * best-effort observability, not load-bearing for the audit pipeline.
+   */
   private createAndStartTask(jobId: string | undefined, name: string): string | undefined {
     if (!jobId) return undefined;
-    try {
-      const taskId = `task-${name}-${Date.now()}`;
-      taskRepo.create(this.db, taskId, jobId, name);
-      taskRepo.start(this.db, taskId);
-      this.taskStarts.set(taskId, { name, startedAt: Date.now() });
-      logEvent(this.pinoLog, "info", {
-        event: "AUDIT_STEP_STARTED",
-        step: name,
-        jobId,
-        taskId,
-      });
-      return taskId;
-    } catch (err) {
-      this.logger.error(
-        `[task-tracking] create failed for ${name}: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      return undefined;
-    }
+    const taskId = `task-${name}-${Date.now()}`;
+    const db = this.db;
+    (async () => {
+      try {
+        await taskRepo.create(db, taskId, jobId, name);
+        await taskRepo.start(db, taskId);
+      } catch (err) {
+        this.logger.error(
+          `[task-tracking] create failed for ${name}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    })();
+    return taskId;
   }
 
   private completeTask(taskId: string | undefined): void {
     if (!taskId) return;
-    try {
-      taskRepo.complete(this.db, taskId);
-    } catch (err) {
+    taskRepo.complete(this.db, taskId).catch((err) => {
       this.logger.error(
         `[task-tracking] complete failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`,
       );
-    }
-    this.emitStepMetric(taskId, "success");
+    });
   }
 
   private failTask(taskId: string | undefined, error: string): void {
     if (!taskId) return;
-    try {
-      taskRepo.fail(this.db, taskId, error);
-    } catch (err) {
+    taskRepo.fail(this.db, taskId, error).catch((err) => {
       this.logger.error(
         `[task-tracking] fail failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`,
       );
-    }
-    this.emitStepMetric(taskId, "failure", error);
-  }
-
-  /**
-   * Emit per-step metrics + structured info log when a task transitions to a
-   * terminal state. Pipeline steps include CRAWL, VISUAL_ANALYSIS,
-   * CLASSIFICATION, MANIFEST, DECISION_TREE, VARIATION_GENERATION,
-   * COMPETITIVE_RESEARCHER, INSIGHTS_AGGREGATOR, TEST_SYNTHESIZER, and
-   * WEBHOOK_DELIVERY — see `TASK_NAMES`.
-   */
-  private emitStepMetric(taskId: string, outcome: "success" | "failure", error?: string): void {
-    const start = this.taskStarts.get(taskId);
-    if (!start) return;
-    this.taskStarts.delete(taskId);
-    const durationMs = Date.now() - start.startedAt;
-    metrics.distribution("step.duration_ms", durationMs, {
-      step: start.name,
-      outcome,
-    });
-    metrics.count("step.completed", 1, { step: start.name, outcome });
-    const event = outcome === "success" ? "AUDIT_STEP_COMPLETED" : "AUDIT_STEP_FAILED";
-    logEvent(this.pinoLog, outcome === "success" ? "info" : "error", {
-      event,
-      step: start.name,
-      taskId,
-      durationMs,
-      ...(error ? { err: error } : {}),
     });
   }
 
@@ -1086,8 +963,8 @@ export class AuditOrchestrator {
           [...s.observations],
           s.businessContext,
         ),
-        onComplete: (result) => {
-          this.updateAnalysisField(state.analysisId, "competitive", result);
+        onComplete: async (result) => {
+          await this.updateAnalysisField(state.analysisId, "competitive", result);
         },
       },
       {
@@ -1099,8 +976,8 @@ export class AuditOrchestrator {
           [...s.observations],
           s.businessContext,
         ),
-        onComplete: (result) => {
-          this.updateAnalysisField(state.analysisId, "insights", result);
+        onComplete: async (result) => {
+          await this.updateAnalysisField(state.analysisId, "insights", result);
         },
       },
       {
@@ -1118,7 +995,7 @@ export class AuditOrchestrator {
             s.businessContext,
           );
         },
-        onComplete: (result, s) => {
+        onComplete: async (result, s) => {
           // Build the core analysis payload
           const observationsData = [{
             pageObservations: s.observations.map((o) => ({
@@ -1141,19 +1018,19 @@ export class AuditOrchestrator {
           };
 
           // Merge with any partial record (competitive may have landed first)
-          const existing = analysisRepo.getById(this.db, s.analysisId);
+          const existing = await analysisRepo.getById(this.db, s.analysisId);
           if (existing) {
             const partial = JSON.parse(existing);
             // Preserve fields that background agents already wrote
             if (partial.competitive) coreData.competitive = partial.competitive;
             if (partial.insights) coreData.insights = partial.insights;
-            analysisRepo.update(
+            await analysisRepo.update(
               this.db,
               s.analysisId,
               JSON.stringify(coreData),
             );
           } else {
-            analysisRepo.save(
+            await analysisRepo.save(
               this.db,
               s.analysisId,
               JSON.stringify(coreData),
@@ -1336,7 +1213,7 @@ export class AuditOrchestrator {
       );
 
       const batch = await generateWithClaude<BatchObservation>(this.anthropic, {
-        model: MODELS.claudeHaiku,
+        model: "claude-haiku-4-5-20251001",
         system: OBSERVATION_SYSTEM_INSTRUCTION,
         prompt,
         imageParts,
@@ -1376,19 +1253,19 @@ export class AuditOrchestrator {
    * Update a single field on a stored analysis record.
    * Creates the record if it doesn't exist (race with test-synthesizer).
    */
-  private updateAnalysisField(
+  private async updateAnalysisField(
     analysisId: string,
     field: string,
     value: unknown,
-  ): void {
-    const raw = analysisRepo.getById(this.db, analysisId);
+  ): Promise<void> {
+    const raw = await analysisRepo.getById(this.db, analysisId);
     if (!raw) {
       // Analysis not saved yet (test-synth hasn't finished).
       // Save a partial record that test-synth will overwrite.
       this.logger.info(
         `[bg] ${field} ready before analysis saved — storing partial for ${analysisId}`,
       );
-      analysisRepo.save(
+      await analysisRepo.save(
         this.db,
         analysisId,
         JSON.stringify({ [field]: value }),
@@ -1398,7 +1275,7 @@ export class AuditOrchestrator {
 
     const data = JSON.parse(raw);
     data[field] = value;
-    analysisRepo.update(this.db, analysisId, JSON.stringify(data));
+    await analysisRepo.update(this.db, analysisId, JSON.stringify(data));
     this.logger.info(`[bg] ${field} written to DB for ${analysisId}`);
   }
 

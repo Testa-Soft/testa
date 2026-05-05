@@ -2,7 +2,6 @@
  * Roadmap service — generates strategic CRO roadmaps via Claude (preferred) or Gemini (fallback).
  */
 
-import type Database from "better-sqlite3";
 import type { GoogleGenAI } from "@google/genai";
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
@@ -18,7 +17,7 @@ import {
   type RoadmapPromptInputs,
 } from "../shared/prompts.js";
 import { parseRangeToNumber, addSlugsToTestIdeas, generateSlug } from "../shared/utils.js";
-import { analysisRepo, roadmapRepo } from "../shared/db.js";
+import { analysisRepo, roadmapRepo, type Db } from "../shared/db.js";
 import { matchTestsToSections } from "../shared/section-matcher.js";
 import { generateVariationsForMatches, computeVariationUrls } from "../shared/variation-runner.js";
 import { generateWithClaude } from "../shared/claude-cro.js";
@@ -468,13 +467,13 @@ export interface RoadmapService {
     monthlyTransactions?: string;
     conversionRate?: string;
   }): Promise<RoadmapResult & { roadmapId: string; shareUrl: string; variations: readonly RoadmapVariation[] }>;
-  save(roadmapData: unknown): string;
-  getById(id: string): RoadmapResult | null;
+  save(roadmapData: unknown): Promise<string>;
+  getById(id: string): Promise<RoadmapResult | null>;
 }
 
 export function createRoadmapService(
   ai: GoogleGenAI,
-  db: Database.Database,
+  db: Db,
   appUrl: string,
   anthropic?: Anthropic,
   provider?: CroProvider,
@@ -820,7 +819,7 @@ export function createRoadmapService(
     const roadmapId =
       Math.random().toString(36).substring(2, 15) +
       Math.random().toString(36).substring(2, 15);
-    roadmapRepo.save(db, roadmapId, JSON.stringify(roadmapResult));
+    await roadmapRepo.save(db, roadmapId, JSON.stringify(roadmapResult));
     console.log(`[CRO:roadmap] Saved roadmapId=${roadmapId}`);
 
     const shareUrl = `${appUrl}/?roadmap=${roadmapId}`;
@@ -838,7 +837,7 @@ export function createRoadmapService(
           `likedIdeaNames=${JSON.stringify(opts.likedIdeaNames ?? [])}`,
       );
 
-      const raw = analysisRepo.getById(db, opts.analysisId);
+      const raw = await analysisRepo.getById(db, opts.analysisId);
       if (!raw) {
         throw Object.assign(new Error("Analysis not found."), {
           statusCode: 404,
@@ -1010,16 +1009,16 @@ export function createRoadmapService(
       return { ...enrichedResult, variations };
     },
 
-    save(roadmapData) {
+    async save(roadmapData) {
       const id =
         Math.random().toString(36).substring(2, 15) +
         Math.random().toString(36).substring(2, 15);
-      roadmapRepo.save(db, id, JSON.stringify(roadmapData));
+      await roadmapRepo.save(db, id, JSON.stringify(roadmapData));
       return id;
     },
 
-    getById(id) {
-      const raw = roadmapRepo.getById(db, id);
+    async getById(id) {
+      const raw = await roadmapRepo.getById(db, id);
       if (!raw) return null;
       return JSON.parse(raw) as RoadmapResult;
     },

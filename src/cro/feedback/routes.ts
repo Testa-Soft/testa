@@ -16,7 +16,7 @@ export function createFeedbackRoutes(service: FeedbackService): Hono {
     }
 
     try {
-      service.submit(testName, hypothesis, vote);
+      await service.submit(testName, hypothesis, vote);
       return c.json({ success: true });
     } catch (error: unknown) {
       console.error("Feedback Error:", error);
@@ -24,9 +24,9 @@ export function createFeedbackRoutes(service: FeedbackService): Hono {
     }
   });
 
-  app.get("/api/feedback/list", (c) => {
+  app.get("/api/feedback/list", async (c) => {
     try {
-      const rows = service.listAll();
+      const rows = await service.listAll();
       return c.json(rows);
     } catch (error: unknown) {
       console.error("Feedback Retrieval Error:", error);

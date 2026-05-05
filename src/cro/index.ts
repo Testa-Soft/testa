@@ -9,7 +9,8 @@
 import { Hono } from "hono";
 import Anthropic from "@anthropic-ai/sdk";
 import { createGeminiClient } from "./shared/gemini.js";
-import { createCroDatabase, startCleanupInterval } from "./shared/db.js";
+import { createCroDatabase, startCleanupInterval, type Db } from "./shared/db.js";
+import { recoverStaleJobs } from "./shared/recovery.js";
 import { croAuthMiddleware } from "./middleware.js";
 
 import { createAnalysisService } from "./analysis/service.js";
@@ -35,7 +36,7 @@ import type { CroConfig, CroProvider } from "./shared/types.js";
 
 export function createCroRoutes(config: CroConfig): Hono {
   const ai = createGeminiClient(config.geminiApiKey);
-  const db = createCroDatabase(config.dbPath);
+  const db: Db = createCroDatabase();
   const appUrl = config.appUrl ?? "http://localhost:3005";
 
   // Resolve Anthropic client + provider
@@ -131,6 +132,17 @@ export function createCroRoutes(config: CroConfig): Hono {
   if (orchestrator) {
     const auditRoutes = createAuditRoutes(orchestrator, db, appUrl);
     app.route("/", auditRoutes);
+
+    // Boot-time crash recovery: scan for jobs whose owning process died and
+    // either re-run them from their persisted request payload or mark them
+    // failed once the restart cap is hit. Fire-and-forget — we don't block
+    // server startup on it.
+    recoverStaleJobs(db, orchestrator, appUrl).catch((err) => {
+      console.error(
+        "[cro-recovery] sweep failed at startup:",
+        err instanceof Error ? err.message : String(err),
+      );
+    });
   }
 
   // Mount granular CRO service routes (requires Anthropic for synthesize)

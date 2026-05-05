@@ -8,9 +8,8 @@
  *  - allSettled() / hasFailed() for roadmap-phase polling
  */
 
-import type Database from "better-sqlite3";
 import type { CrawlerLogger } from "../../workflows/funnel-crawl/types.js";
-import { taskRepo } from "./db.js";
+import { taskRepo, type Db } from "./db.js";
 
 // ── Types ──
 
@@ -46,7 +45,7 @@ export interface EnqueueOptions<T> {
   readonly analysisId: string;
   readonly agentName: string;
   readonly fn: () => Promise<T>;
-  readonly onComplete: (result: T) => void;
+  readonly onComplete: (result: T) => void | Promise<void>;
   readonly maxRetries?: number;
   /** Job ID for DB task tracking. If provided (along with db), a task record is created. */
   readonly jobId?: string;
@@ -57,10 +56,10 @@ export interface EnqueueOptions<T> {
 export class BackgroundTaskManager {
   private readonly tasks = new Map<string, MutableTaskState>();
   private readonly logger: CrawlerLogger;
-  private readonly db?: Database.Database;
+  private readonly db?: Db;
   private nextId = 1;
 
-  constructor(logger?: CrawlerLogger, db?: Database.Database) {
+  constructor(logger?: CrawlerLogger, db?: Db) {
     this.logger = logger ?? {
       info: (msg: string) => console.log(`[bg-tasks] ${msg}`),
       warning: (msg: string) => console.warn(`[bg-tasks] ${msg}`),
@@ -80,19 +79,26 @@ export class BackgroundTaskManager {
       resolve = r;
     });
 
-    // Create + start DB task record if db and jobId are provided
+    // Create + start DB task record if db and jobId are provided.
+    // Writes are async; we fire them off (with logged error handling) so
+    // enqueue() stays synchronous and returns the in-memory task id immediately.
     let dbTaskId: string | undefined;
     if (this.db && opts.jobId) {
-      try {
-        dbTaskId = `task-${opts.agentName}-${Date.now()}`;
-        taskRepo.create(this.db, dbTaskId, opts.jobId, opts.agentName);
-        taskRepo.start(this.db, dbTaskId);
-      } catch (err) {
-        this.logger.error(
-          `[bg-tasks] DB task create failed for ${opts.agentName}: ${err instanceof Error ? err.message : String(err)}`,
-        );
-        dbTaskId = undefined;
-      }
+      const db = this.db;
+      const jobId = opts.jobId;
+      const agentName = opts.agentName;
+      dbTaskId = `task-${agentName}-${Date.now()}`;
+      const id = dbTaskId;
+      (async () => {
+        try {
+          await taskRepo.create(db, id, jobId, agentName);
+          await taskRepo.start(db, id);
+        } catch (err) {
+          this.logger.error(
+            `[bg-tasks] DB task create failed for ${agentName}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      })();
     }
 
     const state: MutableTaskState = {
@@ -179,7 +185,7 @@ export class BackgroundTaskManager {
   private async run<T>(
     state: MutableTaskState,
     fn: () => Promise<T>,
-    onComplete: (result: T) => void,
+    onComplete: (result: T) => void | Promise<void>,
   ): Promise<void> {
     while (true) {
       try {
@@ -193,7 +199,7 @@ export class BackgroundTaskManager {
         this.completeDbTask(state);
 
         try {
-          onComplete(result);
+          await onComplete(result);
         } catch (err) {
           this.logger.error(
             `[${state.agentName}] onComplete error: ${err instanceof Error ? err.message : String(err)}`,
@@ -232,24 +238,26 @@ export class BackgroundTaskManager {
 
   private completeDbTask(state: MutableTaskState): void {
     if (!this.db || !state.dbTaskId) return;
-    try {
-      taskRepo.complete(this.db, state.dbTaskId);
-    } catch (err) {
+    const db = this.db;
+    const id = state.dbTaskId;
+    const agentName = state.agentName;
+    taskRepo.complete(db, id).catch((err) => {
       this.logger.error(
-        `[bg-tasks] DB task complete failed for ${state.agentName}: ${err instanceof Error ? err.message : String(err)}`,
+        `[bg-tasks] DB task complete failed for ${agentName}: ${err instanceof Error ? err.message : String(err)}`,
       );
-    }
+    });
   }
 
   private failDbTask(state: MutableTaskState, error: string): void {
     if (!this.db || !state.dbTaskId) return;
-    try {
-      taskRepo.fail(this.db, state.dbTaskId, error);
-    } catch (err) {
+    const db = this.db;
+    const id = state.dbTaskId;
+    const agentName = state.agentName;
+    taskRepo.fail(db, id, error).catch((err) => {
       this.logger.error(
-        `[bg-tasks] DB task fail failed for ${state.agentName}: ${err instanceof Error ? err.message : String(err)}`,
+        `[bg-tasks] DB task fail failed for ${agentName}: ${err instanceof Error ? err.message : String(err)}`,
       );
-    }
+    });
   }
 }
 

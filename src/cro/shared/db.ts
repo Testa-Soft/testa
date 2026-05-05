@@ -1,129 +1,149 @@
 /**
- * CRO SQLite database — ported from testa-cro-agent server.ts
+ * CRO Postgres database — async repos backed by pg.Pool.
  *
- * Three tables: feedback, analyses, roadmaps.
+ * Five tables: feedback, analyses, roadmaps, jobs, tasks.
  * 12-hour TTL cleanup runs on startup and hourly.
+ *
+ * Migrations run automatically on first connection (idempotent).
+ * Every repo method awaits `migrationsReady` so the first call after boot
+ * blocks until the schema exists; subsequent calls are no-ops.
  */
 
-import Database from "better-sqlite3";
+import { Pool, types } from "pg";
 import type { TaskRow, TaskStatus } from "./types.js";
 
-// ── Init ──
+// Return Postgres TIMESTAMP / TIMESTAMPTZ as strings (matches the previous
+// SQLite shape: routes serialize these directly into JSON responses).
+types.setTypeParser(1114, (v) => v); // TIMESTAMP
+types.setTypeParser(1184, (v) => v); // TIMESTAMPTZ
 
-export function createCroDatabase(path = "cro_feedback.db"): Database.Database {
-  const db = new Database(path);
+export type Db = Pool;
 
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS feedback (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      test_name TEXT,
-      hypothesis TEXT,
-      vote INTEGER,
-      timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS feedback (
+  id SERIAL PRIMARY KEY,
+  test_name TEXT,
+  hypothesis TEXT,
+  vote INTEGER,
+  timestamp TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
 
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS roadmaps (
-      id TEXT PRIMARY KEY,
-      data TEXT,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
+CREATE TABLE IF NOT EXISTS roadmaps (
+  id TEXT PRIMARY KEY,
+  data TEXT,
+  created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
 
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS analyses (
-      id TEXT PRIMARY KEY,
-      data TEXT,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
+CREATE TABLE IF NOT EXISTS analyses (
+  id TEXT PRIMARY KEY,
+  data TEXT,
+  created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
 
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS jobs (
-      id TEXT PRIMARY KEY,
-      type TEXT NOT NULL,
-      parent_id TEXT,
-      status TEXT NOT NULL DEFAULT 'pending',
-      step TEXT,
-      result TEXT,
-      error TEXT,
-      metadata TEXT,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
+CREATE TABLE IF NOT EXISTS jobs (
+  id TEXT PRIMARY KEY,
+  type TEXT NOT NULL,
+  parent_id TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  step TEXT,
+  result TEXT,
+  error TEXT,
+  metadata TEXT,
+  heartbeat_at TIMESTAMPTZ,
+  restart_count INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
 
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS tasks (
-      id TEXT PRIMARY KEY,
-      job_id TEXT NOT NULL,
-      name TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'pending',
-      started_at TEXT,
-      completed_at TEXT,
-      error TEXT,
-      metadata TEXT,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
+-- Idempotent guards for installs that pre-date the heartbeat / restart_count
+-- columns. New installs hit the CREATE TABLE branch above; the ALTERs are
+-- no-ops there.
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS heartbeat_at TIMESTAMPTZ;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS restart_count INTEGER NOT NULL DEFAULT 0;
 
-  db.exec(`
-    CREATE INDEX IF NOT EXISTS idx_tasks_job_id ON tasks(job_id)
-  `);
+CREATE TABLE IF NOT EXISTS tasks (
+  id TEXT PRIMARY KEY,
+  job_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  started_at TIMESTAMPTZ,
+  completed_at TIMESTAMPTZ,
+  error TEXT,
+  metadata TEXT,
+  heartbeat_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
 
-  // Per-page observations recorded during a crawl. Lets us:
-  //   - Survive a VM restart mid-audit (observations rehydrate on resume)
-  //   - Power /api/audit/:id/debug with richer per-URL detail
-  //   - Track observation failures separately from successes
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS audit_observations (
-      analysis_id TEXT NOT NULL,
-      page_url TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'recorded',
-      data TEXT,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      PRIMARY KEY (analysis_id, page_url)
-    )
-  `);
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS heartbeat_at TIMESTAMPTZ;
 
-  db.exec(`
-    CREATE INDEX IF NOT EXISTS idx_audit_obs_analysis ON audit_observations(analysis_id)
-  `);
+CREATE INDEX IF NOT EXISTS idx_tasks_job_id ON tasks(job_id);
 
-  return db;
+-- Partial index used by the startup recovery sweep to find live-but-stale jobs.
+CREATE INDEX IF NOT EXISTS idx_jobs_status_heartbeat
+  ON jobs (status, heartbeat_at)
+  WHERE status IN ('pending', 'running');
+`;
+
+let migrationsReady: Promise<void> | null = null;
+
+async function runMigrations(pool: Pool): Promise<void> {
+  await pool.query(SCHEMA_SQL);
+}
+
+async function ensureReady(): Promise<void> {
+  if (migrationsReady) await migrationsReady;
+}
+
+/**
+ * Build the Postgres connection pool. The optional `_dbPath` parameter is
+ * kept for backwards compatibility with existing call sites (it was the
+ * SQLite file path); it is now ignored. Connection comes from `DATABASE_URL`.
+ */
+export function createCroDatabase(_dbPath?: string): Db {
+  const connectionString = process.env["DATABASE_URL"];
+  if (!connectionString) {
+    throw new Error("DATABASE_URL is not set — required for the CRO Postgres database");
+  }
+
+  const pool = new Pool({
+    connectionString,
+    // Neon and most managed Postgres providers require TLS.
+    ssl: { rejectUnauthorized: false },
+    max: 10,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
+  });
+
+  // Surface pool-level errors instead of crashing the process.
+  pool.on("error", (err) => {
+    console.error("[cro-db] pool error:", err.message);
+  });
+
+  // Kick off migrations once. All repo methods await this before their first query.
+  migrationsReady = runMigrations(pool).catch((err) => {
+    console.error("[cro-db] migrations failed:", err);
+    throw err;
+  });
+
+  return pool;
 }
 
 // ── Cleanup ──
 
-export function cleanupExpiredRecords(db: Database.Database): void {
+export async function cleanupExpiredRecords(db: Db): Promise<void> {
   try {
-    const info1 = db
-      .prepare("DELETE FROM analyses WHERE created_at < datetime('now', '-12 hours')")
-      .run();
-    const info2 = db
-      .prepare("DELETE FROM roadmaps WHERE created_at < datetime('now', '-12 hours')")
-      .run();
-    const info3 = db
-      .prepare("DELETE FROM feedback WHERE timestamp < datetime('now', '-12 hours')")
-      .run();
-    const info4 = db
-      .prepare("DELETE FROM jobs WHERE created_at < datetime('now', '-12 hours')")
-      .run();
-    const info5 = db
-      .prepare("DELETE FROM tasks WHERE created_at < datetime('now', '-12 hours')")
-      .run();
-    const info6 = db
-      .prepare("DELETE FROM audit_observations WHERE created_at < datetime('now', '-12 hours')")
-      .run();
+    await ensureReady();
+    const r1 = await db.query("DELETE FROM analyses WHERE created_at < NOW() - INTERVAL '12 hours'");
+    const r2 = await db.query("DELETE FROM roadmaps WHERE created_at < NOW() - INTERVAL '12 hours'");
+    const r3 = await db.query("DELETE FROM feedback WHERE timestamp < NOW() - INTERVAL '12 hours'");
+    const r4 = await db.query("DELETE FROM jobs WHERE created_at < NOW() - INTERVAL '12 hours'");
+    const r5 = await db.query("DELETE FROM tasks WHERE created_at < NOW() - INTERVAL '12 hours'");
     const total =
-      info1.changes + info2.changes + info3.changes + info4.changes +
-      info5.changes + info6.changes;
+      (r1.rowCount ?? 0) + (r2.rowCount ?? 0) + (r3.rowCount ?? 0) + (r4.rowCount ?? 0) + (r5.rowCount ?? 0);
     if (total > 0) {
       console.log(
-        `TTL cleanup: removed ${info1.changes} analyses, ${info2.changes} roadmaps, ` +
-          `${info3.changes} feedback, ${info6.changes} observations`,
+        `TTL cleanup: removed ${r1.rowCount ?? 0} analyses, ${r2.rowCount ?? 0} roadmaps, ${r3.rowCount ?? 0} feedback, ${r4.rowCount ?? 0} jobs, ${r5.rowCount ?? 0} tasks`,
       );
     }
   } catch (err) {
@@ -131,147 +151,76 @@ export function cleanupExpiredRecords(db: Database.Database): void {
   }
 }
 
-export function startCleanupInterval(
-  db: Database.Database,
-): ReturnType<typeof setInterval> {
-  cleanupExpiredRecords(db);
-  return setInterval(() => cleanupExpiredRecords(db), 60 * 60 * 1000);
+export function startCleanupInterval(db: Db): ReturnType<typeof setInterval> {
+  cleanupExpiredRecords(db).catch((err) => console.error("TTL cleanup error:", err));
+  return setInterval(() => {
+    cleanupExpiredRecords(db).catch((err) => console.error("TTL cleanup error:", err));
+  }, 60 * 60 * 1000);
 }
 
 // ── Feedback repo ──
 
 export const feedbackRepo = {
-  insert(
-    db: Database.Database,
-    testName: string,
-    hypothesis: string,
-    vote: number,
-  ): void {
-    db.prepare(
-      "INSERT INTO feedback (test_name, hypothesis, vote) VALUES (?, ?, ?)",
-    ).run(testName, hypothesis, vote);
+  async insert(db: Db, testName: string, hypothesis: string, vote: number): Promise<void> {
+    await ensureReady();
+    await db.query("INSERT INTO feedback (test_name, hypothesis, vote) VALUES ($1, $2, $3)", [
+      testName,
+      hypothesis,
+      vote,
+    ]);
   },
 
-  listAll(db: Database.Database): unknown[] {
-    return db
-      .prepare("SELECT * FROM feedback ORDER BY timestamp DESC")
-      .all();
+  async listAll(db: Db): Promise<unknown[]> {
+    await ensureReady();
+    const r = await db.query("SELECT * FROM feedback ORDER BY timestamp DESC");
+    return r.rows;
   },
 
-  getLikedRecent(
-    db: Database.Database,
+  async getLikedRecent(
+    db: Db,
     limit = 10,
-  ): { test_name: string; hypothesis: string }[] {
-    return db
-      .prepare(
-        "SELECT test_name, hypothesis FROM feedback WHERE vote = 1 ORDER BY timestamp DESC LIMIT ?",
-      )
-      .all(limit) as { test_name: string; hypothesis: string }[];
+  ): Promise<{ test_name: string; hypothesis: string }[]> {
+    await ensureReady();
+    const r = await db.query<{ test_name: string; hypothesis: string }>(
+      "SELECT test_name, hypothesis FROM feedback WHERE vote = 1 ORDER BY timestamp DESC LIMIT $1",
+      [limit],
+    );
+    return r.rows;
   },
 };
 
 // ── Analysis repo ──
 
 export const analysisRepo = {
-  save(db: Database.Database, id: string, data: string): void {
-    db.prepare("INSERT INTO analyses (id, data) VALUES (?, ?)").run(id, data);
+  async save(db: Db, id: string, data: string): Promise<void> {
+    await ensureReady();
+    await db.query("INSERT INTO analyses (id, data) VALUES ($1, $2)", [id, data]);
   },
 
-  update(db: Database.Database, id: string, data: string): void {
-    db.prepare("UPDATE analyses SET data = ? WHERE id = ?").run(data, id);
+  async update(db: Db, id: string, data: string): Promise<void> {
+    await ensureReady();
+    await db.query("UPDATE analyses SET data = $1 WHERE id = $2", [data, id]);
   },
 
-  getById(db: Database.Database, id: string): string | null {
-    const row = db
-      .prepare("SELECT data FROM analyses WHERE id = ?")
-      .get(id) as { data: string } | undefined;
-    return row?.data ?? null;
-  },
-};
-
-// ── Audit observations repo ──
-
-export interface ObservationRow {
-  readonly analysis_id: string;
-  readonly page_url: string;
-  readonly status: "recorded" | "failed";
-  readonly data: string | null;
-  readonly created_at: string;
-}
-
-export const observationRepo = {
-  /** Record a successful observation. Idempotent — repeated URLs upsert. */
-  upsertRecorded(
-    db: Database.Database,
-    analysisId: string,
-    pageUrl: string,
-    data: string,
-  ): void {
-    db.prepare(
-      `INSERT INTO audit_observations (analysis_id, page_url, status, data)
-       VALUES (?, ?, 'recorded', ?)
-       ON CONFLICT(analysis_id, page_url) DO UPDATE SET
-         status = 'recorded',
-         data = excluded.data`,
-    ).run(analysisId, pageUrl, data);
-  },
-
-  /** Record a failed observation (visual-analyst returned null). */
-  upsertFailed(
-    db: Database.Database,
-    analysisId: string,
-    pageUrl: string,
-  ): void {
-    db.prepare(
-      `INSERT INTO audit_observations (analysis_id, page_url, status, data)
-       VALUES (?, ?, 'failed', NULL)
-       ON CONFLICT(analysis_id, page_url) DO UPDATE SET status = 'failed'`,
-    ).run(analysisId, pageUrl);
-  },
-
-  /** Hydrate all observations for an analysis (used on resume). */
-  listByAnalysis(
-    db: Database.Database,
-    analysisId: string,
-  ): ObservationRow[] {
-    return db
-      .prepare(
-        "SELECT analysis_id, page_url, status, data, created_at FROM audit_observations WHERE analysis_id = ? ORDER BY created_at",
-      )
-      .all(analysisId) as ObservationRow[];
-  },
-
-  countByStatus(
-    db: Database.Database,
-    analysisId: string,
-  ): { recorded: number; failed: number } {
-    const rows = db
-      .prepare(
-        "SELECT status, COUNT(*) as count FROM audit_observations WHERE analysis_id = ? GROUP BY status",
-      )
-      .all(analysisId) as { status: string; count: number }[];
-    let recorded = 0;
-    let failed = 0;
-    for (const r of rows) {
-      if (r.status === "recorded") recorded = r.count;
-      else if (r.status === "failed") failed = r.count;
-    }
-    return { recorded, failed };
+  async getById(db: Db, id: string): Promise<string | null> {
+    await ensureReady();
+    const r = await db.query<{ data: string }>("SELECT data FROM analyses WHERE id = $1", [id]);
+    return r.rows[0]?.data ?? null;
   },
 };
 
 // ── Roadmap repo ──
 
 export const roadmapRepo = {
-  save(db: Database.Database, id: string, data: string): void {
-    db.prepare("INSERT INTO roadmaps (id, data) VALUES (?, ?)").run(id, data);
+  async save(db: Db, id: string, data: string): Promise<void> {
+    await ensureReady();
+    await db.query("INSERT INTO roadmaps (id, data) VALUES ($1, $2)", [id, data]);
   },
 
-  getById(db: Database.Database, id: string): string | null {
-    const row = db
-      .prepare("SELECT data FROM roadmaps WHERE id = ?")
-      .get(id) as { data: string } | undefined;
-    return row?.data ?? null;
+  async getById(db: Db, id: string): Promise<string | null> {
+    await ensureReady();
+    const r = await db.query<{ data: string }>("SELECT data FROM roadmaps WHERE id = $1", [id]);
+    return r.rows[0]?.data ?? null;
   },
 };
 
@@ -286,123 +235,205 @@ export interface JobRow {
   readonly result: string | null;
   readonly error: string | null;
   readonly metadata: string | null;
+  readonly heartbeat_at: string | null;
+  readonly restart_count: number;
   readonly created_at: string;
   readonly updated_at: string;
 }
 
 export const jobRepo = {
-  create(
-    db: Database.Database,
+  async create(
+    db: Db,
     id: string,
     type: string,
     metadata?: Record<string, unknown>,
     parentId?: string,
-  ): void {
-    db.prepare(
-      "INSERT INTO jobs (id, type, parent_id, status, metadata) VALUES (?, ?, ?, 'pending', ?)",
-    ).run(id, type, parentId ?? null, metadata ? JSON.stringify(metadata) : null);
+  ): Promise<void> {
+    await ensureReady();
+    await db.query(
+      "INSERT INTO jobs (id, type, parent_id, status, metadata) VALUES ($1, $2, $3, 'pending', $4)",
+      [id, type, parentId ?? null, metadata ? JSON.stringify(metadata) : null],
+    );
   },
 
-  updateStatus(
-    db: Database.Database,
+  async updateStatus(db: Db, id: string, status: string, step?: string): Promise<void> {
+    await ensureReady();
+    await db.query(
+      "UPDATE jobs SET status = $1, step = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3",
+      [status, step ?? null, id],
+    );
+  },
+
+  async complete(db: Db, id: string, result: unknown): Promise<void> {
+    await ensureReady();
+    await db.query(
+      "UPDATE jobs SET status = 'complete', result = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2",
+      [JSON.stringify(result), id],
+    );
+  },
+
+  async fail(db: Db, id: string, error: string): Promise<void> {
+    await ensureReady();
+    await db.query(
+      "UPDATE jobs SET status = 'failed', error = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2",
+      [error, id],
+    );
+  },
+
+  async updateMetadata(
+    db: Db,
     id: string,
-    status: string,
-    step?: string,
-  ): void {
-    db.prepare(
-      "UPDATE jobs SET status = ?, step = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-    ).run(status, step ?? null, id);
+    metadata: Record<string, unknown>,
+  ): Promise<void> {
+    await ensureReady();
+    await db.query(
+      "UPDATE jobs SET metadata = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2",
+      [JSON.stringify(metadata), id],
+    );
   },
 
-  complete(db: Database.Database, id: string, result: unknown): void {
-    db.prepare(
-      "UPDATE jobs SET status = 'complete', result = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-    ).run(JSON.stringify(result), id);
+  async getById(db: Db, id: string): Promise<JobRow | null> {
+    await ensureReady();
+    const r = await db.query<JobRow>("SELECT * FROM jobs WHERE id = $1", [id]);
+    return r.rows[0] ?? null;
   },
 
-  fail(db: Database.Database, id: string, error: string): void {
-    db.prepare(
-      "UPDATE jobs SET status = 'failed', error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-    ).run(error, id);
+  async getByParentId(db: Db, parentId: string): Promise<JobRow[]> {
+    await ensureReady();
+    const r = await db.query<JobRow>(
+      "SELECT * FROM jobs WHERE parent_id = $1 ORDER BY created_at",
+      [parentId],
+    );
+    return r.rows;
   },
 
-  getById(db: Database.Database, id: string): JobRow | null {
-    return (
-      db.prepare("SELECT * FROM jobs WHERE id = ?").get(id) as JobRow | undefined
-    ) ?? null;
+  /** Update heartbeat_at to NOW(). Called periodically by running pipelines. */
+  async heartbeat(db: Db, id: string): Promise<void> {
+    await ensureReady();
+    await db.query(
+      "UPDATE jobs SET heartbeat_at = NOW(), updated_at = CURRENT_TIMESTAMP WHERE id = $1",
+      [id],
+    );
   },
 
-  getByParentId(db: Database.Database, parentId: string): JobRow[] {
-    return db
-      .prepare("SELECT * FROM jobs WHERE parent_id = ? ORDER BY created_at")
-      .all(parentId) as JobRow[];
+  /**
+   * Atomically claim every stale row (no heartbeat in the last `staleAfterSec`
+   * seconds, status pending or running) by bumping its heartbeat. Returns the
+   * pre-claim snapshot so the caller can decide whether to restart or fail it.
+   *
+   * Race-safe across multiple booting instances: only one `UPDATE … RETURNING`
+   * sees each row, because the second instance's heartbeat predicate fails
+   * once the first instance writes NOW().
+   */
+  async claimStale(db: Db, staleAfterSec: number): Promise<JobRow[]> {
+    await ensureReady();
+    const r = await db.query<JobRow>(
+      `UPDATE jobs
+         SET heartbeat_at = NOW(), updated_at = CURRENT_TIMESTAMP
+       WHERE status IN ('pending', 'running')
+         AND (heartbeat_at IS NULL OR heartbeat_at < NOW() - make_interval(secs => $1))
+       RETURNING *`,
+      [staleAfterSec],
+    );
+    return r.rows;
+  },
+
+  /**
+   * Bump restart_count by 1 and return the new value. Caller uses this to
+   * enforce a max-restart cap before re-invoking the pipeline.
+   */
+  async incrementRestart(db: Db, id: string): Promise<number> {
+    await ensureReady();
+    const r = await db.query<{ restart_count: number }>(
+      `UPDATE jobs
+         SET restart_count = restart_count + 1,
+             heartbeat_at = NOW(),
+             updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1
+       RETURNING restart_count`,
+      [id],
+    );
+    return r.rows[0]?.restart_count ?? 0;
   },
 };
 
 // ── Task repo ──
 
 export const taskRepo = {
-  create(
-    db: Database.Database,
+  async create(
+    db: Db,
     id: string,
     jobId: string,
     name: string,
     metadata?: Record<string, unknown>,
-  ): void {
-    db.prepare(
-      "INSERT INTO tasks (id, job_id, name, status, metadata) VALUES (?, ?, ?, 'pending', ?)",
-    ).run(id, jobId, name, metadata ? JSON.stringify(metadata) : null);
+  ): Promise<void> {
+    await ensureReady();
+    await db.query(
+      "INSERT INTO tasks (id, job_id, name, status, metadata) VALUES ($1, $2, $3, 'pending', $4)",
+      [id, jobId, name, metadata ? JSON.stringify(metadata) : null],
+    );
   },
 
-  start(db: Database.Database, id: string): void {
-    db.prepare(
-      "UPDATE tasks SET status = 'running', started_at = datetime('now'), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-    ).run(id);
+  async start(db: Db, id: string): Promise<void> {
+    await ensureReady();
+    await db.query(
+      "UPDATE tasks SET status = 'running', started_at = NOW(), updated_at = CURRENT_TIMESTAMP WHERE id = $1",
+      [id],
+    );
   },
 
-  complete(db: Database.Database, id: string, metadata?: Record<string, unknown>): void {
+  async complete(db: Db, id: string, metadata?: Record<string, unknown>): Promise<void> {
+    await ensureReady();
     if (metadata) {
-      db.prepare(
-        "UPDATE tasks SET status = 'complete', completed_at = datetime('now'), metadata = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-      ).run(JSON.stringify(metadata), id);
+      await db.query(
+        "UPDATE tasks SET status = 'complete', completed_at = NOW(), metadata = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2",
+        [JSON.stringify(metadata), id],
+      );
     } else {
-      db.prepare(
-        "UPDATE tasks SET status = 'complete', completed_at = datetime('now'), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-      ).run(id);
+      await db.query(
+        "UPDATE tasks SET status = 'complete', completed_at = NOW(), updated_at = CURRENT_TIMESTAMP WHERE id = $1",
+        [id],
+      );
     }
   },
 
-  fail(db: Database.Database, id: string, error: string): void {
-    db.prepare(
-      "UPDATE tasks SET status = 'failed', completed_at = datetime('now'), error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-    ).run(error, id);
+  async fail(db: Db, id: string, error: string): Promise<void> {
+    await ensureReady();
+    await db.query(
+      "UPDATE tasks SET status = 'failed', completed_at = NOW(), error = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2",
+      [error, id],
+    );
   },
 
-  getByJobId(db: Database.Database, jobId: string): TaskRow[] {
-    return db
-      .prepare("SELECT * FROM tasks WHERE job_id = ? ORDER BY created_at")
-      .all(jobId) as TaskRow[];
+  async getByJobId(db: Db, jobId: string): Promise<TaskRow[]> {
+    await ensureReady();
+    const r = await db.query<TaskRow>(
+      "SELECT * FROM tasks WHERE job_id = $1 ORDER BY created_at",
+      [jobId],
+    );
+    return r.rows;
   },
 
-  getById(db: Database.Database, id: string): TaskRow | null {
-    return (
-      db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as TaskRow | undefined
-    ) ?? null;
+  async getById(db: Db, id: string): Promise<TaskRow | null> {
+    await ensureReady();
+    const r = await db.query<TaskRow>("SELECT * FROM tasks WHERE id = $1", [id]);
+    return r.rows[0] ?? null;
   },
 
-  countByStatus(
-    db: Database.Database,
-    jobId: string,
-  ): Record<TaskStatus, number> {
-    const rows = db
-      .prepare(
-        "SELECT status, COUNT(*) as count FROM tasks WHERE job_id = ? GROUP BY status",
-      )
-      .all(jobId) as { status: TaskStatus; count: number }[];
-
-    const counts: Record<TaskStatus, number> = { pending: 0, running: 0, complete: 0, failed: 0 };
-    for (const row of rows) {
-      counts[row.status] = row.count;
+  async countByStatus(db: Db, jobId: string): Promise<Record<TaskStatus, number>> {
+    await ensureReady();
+    const r = await db.query<{ status: TaskStatus; count: string }>(
+      "SELECT status, COUNT(*)::text as count FROM tasks WHERE job_id = $1 GROUP BY status",
+      [jobId],
+    );
+    const counts: Record<TaskStatus, number> = {
+      pending: 0,
+      running: 0,
+      complete: 0,
+      failed: 0,
+    };
+    for (const row of r.rows) {
+      counts[row.status] = Number(row.count);
     }
     return counts;
   },

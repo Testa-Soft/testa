@@ -106,7 +106,7 @@ export function createRoadmapRoutes(service: RoadmapService): Hono {
     }
 
     try {
-      const id = service.save(roadmapData);
+      const id = await service.save(roadmapData);
       return c.json({ id });
     } catch (error: unknown) {
       console.error("Save Roadmap Error:", error);
@@ -115,10 +115,10 @@ export function createRoadmapRoutes(service: RoadmapService): Hono {
   });
 
   // Retrieve roadmap (public — no auth)
-  app.get("/api/roadmaps/:id", (c) => {
+  app.get("/api/roadmaps/:id", async (c) => {
     const id = c.req.param("id");
     try {
-      const data = service.getById(id);
+      const data = await service.getById(id);
       if (!data) {
         return c.json({ error: "Roadmap not found." }, 404);
       }

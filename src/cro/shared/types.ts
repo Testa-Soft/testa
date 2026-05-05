@@ -2,6 +2,8 @@
  * CRO domain types — ported verbatim from testa-cro-agent server.ts
  */
 
+import { z } from "zod";
+
 // ── Crawl area stats ──
 
 export interface CrawlAreaStat {
@@ -270,8 +272,45 @@ export type TaskName = (typeof TASK_NAMES)[keyof typeof TASK_NAMES];
 export interface CroConfig {
   readonly geminiApiKey: string;
   readonly apiKeySecret: string;
-  readonly dbPath?: string;
   readonly appUrl?: string;
   readonly anthropicApiKey?: string;
   readonly provider?: CroProvider;
 }
+
+// ── Persisted request shapes (for crash recovery) ──
+//
+// These are the exact bodies stored in jobs.metadata so a fresh process can
+// re-invoke the orchestrator after a crash. Keep these in sync with the
+// audit and roadmap route handlers and AuditOptions / RoadmapGenerationOptions.
+
+export const AuditRequestSchema = z.object({
+  startUrl: z.string(),
+  runId: z.string().optional(),
+  name: z.string().optional(),
+  maxPages: z.number().optional(),
+  objective: z.string().optional(),
+  trafficVolume: z.string().optional(),
+  monthlyTransactions: z.string().optional(),
+  conversionRate: z.string().optional(),
+  testEmail: z.string().optional(),
+  viewportWidth: z.number().optional(),
+  viewportHeight: z.number().optional(),
+  webhookUrl: z.string().optional(),
+  webhookSecret: z.string().optional(),
+  // Populated after the first successful run completes; lets recovery skip
+  // re-running an audit that finished but lost its completion handler.
+  analysisId: z.string().optional(),
+});
+export type AuditRequest = z.infer<typeof AuditRequestSchema>;
+
+export const RoadmapRequestSchema = z.object({
+  auditId: z.string(),
+  analysisId: z.string(),
+  likedSlugs: z.array(z.string()),
+  objective: z.string().optional(),
+  trafficVolume: z.string().optional(),
+  monthlyTransactions: z.string().optional(),
+  webhookUrl: z.string().optional(),
+  webhookSecret: z.string().optional(),
+});
+export type RoadmapRequest = z.infer<typeof RoadmapRequestSchema>;
