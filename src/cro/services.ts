@@ -20,7 +20,7 @@ import { captureSectionScreenshots } from "../workflows/funnel-crawl/browser/cap
 import { prepareForScreenshot } from "../workflows/funnel-crawl/browser/page-utils.js";
 import { urlToSlug, labelToSlug } from "../workflows/funnel-crawl/storage/slug.js";
 
-import { compressForAnalysis } from "./shared/image-compress.js";
+import { compressForAnalysisToTiles } from "./shared/image-compress.js";
 import { VisualAnalyst, type VisualAnalystObservation } from "./agents/visual-analyst.js";
 import { TestSynthesizer } from "./agents/test-synthesizer.js";
 import { generateVariation as generateVariationImage, DEFAULT_VARIATION_MODEL } from "../workflows/variation-generator/gemini.js";
@@ -207,7 +207,7 @@ export class CroServices {
     readonly screenshotBase64: string;
   }): Promise<AnalyzeScreenshotResult> {
     const analyst = new VisualAnalyst(this.gemini);
-    const compressed = await compressForAnalysis(
+    const tiles = await compressForAnalysisToTiles(
       Buffer.from(opts.screenshotBase64, "base64"),
     );
 
@@ -218,7 +218,7 @@ export class CroServices {
         pageType: opts.pageType ?? "landing",
         seq: 1,
       },
-      compressed,
+      tiles,
     );
 
     return { observation };
@@ -243,7 +243,7 @@ export class CroServices {
 
     for (let i = 0; i < opts.pages.length; i++) {
       const page = opts.pages[i]!;
-      const compressed = await compressForAnalysis(
+      const tiles = await compressForAnalysisToTiles(
         Buffer.from(page.screenshotBase64, "base64"),
       );
 
@@ -254,7 +254,7 @@ export class CroServices {
           pageType: page.pageType ?? "landing",
           seq: i + 1,
         },
-        compressed,
+        tiles,
       );
 
       observations.push(observation);

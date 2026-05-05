@@ -8,6 +8,8 @@
  * (shared/recovery.ts) can re-invoke the orchestrator after a crash.
  */
 
+import { promises as fs } from "node:fs";
+import path from "node:path";
 import { Hono } from "hono";
 import type { AuditOrchestrator } from "../orchestrator.js";
 import { analysisRepo, jobRepo, taskRepo, type Db } from "../shared/db.js";
@@ -18,6 +20,7 @@ import {
   type RoadmapRequest,
 } from "../shared/types.js";
 import { startAudit, startRoadmap } from "./runner.js";
+import { VARIATION_ROOT } from "../../workflows/variation-generator/storage/variation-store.js";
 
 export function createAuditRoutes(
   orchestrator: AuditOrchestrator,
@@ -248,6 +251,132 @@ export function createAuditRoutes(
   });
 
   /**
+   * GET /api/audit/:id/debug — One-stop diagnostics for stuck pipelines.
+   *
+   * Returns: job + child jobs + tasks (with heartbeat ages, durations,
+   * and last error), partial-field flags on the analyses row, and a
+   * listing of variation files actually on disk for any roadmap children.
+   * Use this when a pipeline is hung in production — it shows exactly
+   * which task is taking the time and whether the variation files have
+   * landed.
+   */
+  app.get("/api/audit/:id/debug", async (c) => {
+    const id = c.req.param("id");
+    const job = await jobRepo.getById(db, id);
+    if (!job) {
+      return c.json({ error: "Audit not found" }, 404);
+    }
+
+    const now = Date.now();
+    const heartbeatAgeSec = job.heartbeat_at
+      ? Math.round((now - new Date(job.heartbeat_at).getTime()) / 1000)
+      : null;
+
+    const meta = job.metadata ? JSON.parse(job.metadata) : {};
+    const analysisId: string | undefined = meta.analysisId;
+
+    const tasks = await taskRepo.getByJobId(db, id);
+    const children = await jobRepo.getByParentId(db, id);
+
+    let analysesPartial: Record<string, boolean> | null = null;
+    if (analysisId) {
+      const raw = await analysisRepo.getById(db, analysisId);
+      if (raw) {
+        const stored = JSON.parse(raw);
+        analysesPartial = {
+          hasResult: !!stored.result,
+          hasInsights: !!stored.insights,
+          hasCompetitive: !!stored.competitive,
+          hasObservations: Array.isArray(stored.observations) && stored.observations.length > 0,
+          hasSectionIndex: Array.isArray(stored.sectionIndex) && stored.sectionIndex.length > 0,
+          hasCrawlAreaStats: Array.isArray(stored.crawlAreaStats) && stored.crawlAreaStats.length > 0,
+        };
+      }
+    }
+
+    // Variation files on disk (one entry per roadmap child)
+    const variationsByRoadmap: Record<string, { runId: string | null; files: string[]; bytes: number }> = {};
+    for (const child of children) {
+      if (child.type !== "roadmap") continue;
+      const childMeta = child.metadata ? JSON.parse(child.metadata) : {};
+      const result = child.result ? JSON.parse(child.result) : null;
+      const variationRunId: string | null =
+        childMeta.variationRunId ??
+        (result && Array.isArray(result.variations) && result.variations[0]?.variationUrl
+          ? extractRunIdFromUrl(result.variations[0].variationUrl)
+          : null);
+
+      if (!variationRunId) {
+        variationsByRoadmap[child.id] = { runId: null, files: [], bytes: 0 };
+        continue;
+      }
+      try {
+        const dir = path.join(VARIATION_ROOT, variationRunId);
+        const files = await fs.readdir(dir);
+        let totalBytes = 0;
+        for (const f of files) {
+          const stat = await fs.stat(path.join(dir, f)).catch(() => null);
+          if (stat?.isFile()) totalBytes += stat.size;
+        }
+        variationsByRoadmap[child.id] = {
+          runId: variationRunId,
+          files,
+          bytes: totalBytes,
+        };
+      } catch {
+        variationsByRoadmap[child.id] = {
+          runId: variationRunId,
+          files: [],
+          bytes: 0,
+        };
+      }
+    }
+
+    return c.json({
+      job: {
+        id: job.id,
+        type: job.type,
+        status: job.status,
+        step: job.step,
+        error: job.error,
+        heartbeatAt: job.heartbeat_at,
+        heartbeatAgeSec,
+        restartCount: job.restart_count,
+        createdAt: job.created_at,
+        updatedAt: job.updated_at,
+      },
+      tasks: tasks.map((t) => {
+        const startMs = t.started_at ? new Date(t.started_at).getTime() : null;
+        const endMs = t.completed_at ? new Date(t.completed_at).getTime() : null;
+        const durationMs = startMs ? (endMs ?? now) - startMs : null;
+        return {
+          id: t.id,
+          name: t.name,
+          status: t.status,
+          startedAt: t.started_at,
+          completedAt: t.completed_at,
+          durationMs,
+          error: t.error,
+        };
+      }),
+      analyses: analysesPartial,
+      children: children.map((child) => ({
+        id: child.id,
+        type: child.type,
+        status: child.status,
+        step: child.step,
+        error: child.error,
+        heartbeatAt: child.heartbeat_at,
+        heartbeatAgeSec: child.heartbeat_at
+          ? Math.round((now - new Date(child.heartbeat_at).getTime()) / 1000)
+          : null,
+        restartCount: child.restart_count,
+      })),
+      variationsByRoadmap,
+    });
+  });
+
+  /**
    * GET /api/audit/:id/roadmap/:roadmapId — Poll roadmap job status.
    */
   app.get("/api/audit/:id/roadmap/:roadmapId", async (c) => {
@@ -289,4 +418,14 @@ function generateId(): string {
     Math.random().toString(36).substring(2, 15) +
     Math.random().toString(36).substring(2, 15)
   );
+}
+
+/**
+ * Pull the variation runId out of a deterministic variation URL.
+ * Shape: `…/variations/{runId}/{filename}` — return the segment after
+ * the literal `/variations/`. Returns null if the URL doesn't match.
+ */
+function extractRunIdFromUrl(url: string): string | null {
+  const m = /\/variations\/([^/]+)\//.exec(url);
+  return m?.[1] ?? null;
 }

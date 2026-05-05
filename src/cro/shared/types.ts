@@ -297,6 +297,14 @@ export const AuditRequestSchema = z.object({
   viewportHeight: z.number().optional(),
   webhookUrl: z.string().optional(),
   webhookSecret: z.string().optional(),
+  /**
+   * Optional second webhook fired right after the manifest is written, in
+   * the Apify-compatible `crawler-complete` shape (`{ event, screenshots[],
+   * count }`). Lets crobot's existing DownloadScreenshotsJob /
+   * UploadToGoogleDriveJob pipeline consume our screenshots unchanged.
+   * Reuses `webhookSecret` for signing.
+   */
+  screenshotsWebhookUrl: z.string().optional(),
   // Populated after the first successful run completes; lets recovery skip
   // re-running an audit that finished but lost its completion handler.
   analysisId: z.string().optional(),

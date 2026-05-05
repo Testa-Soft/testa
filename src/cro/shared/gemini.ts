@@ -3,6 +3,7 @@
  */
 
 import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
+import { withTimeout } from "../../workflows/funnel-crawl/crawler/async-utils.js";
 
 // ── Client factory ──
 
@@ -12,15 +13,25 @@ export function createGeminiClient(apiKey: string): GoogleGenAI {
 
 // ── Retry wrapper ──
 
+/** Hard wall-clock cap per attempt (Node fetch's silent ~5 min socket timeout
+ *  used to be the only thing stopping a hung Gemini call from blocking us). */
+const DEFAULT_ATTEMPT_TIMEOUT_MS = 5 * 60 * 1000;
+
 export async function withRetry<T>(
   fn: () => Promise<T>,
   maxRetries = 6,
   initialDelay = 3000,
+  timeoutMs = DEFAULT_ATTEMPT_TIMEOUT_MS,
 ): Promise<T> {
   let lastError: unknown;
   for (let i = 0; i < maxRetries; i++) {
+    const attemptStart = Date.now();
     try {
-      return await fn();
+      return await withTimeout(
+        fn(),
+        timeoutMs,
+        `AI call timed out after ${timeoutMs}ms (attempt ${i + 1}/${maxRetries})`,
+      );
     } catch (error: unknown) {
       lastError = error;
       const errorMsg =
@@ -28,7 +39,11 @@ export async function withRetry<T>(
           ? error.message.toLowerCase()
           : JSON.stringify(error).toLowerCase();
 
-      console.error(`>>> AI CALL ATTEMPT ${i + 1} FAILED:`, errorMsg);
+      const elapsed = Date.now() - attemptStart;
+      console.error(
+        `>>> AI CALL ATTEMPT ${i + 1}/${maxRetries} FAILED in ${elapsed}ms:`,
+        errorMsg,
+      );
 
       const status = (error as { status?: number }).status;
       const isTransient =
@@ -41,6 +56,7 @@ export async function withRetry<T>(
         errorMsg.includes("unavailable") ||
         errorMsg.includes("deadline_exceeded") ||
         errorMsg.includes("timeout") ||
+        errorMsg.includes("timed out") ||
         errorMsg.includes("fetch failed");
 
       if (!isTransient || i === maxRetries - 1) {

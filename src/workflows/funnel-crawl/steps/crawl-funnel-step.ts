@@ -119,7 +119,9 @@ export function createCrawlFunnelStep(options?: {
             viewportHeight,
           },
           claude,
-          maxIterations: 80,
+          maxIterations: input.maxIterations,
+          maxDurationMs: input.maxDurationMs,
+          enoughPages: input.enoughPages,
           transcript,
         });
 

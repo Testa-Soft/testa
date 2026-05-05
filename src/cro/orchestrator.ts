@@ -31,7 +31,8 @@ import { writeManifest } from "../workflows/funnel-crawl/storage/manifest-writer
 import type { RawPageRecord, PageRecord, SectionIndexEntry, ClassificationStats, FunnelCrawlOutput } from "../workflows/funnel-crawl/schemas.js";
 import type { CrawlerLogger } from "../workflows/funnel-crawl/types.js";
 
-import { compressForAnalysis } from "./shared/image-compress.js";
+import { compressForAnalysisToTiles } from "./shared/image-compress.js";
+import { pLimit } from "../workflows/funnel-crawl/crawler/async-utils.js";
 import { VisualAnalyst, type VisualAnalystObservation } from "./agents/visual-analyst.js";
 import { TestSynthesizer } from "./agents/test-synthesizer.js";
 import { InsightsAggregator, type InsightsResult } from "./agents/insights-aggregator.js";
@@ -66,6 +67,8 @@ export interface AuditOptions {
   readonly viewportHeight?: number;
   readonly webhookUrl?: string;
   readonly webhookSecret?: string;
+  /** Apify-shaped `crawler-complete` webhook fired after the manifest write. */
+  readonly screenshotsWebhookUrl?: string;
   /** If provided, task records will be created under this job ID. */
   readonly jobId?: string;
 }
@@ -305,6 +308,8 @@ export class AuditOrchestrator {
         },
         claude: this.claude,
         maxIterations: 80,
+        maxDurationMs: 5 * 60 * 1000,
+        enoughPages: 12,
         transcript,
       });
 
@@ -386,6 +391,18 @@ export class AuditOrchestrator {
         `Manifest written: ${manifest.pageCount} pages, ${manifest.sectionCount} sections`,
       );
       this.completeTask(manifestTaskId);
+
+      // Fire Apify-shaped `crawler-complete` webhook so crobot's existing
+      // DownloadScreenshotsJob → UploadToGoogleDriveJob pipeline can pick
+      // up our screenshots unchanged. Best-effort; failure here doesn't
+      // break the audit. Runs in parallel with the rest of the pipeline.
+      if (opts.screenshotsWebhookUrl) {
+        void this.fireCrawlerCompleteWebhook(
+          opts.screenshotsWebhookUrl,
+          opts.webhookSecret,
+          enrichedPages,
+        );
+      }
 
       // Compute crawl area stats from classified pages + observations
       state.crawlAreaStats = computeCrawlAreaStats(enrichedPages, state.observations);
@@ -968,8 +985,12 @@ export class AuditOrchestrator {
         },
       },
       {
+        // Fires once the crawl is done — the visual-retry loop has already
+        // exhausted its budget by the time crawlComplete flips, so any
+        // remaining failedPages are abandoned. Running with the partial
+        // observation set is better than never firing at all.
         name: "insights-aggregator",
-        canStart: (s) => s.crawlComplete && s.failedPages.length === 0,
+        canStart: (s) => s.crawlComplete && s.observations.length > 0,
         repeatable: false,
         fired: false,
         run: (s) => insightsAggregator.aggregate(
@@ -981,8 +1002,12 @@ export class AuditOrchestrator {
         },
       },
       {
+        // Same partial-observation policy as insights-aggregator: never gate
+        // on `failedPages.length === 0` — that left waitForAgent hanging
+        // forever in production when the visual-retry budget exhausted with
+        // some pages still failed.
         name: "test-synthesizer",
-        canStart: (s) => s.crawlComplete && s.failedPages.length === 0,
+        canStart: (s) => s.crawlComplete && s.observations.length > 0,
         repeatable: false,
         fired: false,
         run: (s) => {
@@ -1078,7 +1103,7 @@ export class AuditOrchestrator {
   ): Promise<VisualAnalystObservation | null> {
     try {
       const screenshotBuffer = await fs.readFile(page.fullPageScreenshotAbsolutePath);
-      const compressed = await compressForAnalysis(screenshotBuffer);
+      const tiles = await compressForAnalysisToTiles(screenshotBuffer);
       return await analyst.analyze(
         {
           url: page.url,
@@ -1086,7 +1111,7 @@ export class AuditOrchestrator {
           pageType: page.pageType,
           seq: page.seq,
         },
-        compressed,
+        tiles,
       );
     } catch (err) {
       this.logger.warning(
@@ -1108,7 +1133,7 @@ export class AuditOrchestrator {
   private async retryFailedPagesLoop(state: AuditState): Promise<void> {
     const RETRY_BUDGET_MS = 30 * 60 * 1000; // 30 minutes
     const BACKOFF_MS = 60_000; // 60 seconds between rounds
-    const BATCH_SIZE = 6;
+    const CONCURRENCY = 3;
     const deadline = Date.now() + RETRY_BUDGET_MS;
     let round = 0;
 
@@ -1120,18 +1145,19 @@ export class AuditOrchestrator {
           `(${Math.round(remainingMs / 1000)}s budget left)`,
       );
 
-      // Process failed pages in batches of BATCH_SIZE
+      // Process pages with bounded concurrency. Each call is now per-page
+      // with tiles, so the prior 6-page-per-call batching is gone — that
+      // simplifies prompt labelling (tiles all belong to one page) and
+      // matches the visual-analyst's single-page shape.
       const pagesThisRound = [...state.failedPages];
       const recovered: Set<RawPageRecord> = new Set();
 
-      for (let i = 0; i < pagesThisRound.length; i += BATCH_SIZE) {
-        if (Date.now() >= deadline) break;
-        const batch = pagesThisRound.slice(i, i + BATCH_SIZE);
-        const batchRecovered = await this.retryBatchWithClaude(batch, state);
-        for (const page of batchRecovered) {
-          recovered.add(page);
-        }
-      }
+      const tasks = pagesThisRound.map((page) => async () => {
+        if (Date.now() >= deadline) return;
+        const ok = await this.retryPageWithClaude(page, state);
+        if (ok) recovered.add(page);
+      });
+      await pLimit(CONCURRENCY, tasks);
 
       // Remove recovered pages from failedPages
       if (recovered.size > 0) {
@@ -1171,45 +1197,46 @@ export class AuditOrchestrator {
   }
 
   /**
-   * Retry a batch of failed pages using Claude Haiku vision.
-   * Returns the pages that were successfully analyzed.
+   * Retry one failed page with Claude Haiku vision, tiling tall pages so
+   * the model sees the full content at native width. Returns true on
+   * success (observation pushed to state.observations) and false otherwise.
    */
-  private async retryBatchWithClaude(
-    pages: readonly RawPageRecord[],
+  private async retryPageWithClaude(
+    page: RawPageRecord,
     state: AuditState,
-  ): Promise<RawPageRecord[]> {
-    const imageParts: ImagePart[] = [];
-    const pageInfo: string[] = [];
-    const readablePages: RawPageRecord[] = [];
-
-    for (const page of pages) {
-      try {
-        const buf = await fs.readFile(page.fullPageScreenshotAbsolutePath);
-        const compressed = await compressForAnalysis(buf);
-        imageParts.push({
-          inlineData: {
-            mimeType: "image/jpeg",
-            data: compressed.toString("base64"),
-          },
-        });
-        pageInfo.push(`Page ${page.seq}: "${page.title}" (${page.url}) — ${page.pageType}`);
-        readablePages.push(page);
-      } catch {
-        // Skip pages whose screenshots can't be read
-      }
+  ): Promise<boolean> {
+    let tiles: Buffer[];
+    try {
+      const buf = await fs.readFile(page.fullPageScreenshotAbsolutePath);
+      tiles = await compressForAnalysisToTiles(buf);
+    } catch {
+      this.logger.warning(
+        `[visual-retry] Cannot read screenshot for page ${page.seq} (${page.url})`,
+      );
+      return false;
     }
 
-    if (imageParts.length === 0) {
-      this.logger.warning(`[visual-retry] No readable screenshots in batch — skipping`);
-      return [];
+    if (tiles.length === 0) {
+      return false;
     }
+
+    const imageParts: ImagePart[] = tiles.map((t) => ({
+      inlineData: {
+        mimeType: "image/jpeg",
+        data: t.toString("base64"),
+      },
+    }));
+
+    const manifestSummary = `FUNNEL PAGE:\nPage ${page.seq}: "${page.title}" (${page.url}) — ${page.pageType}`;
+    const tileNote =
+      tiles.length > 1
+        ? `\n\nTILES: The ${tiles.length} images above are top-to-bottom slices of ONE page (each consecutive tile shares ~200 px of overlap with the previous one). Treat them as one continuous page.`
+        : "";
+    const prompt = buildObservationPrompt(manifestSummary, 1) + tileNote;
 
     try {
-      const manifestSummary = `FUNNEL PAGES:\n${pageInfo.join("\n")}`;
-      const prompt = buildObservationPrompt(manifestSummary, imageParts.length);
-
       this.logger.info(
-        `[visual-retry] Sending ${imageParts.length} screenshots to Claude Haiku`,
+        `[visual-retry] Page ${page.seq} (${page.url}) → Claude Haiku, tiles=${tiles.length}`,
       );
 
       const batch = await generateWithClaude<BatchObservation>(this.anthropic, {
@@ -1222,11 +1249,12 @@ export class AuditOrchestrator {
         schemaHint: OBSERVATION_SCHEMA_HINT,
       });
 
-      // Convert batch observations to VisualAnalystObservation[]
+      // Schema returns BatchObservation; with one page it should produce
+      // exactly one entry, but defensively iterate.
       for (const obs of batch.pageObservations) {
         state.observations.push({
-          pageUrl: obs.pageUrl,
-          pageTitle: obs.pageTitle,
+          pageUrl: obs.pageUrl || page.url,
+          pageTitle: obs.pageTitle || page.title,
           issues: obs.issues,
           opportunities: obs.opportunities,
           heuristicNotes: obs.heuristicNotes,
@@ -1235,17 +1263,16 @@ export class AuditOrchestrator {
       }
 
       this.logger.info(
-        `[visual-retry] Claude produced ${batch.pageObservations.length} observations`,
+        `[visual-retry] Page ${page.seq} recovered (${batch.pageObservations.length} observation(s))`,
       );
 
-      // All readable pages in this batch are considered recovered
-      return readablePages;
+      return batch.pageObservations.length > 0;
     } catch (err) {
       this.logger.warning(
-        `[visual-retry] Claude batch failed: ` +
+        `[visual-retry] Page ${page.seq} (${page.url}) failed: ` +
           (err instanceof Error ? err.message : String(err)),
       );
-      return [];
+      return false;
     }
   }
 
@@ -1277,6 +1304,29 @@ export class AuditOrchestrator {
     data[field] = value;
     await analysisRepo.update(this.db, analysisId, JSON.stringify(data));
     this.logger.info(`[bg] ${field} written to DB for ${analysisId}`);
+  }
+
+  /**
+   * Fire crobot's Apify-shaped `crawler-complete` webhook so its existing
+   * DownloadScreenshotsJob → UploadToGoogleDriveJob pipeline picks up our
+   * full-page screenshots unchanged. Each entry carries `screenshot_url`
+   * (the absolute URL crobot will HTTP-fetch) and `page_url` (the original
+   * page URL we crawled, kept for crobot's `meta.screenshots[].page_url`).
+   */
+  private async fireCrawlerCompleteWebhook(
+    webhookUrl: string,
+    webhookSecret: string | undefined,
+    pages: readonly PageRecord[],
+  ): Promise<void> {
+    const screenshots = pages.map((p) => ({
+      screenshot_url: `${this.appUrl}${p.fullPageScreenshot}`,
+      page_url: p.url,
+    }));
+    await this.fireAuditWebhook(webhookUrl, webhookSecret, {
+      event: "crawler-complete",
+      screenshots,
+      count: screenshots.length,
+    });
   }
 
   private async fireAuditWebhook(

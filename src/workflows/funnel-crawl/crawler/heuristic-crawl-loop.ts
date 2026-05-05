@@ -50,6 +50,13 @@ const QUIZ_PRUNE_MIN = 5;
 /** How many of the most recent quiz pages to always preserve during pruning. */
 const QUIZ_KEEP_LAST = 2;
 
+/**
+ * Consecutive stuck branch-pops (no capture in between) before we
+ * declare "running in circles" and end the crawl. Counts only stuck
+ * pops — terminal-triggered pops are good signal and never increment.
+ */
+const MAX_STUCK_POPS_IN_A_ROW = 2;
+
 export interface HeuristicCrawlOptions {
   readonly page: Page;
   readonly store: ScreenshotStore;
@@ -62,6 +69,19 @@ export interface HeuristicCrawlOptions {
   };
   readonly claude?: ClaudeClient;
   readonly maxIterations?: number;
+  /**
+   * Hard wall-clock budget. When exceeded, the loop exits gracefully
+   * and the caller receives whatever pages were captured. Undefined
+   * means no time bound — preserves legacy behavior.
+   */
+  readonly maxDurationMs?: number;
+  /**
+   * Early-exit page count. When `session.getPages().length` reaches
+   * `min(enoughPages, session.maxPages)`, the loop exits even if other
+   * budgets remain. Undefined means no early-exit — preserves legacy
+   * behavior of filling the page budget.
+   */
+  readonly enoughPages?: number;
   readonly transcript?: TranscriptCollector;
 }
 
@@ -94,13 +114,22 @@ export async function runHeuristicCrawl(
     config,
     claude,
     maxIterations = 80,
+    maxDurationMs,
+    enoughPages,
   } = opts;
+
+  const loopStartedAt = Date.now();
+  const enoughPagesEffective =
+    enoughPages !== undefined
+      ? Math.min(enoughPages, session.maxPages)
+      : undefined;
 
   let iteration = 0;
   let consecutiveStuck = 0;
   let llmCallCount = 0;
   let agentCallCount = 0;
   let lastCaptureIteration = 0;
+  let stuckPopsInARow = 0;
   let quizRunLength = 0;
   const failedActions: string[] = [];
 
@@ -133,6 +162,32 @@ export async function runHeuristicCrawl(
   while (iteration < maxIterations) {
     iteration++;
 
+    // Wall-clock budget — exit gracefully with whatever was captured.
+    // Defends against slow funnels (disabled buttons, iframe traps,
+    // multi-step third-party signups) by bounding total time.
+    if (
+      maxDurationMs !== undefined &&
+      Date.now() - loopStartedAt > maxDurationMs
+    ) {
+      logger.info(
+        `Wall-clock budget reached (${maxDurationMs}ms) — ending crawl with ${session.getPages().length} pages captured`,
+      );
+      break;
+    }
+
+    // "Good enough" early-exit — once we have a useful funnel sample,
+    // stop chasing alternate branches that yield diminishing returns.
+    // Capped at session.maxPages so this never reduces a small budget.
+    if (
+      enoughPagesEffective !== undefined &&
+      session.getPages().length >= enoughPagesEffective
+    ) {
+      logger.info(
+        `Captured ${session.getPages().length} pages (≥ enoughPages=${enoughPagesEffective}) — ending crawl early`,
+      );
+      break;
+    }
+
     if (session.hasReachedPageCap()) {
       // ─── LAYER 2: BUDGET RECOVERY PRUNING ───
       // If page cap is hit but no terminals found, prune redundant quiz
@@ -164,6 +219,13 @@ export async function runHeuristicCrawl(
       );
       if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
         logger.info("No more branches — ending crawl");
+        break;
+      }
+      stuckPopsInARow++;
+      if (stuckPopsInARow >= MAX_STUCK_POPS_IN_A_ROW) {
+        logger.info(
+          `Running in circles — ${stuckPopsInARow} stuck branch pops without progress, ending crawl with ${session.getPages().length} pages`,
+        );
         break;
       }
       lastCaptureIteration = iteration;
@@ -208,6 +270,13 @@ export async function runHeuristicCrawl(
         terminalUrls.add(url); // Prevent future visits via terminal fast-path + branch skip
         logger.info(`[iter ${iteration}] URL visited ${visitCount} times with same content — marking saturated`);
         if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
+          break;
+        }
+        stuckPopsInARow++;
+        if (stuckPopsInARow >= MAX_STUCK_POPS_IN_A_ROW) {
+          logger.info(
+            `Running in circles — ${stuckPopsInARow} stuck branch pops without progress, ending crawl with ${session.getPages().length} pages`,
+          );
           break;
         }
         consecutiveStuck = 0;
@@ -525,6 +594,13 @@ export async function runHeuristicCrawl(
 
     if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
       logger.info("No more branches — ending crawl");
+      break;
+    }
+    stuckPopsInARow++;
+    if (stuckPopsInARow >= MAX_STUCK_POPS_IN_A_ROW) {
+      logger.info(
+        `Running in circles — ${stuckPopsInARow} stuck branch pops without progress, ending crawl with ${session.getPages().length} pages`,
+      );
       break;
     }
     // Branch navigation succeeded — reset counters

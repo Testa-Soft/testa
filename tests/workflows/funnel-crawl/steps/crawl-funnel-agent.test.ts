@@ -204,7 +204,13 @@ describe("createCrawlFunnelStep (heuristic hybrid)", () => {
     const claude = makeFakeClaude();
     const step = createCrawlFunnelStep({ claude });
     await step.execute(
-      { startUrl: "https://example.com", waitAfterClick: 2000 },
+      {
+        startUrl: "https://example.com",
+        waitAfterClick: 2000,
+        maxIterations: 80,
+        maxDurationMs: 300_000,
+        enoughPages: 12,
+      },
       makeContext(),
     );
 
@@ -220,6 +226,8 @@ describe("createCrawlFunnelStep (heuristic hybrid)", () => {
     expect(opts.config.viewportWidth).toBe(1440);
     expect(opts.config.viewportHeight).toBe(1080);
     expect(opts.maxIterations).toBe(80);
+    expect(opts.maxDurationMs).toBe(300_000);
+    expect(opts.enoughPages).toBe(12);
   });
 
   it("uses input.runId over context.runId when provided", async () => {

@@ -1,8 +1,10 @@
 import { GoogleGenAI } from "@google/genai";
+import { callWithRetry } from "../../cro/shared/call-with-retry.js";
 
 export const DEFAULT_VARIATION_MODEL = "gemini-3.1-flash-image-preview";
 
 const MAX_ATTEMPTS = 3;
+const TIMEOUT_MS = 5 * 60 * 1000;
 
 /** Retry config — exported with setter for test override. */
 const retryConfig = { baseDelayMs: 2_000 };
@@ -15,9 +17,31 @@ export interface VariationResult {
   readonly imageBase64: string;
 }
 
+/** Retry only on transient Gemini errors — 503, 429, UNAVAILABLE, network. */
+function isVariationRetryable(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes("503") ||
+    msg.includes("429") ||
+    msg.includes("UNAVAILABLE") ||
+    msg.includes("fetch failed") ||
+    /timed out/i.test(msg)
+  );
+}
+
+const consoleLogger = {
+  info: (m: string) => console.log(m),
+  warning: (m: string) => console.warn(m),
+  error: (m: string) => console.error(m),
+};
+
 /**
  * Generate a single A/B test variation image via Gemini.
- * Retries up to 3 times on 503/429 with exponential backoff (2s → 4s → 8s).
+ *
+ * Wrapped in `callWithRetry` so each attempt has a hard 5-minute wall-clock
+ * budget (Node fetch's default ~5min socket timeout was previously the only
+ * thing stopping a hung connection from blocking the pipeline forever).
+ * Retries up to 3 times on 503 / 429 / UNAVAILABLE / fetch-failed / timeout.
  */
 export async function generateVariation(
   client: GoogleGenAI,
@@ -27,10 +51,14 @@ export async function generateVariation(
   hypothesis: string,
   businessContext?: string,
 ): Promise<VariationResult> {
-  let attempts = 0;
+  // Backoffs derived from retryConfig.baseDelayMs so tests can zero them.
+  const backoffMs = [
+    retryConfig.baseDelayMs,
+    retryConfig.baseDelayMs * 2,
+  ];
 
-  while (true) {
-    try {
+  return callWithRetry(
+    async () => {
       const contextPreamble = businessContext
         ? `You are redesigning a section of a website for: ${businessContext}\n\n`
         : "";
@@ -59,22 +87,16 @@ export async function generateVariation(
       throw new Error(
         `Gemini returned no image for hypothesis: "${hypothesis}"`,
       );
-    } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : String(err);
-      const isRetryable =
-        msg.includes("503") ||
-        msg.includes("429") ||
-        msg.includes("UNAVAILABLE");
-
-      attempts++;
-      if (isRetryable && attempts < MAX_ATTEMPTS) {
-        await delay(retryConfig.baseDelayMs * Math.pow(2, attempts - 1));
-        continue;
-      }
-      throw err;
-    }
-  }
+    },
+    {
+      label: `gemini-variation:${hypothesis.slice(0, 40)}`,
+      timeoutMs: TIMEOUT_MS,
+      maxAttempts: MAX_ATTEMPTS,
+      backoffMs,
+      isRetryable: isVariationRetryable,
+      logger: consoleLogger,
+    },
+  );
 }
 
 /**
@@ -95,6 +117,3 @@ export async function generateBatch(
   return results;
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}

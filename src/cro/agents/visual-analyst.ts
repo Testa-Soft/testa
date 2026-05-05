@@ -105,19 +105,34 @@ export class VisualAnalyst {
    * Analyze a single page screenshot with funnel context from prior pages.
    *
    * @param page - Page metadata (url, title, pageType, seq)
-   * @param compressedScreenshot - JPEG buffer (already compressed via compressForAnalysis)
+   * @param tiles - One or more JPEG buffers; multi-tile pages must come
+   *   from `compressForAnalysisToTiles` and are top-to-bottom slices of a
+   *   single tall page. The model is told this in the prompt header.
    */
   async analyze(
     page: VisualAnalystPageInput,
-    compressedScreenshot: Buffer,
+    tiles: readonly Buffer[],
   ): Promise<VisualAnalystObservation> {
+    if (tiles.length === 0) {
+      throw new Error("visual-analyst: tiles array must not be empty");
+    }
+
     const memoryContext = this.buildMemoryContext();
-    const prompt = this.buildPrompt(page, memoryContext);
-    const imageBase64 = compressedScreenshot.toString("base64");
+    const prompt = this.buildPrompt(page, memoryContext, tiles.length);
+
+    // Build the parts array: tiles in order, then the prompt text. The
+    // prompt's "TILES" header tells the model the images are slices of
+    // one page when there are multiple.
+    const imageParts = tiles.map((buf) => ({
+      inlineData: {
+        mimeType: "image/jpeg" as const,
+        data: buf.toString("base64"),
+      },
+    }));
 
     console.log(
       `[CRO:visual-analyst] Analyzing page ${page.seq}: "${page.title}" (${page.url}), ` +
-        `prior context: ${this.analyzedPages.length} pages`,
+        `tiles=${tiles.length}, prior context: ${this.analyzedPages.length} pages`,
     );
     const start = Date.now();
 
@@ -130,12 +145,7 @@ export class VisualAnalyst {
             contents: [
               {
                 parts: [
-                  {
-                    inlineData: {
-                      mimeType: "image/jpeg",
-                      data: imageBase64,
-                    },
-                  },
+                  ...imageParts,
                   { text: prompt },
                 ],
               },
@@ -198,8 +208,14 @@ export class VisualAnalyst {
   private buildPrompt(
     page: VisualAnalystPageInput,
     memoryContext: string,
+    tileCount: number,
   ): string {
-    return `Analyze this page screenshot for CRO issues and opportunities.
+    const tileHeader =
+      tileCount > 1
+        ? `TILES: This page is too tall to fit in a single image. The ${tileCount} images above are top-to-bottom slices of one continuous page (each consecutive tile shares ~200 px of overlap with the previous one). Treat them as ONE page, not ${tileCount} separate pages.\n\n`
+        : "";
+
+    return `${tileHeader}Analyze this page screenshot for CRO issues and opportunities.
 
 PAGE INFO:
 - URL: ${page.url}

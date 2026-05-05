@@ -13,9 +13,23 @@ import type { GoogleGenAI } from "@google/genai";
 import type { z } from "zod";
 import { extractJson } from "../../ai/claude-client.js";
 import { withRetry } from "./gemini.js";
+import { callWithRetry } from "./call-with-retry.js";
 import { withLlmCall } from "../../observability/llm-instrument.js";
 import { MODELS } from "../../config.js";
 import type { ImagePart } from "./types.js";
+
+/** Hard cap per Anthropic call. Anthropic has no native AbortSignal support
+ *  on `messages.create`, so a wrapper is the only thing standing between us
+ *  and an indefinitely-hung pipeline. */
+const CLAUDE_TIMEOUT_MS = 5 * 60 * 1000;
+const CLAUDE_MAX_ATTEMPTS = 3;
+const CLAUDE_BACKOFF_MS = [10_000, 30_000];
+
+const claudeLogger = {
+  info: (m: string) => console.log(m),
+  warning: (m: string) => console.warn(m),
+  error: (m: string) => console.error(m),
+};
 
 const DEFAULT_CRO_MODEL = MODELS.claudeSonnet;
 const DEFAULT_GEMINI_MODEL = MODELS.geminiFlash;
@@ -159,15 +173,25 @@ export async function generateWithClaude<T>(
   console.log(`[CRO:claude] Step 1: Primary API request...`);
   const apiStart = Date.now();
 
-  const response = await withLlmCall(
-    { provider: "claude", model, op: "cro.generate" },
+  const response = await callWithRetry(
     () =>
-      client.messages.create({
-        model,
-        max_tokens: opts.maxTokens,
-        system: opts.system,
-        messages: [{ role: "user", content: userContent }],
-      }),
+      withLlmCall(
+        { provider: "claude", model, op: "cro.generate" },
+        () =>
+          client.messages.create({
+            model,
+            max_tokens: opts.maxTokens,
+            system: opts.system,
+            messages: [{ role: "user", content: userContent }],
+          }),
+      ),
+    {
+      label: `claude:${model}:cro.generate`,
+      timeoutMs: CLAUDE_TIMEOUT_MS,
+      maxAttempts: CLAUDE_MAX_ATTEMPTS,
+      backoffMs: CLAUDE_BACKOFF_MS,
+      logger: claudeLogger,
+    },
   );
 
   const apiMs = Date.now() - apiStart;
@@ -211,17 +235,19 @@ export async function generateWithClaude<T>(
     const repairStart = Date.now();
 
     try {
-      const repairResponse = await withLlmCall(
-        { provider: "claude", model, op: "cro.repair" },
+      const repairResponse = await callWithRetry(
         () =>
-          client.messages.create({
-            model,
-            max_tokens: Math.max(opts.maxTokens, 8192),
-            system: "You are a JSON repair assistant. Fix the JSON to match the required schema exactly. Return ONLY valid JSON.",
-            messages: [
-              {
-                role: "user",
-                content: `The following JSON response has validation errors. Fix it to match the required schema.
+          withLlmCall(
+            { provider: "claude", model, op: "cro.repair" },
+            () =>
+              client.messages.create({
+                model,
+                max_tokens: Math.max(opts.maxTokens, 8192),
+                system: "You are a JSON repair assistant. Fix the JSON to match the required schema exactly. Return ONLY valid JSON.",
+                messages: [
+                  {
+                    role: "user",
+                    content: `The following JSON response has validation errors. Fix it to match the required schema.
 
 VALIDATION ERRORS:
 ${primaryResult.error}
@@ -233,9 +259,17 @@ BROKEN JSON:
 ${primaryResult.rawJson ?? responseText}
 
 Return ONLY the fixed JSON. No explanation, no markdown, no code blocks.`,
-              },
-            ],
-          }),
+                  },
+                ],
+              }),
+          ),
+        {
+          label: `claude:${model}:cro.repair`,
+          timeoutMs: CLAUDE_TIMEOUT_MS,
+          maxAttempts: CLAUDE_MAX_ATTEMPTS,
+          backoffMs: CLAUDE_BACKOFF_MS,
+          logger: claudeLogger,
+        },
       );
 
       const repairMs = Date.now() - repairStart;

@@ -115,6 +115,9 @@ export class BackgroundTaskManager {
     };
 
     this.tasks.set(id, state);
+    this.logger.info(
+      `[bg-tasks] enqueued ${opts.agentName} (id=${id}, analysisId=${opts.analysisId}, maxRetries=${state.maxRetries})`,
+    );
     this.run(state, opts.fn, opts.onComplete);
     return id;
   }
@@ -153,8 +156,11 @@ export class BackgroundTaskManager {
   }
 
   /**
-   * Wait for a specific agent to settle (done or failed).
-   * Resolves when the agent's task completes or rejects if not found.
+   * Wait for a specific agent to settle (done or failed). Throws if the
+   * agent was never enqueued — a previous version logged a warning and
+   * silently returned, which masked a real bug where a trigger
+   * precondition kept an agent from ever firing while the orchestrator
+   * still awaited it.
    */
   async waitForAgent(analysisId: string, agentName: string): Promise<void> {
     for (const task of this.tasks.values()) {
@@ -163,9 +169,9 @@ export class BackgroundTaskManager {
         return;
       }
     }
-    // Agent not enqueued yet — should not happen in normal flow
-    this.logger.warning(
-      `waitForAgent: no task found for ${agentName} in ${analysisId}`,
+    throw new Error(
+      `waitForAgent: no task enqueued for ${agentName} in ${analysisId} — ` +
+        `the trigger precondition likely never matched`,
     );
   }
 
@@ -188,14 +194,20 @@ export class BackgroundTaskManager {
     onComplete: (result: T) => void | Promise<void>,
   ): Promise<void> {
     while (true) {
+      const attemptStart = Date.now();
       try {
         this.logger.info(
           `[${state.agentName}] attempt ${state.retryCount + 1}/${state.maxRetries + 1}`,
         );
         const result = await fn();
+        const elapsed = Date.now() - attemptStart;
+        const totalMs = state.startedAt ? Date.now() - state.startedAt.getTime() : elapsed;
         state.status = "done";
         state.completedAt = new Date();
-        this.logger.info(`[${state.agentName}] completed`);
+        this.logger.info(
+          `[${state.agentName}] settled → done in ${totalMs}ms ` +
+            `(attempt ${state.retryCount + 1}/${state.maxRetries + 1}, this attempt ${elapsed}ms)`,
+        );
         this.completeDbTask(state);
 
         try {
@@ -222,11 +234,13 @@ export class BackgroundTaskManager {
           );
           await new Promise((r) => setTimeout(r, delay + jitter));
         } else {
+          const totalMs = state.startedAt ? Date.now() - state.startedAt.getTime() : 0;
           state.status = "failed";
           state.completedAt = new Date();
           state.error = msg;
           this.logger.error(
-            `[${state.agentName}] permanently failed after ${state.maxRetries + 1} attempts: ${msg}`,
+            `[${state.agentName}] settled → failed after ${totalMs}ms, ` +
+              `${state.maxRetries + 1} attempts: ${msg}`,
           );
           this.failDbTask(state, msg);
           state.resolve(); // resolve (not reject) so waitForAgent doesn't throw
