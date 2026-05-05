@@ -146,7 +146,7 @@ export function normalizeAnalysisResponse(parsed: Record<string, unknown>): Reco
 
 export const ANALYSIS_SCHEMA_HINT = `{
   "id": "string (unique identifier)",
-  "overallAssessment": "string (concise co-founder style assessment)",
+  "overallAssessment": "string. Plain text with EXACTLY 4 parts separated by \\n\\n. PART 1: one-sentence headline verdict (< 25 words, contains a clear positive/negative signal word). PART 2: short intro label ending with a colon, immediately followed by (1) (2) (3)... numbered findings (3–6 items, lowercase after each number, comma-separated, final item ends with a period). PART 3: 1–2 diagnosis sentences interpreting the combined effect of the findings. PART 4: 1–2 priority-action sentences starting with \\"Fixing\\", \\"Addressing\\", or \\"Prioritizing\\". 150–250 words total. Never use markdown, headers, or bullet characters — use exactly the (1) numbering style.",
   "testIdeas": [
     {
       "id": "string (unique identifier)",

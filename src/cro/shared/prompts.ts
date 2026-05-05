@@ -182,7 +182,7 @@ export function buildSynthesisPrompt(
       : "";
 
   return `You have detailed page-by-page CRO observations from a full funnel analysis below.
-Use these observations to generate a concise assessment, exactly 5 high-impact A/B test ideas, and 0-3 critical fixes.
+Use these observations to generate the \`overallAssessment\`, exactly 5 high-impact A/B test ideas, and 0-3 critical fixes.
 
 PAGE OBSERVATIONS (${allObservations.length} pages analyzed):
 ${observationsSummary}${patternsSection}${quickWinsSection}
@@ -190,7 +190,55 @@ ${observationsSummary}${patternsSection}${quickWinsSection}
 BUSINESS CONTEXT:
 ${businessContext}
 
-Generate your analysis based on ALL the observations above. Prioritize test ideas that:
+═══════════════════════════════════════════════════════════════════════
+\`overallAssessment\` — REQUIRED 4-PART STRUCTURE (plain text string)
+═══════════════════════════════════════════════════════════════════════
+
+The \`overallAssessment\` field must always follow this EXACT structure, in this exact order, separated by blank lines (\\n\\n):
+
+PART 1 — HEADLINE VERDICT
+One punchy sentence summarizing the overall state of the funnel.
+- Self-contained, opinionated, under 25 words
+- Must contain a clear positive or negative signal word (e.g. "strong", "hemorrhaging", "sharp", "losing", "broken", "high-converting")
+- This becomes the bold headline on the frontend
+
+PART 2 — INTRO LABEL + NUMBERED LIST
+A short intro label ending with a colon, immediately followed by 3–6 findings as a numbered list using EXACTLY this format:
+  [Intro label]: (1) finding one, (2) finding two, (3) finding three.
+- The intro label must be short and end with \`:\` — examples: "The biggest revenue killers:", "The core conversion blockers:", "The primary growth opportunities:", "The highest-impact issues:"
+- Use \`(1)\`, \`(2)\`, \`(3)\` numbering — NEVER \`1.\`, \`-\`, \`•\`, or any other bullet style
+- Always lowercase letter immediately after the number
+- Always comma-separated between items
+- Final item ends with a period, NOT a comma
+- Each item is a concise noun phrase or short clause — NOT a full sentence
+- Aim for 3–6 items; never exceed 6
+
+PART 3 — DIAGNOSIS
+1–2 sentences interpreting what the pattern of issues means at a higher level. The "so what" — not a repetition of the list, but an interpretation of their combined effect.
+
+PART 4 — PRIORITY ACTIONS
+1–2 sentences naming the 2–3 highest-ROI fixes. Must START with one of: "Fixing", "Addressing", or "Prioritizing". This becomes a "Priority Actions" callout block on the frontend.
+
+EXAMPLE OUTPUT (mirror the cadence, not the words):
+
+This funnel has strong conversion potential but is hemorrhaging trust and clarity at every step.
+
+The biggest revenue killers: (1) generic hero copy that doesn't speak to the target segment, (2) no social proof above the fold, (3) checkout form with 8 unnecessary fields, (4) missing urgency signals near the add-to-cart button.
+
+The funnel is technically functional but trust erosion and clarity gaps are likely causing 30–40% abandonment at the offer page.
+
+Fixing the email capture messaging, cleaning up the checkout dummy data, and re-engineering the pricing/discount presentation are the highest-ROI moves. Addressing the missing social proof above the fold compounds those wins by reducing top-of-funnel skepticism before users ever reach the offer.
+
+HARD RULES:
+- Always exactly 4 parts in this order — headline, numbered list, diagnosis, priority actions
+- Never use markdown, headers, or extra line breaks inside the string — only \`\\n\\n\` between the 4 parts
+- Total length: 150–250 words (not shorter, not longer)
+- Headline always first; Priority Actions always last
+- The \`overallAssessment\` is a plain text STRING in the JSON response — do not split it into multiple JSON fields
+
+═══════════════════════════════════════════════════════════════════════
+
+For the test ideas, prioritize:
 1. Address the most impactful cross-page patterns
 2. Target the biggest friction/trust/clarity gaps
 3. Incorporate quick wins where they align with high-impact tests
