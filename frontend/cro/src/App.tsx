@@ -176,7 +176,9 @@ async function pollUntil<T>(
   return new Promise((resolve, reject) => {
     const tick = async () => {
       try {
-        const res = await fetch(url);
+        const res = await fetch(url, {
+          headers: { 'X-API-Key': 'cro-secret-123' },
+        });
         if (!res.ok) {
           clearInterval(handle);
           reject(new Error(`Poll failed (${res.status})`));
@@ -408,7 +410,10 @@ export default function App() {
       setCrawlStep('crawling');
       const auditRes = await fetch('/api/audit', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-API-Key': 'cro-secret-123',
+        },
         body: JSON.stringify({
           startUrl: crawlUrl,
           maxPages: 10,
@@ -631,7 +636,10 @@ export default function App() {
 
         const startRes = await fetch(`/api/audit/${auditId}/roadmap`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'X-API-Key': 'cro-secret-123',
+          },
           body: JSON.stringify({
             likedSlugs,
             objective,
