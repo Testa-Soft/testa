@@ -4,6 +4,7 @@
 
 import { Hono } from "hono";
 import type { FeedbackService } from "./service.js";
+import { serverError } from "../../api/middleware/error-handler.js";
 
 export function createFeedbackRoutes(service: FeedbackService): Hono {
   const app = new Hono();
@@ -19,8 +20,7 @@ export function createFeedbackRoutes(service: FeedbackService): Hono {
       await service.submit(testName, hypothesis, vote);
       return c.json({ success: true });
     } catch (error: unknown) {
-      console.error("Feedback Error:", error);
-      return c.json({ error: "Failed to save feedback." }, 500);
+      return serverError(c, error);
     }
   });
 
@@ -29,8 +29,7 @@ export function createFeedbackRoutes(service: FeedbackService): Hono {
       const rows = await service.listAll();
       return c.json(rows);
     } catch (error: unknown) {
-      console.error("Feedback Retrieval Error:", error);
-      return c.json({ error: "Failed to retrieve feedback." }, 500);
+      return serverError(c, error);
     }
   });
 

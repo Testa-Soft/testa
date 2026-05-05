@@ -5,6 +5,7 @@
 import { Hono } from "hono";
 import type { IterateService } from "./service.js";
 import type { ImagePart } from "../shared/types.js";
+import { serverError } from "../../api/middleware/error-handler.js";
 
 export function createIterateRoutes(service: IterateService): Hono {
   const app = new Hono();
@@ -27,12 +28,7 @@ export function createIterateRoutes(service: IterateService): Hono {
       const result = await service.iterate(originalIdea, imageParts);
       return c.json(result);
     } catch (error: unknown) {
-      console.error("API Iteration Error:", error);
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Internal server error during iteration.";
-      return c.json({ error: message }, 500);
+      return serverError(c, error);
     }
   });
 

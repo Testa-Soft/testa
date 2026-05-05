@@ -15,6 +15,10 @@ import { screenshotRoutes } from "./routes/screenshots.js";
 import { createSectionsRoutes } from "./routes/sections.js";
 import { variationRoutes } from "./routes/variations.js";
 import { uiRoutes } from "./routes/ui.js";
+import {
+  getCapturedError,
+  serverError,
+} from "./middleware/error-handler.js";
 
 export interface ServerDeps {
   readonly registry: WorkflowRegistry;
@@ -51,8 +55,18 @@ export function createApp(deps: ServerDeps): Hono {
 
       const queryObj = c.req.query();
       const hasQuery = queryObj && Object.keys(queryObj).length > 0;
+      // Routes that catch and return 500 stash the error on the context via
+      // `serverError`/`handleApiError`. Pull it back out so HTTP_REQUEST_FAILED
+      // always carries the underlying message + stack — not just status=500.
+      const captured = errored ?? getCapturedError(c);
+      const errMsg =
+        captured instanceof Error ? captured.message : captured ? String(captured) : undefined;
+      const errStack =
+        captured instanceof Error && captured.stack
+          ? captured.stack.split("\n").slice(0, 6).join("\n")
+          : undefined;
       const fields = {
-        event: errored || status >= 500 ? "HTTP_REQUEST_FAILED" : "HTTP_REQUEST_COMPLETED",
+        event: captured || status >= 500 ? "HTTP_REQUEST_FAILED" : "HTTP_REQUEST_COMPLETED",
         requestId,
         method,
         path,
@@ -64,7 +78,8 @@ export function createApp(deps: ServerDeps): Hono {
         ...((c.req.header("fly-client-ip") ?? c.req.header("x-forwarded-for"))
           ? { ip: c.req.header("fly-client-ip") ?? c.req.header("x-forwarded-for") }
           : {}),
-        ...(errored ? { err: errored instanceof Error ? errored.message : String(errored) } : {}),
+        ...(errMsg ? { err: errMsg } : {}),
+        ...(errStack ? { stack: errStack } : {}),
       };
 
       if (errored || status >= 500) {
@@ -106,6 +121,11 @@ export function createApp(deps: ServerDeps): Hono {
 
   // Static UI files — must be last so API routes take priority
   app.route("/", uiRoutes);
+
+  // Safety-net error handler — anything that escapes a route's try/catch
+  // ends up here. Captures the error so the HTTP middleware logs it, then
+  // returns a structured 500 with the requestId so callers can correlate.
+  app.onError((err, c) => serverError(c, err));
 
   return app;
 }

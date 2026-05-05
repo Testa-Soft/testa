@@ -5,6 +5,7 @@
 import { Hono } from "hono";
 import type { AnalysisService } from "./service.js";
 import type { ImagePart } from "../shared/types.js";
+import { serverError } from "../../api/middleware/error-handler.js";
 
 export function createAnalysisRoutes(service: AnalysisService): Hono {
   const app = new Hono();
@@ -51,9 +52,7 @@ export function createAnalysisRoutes(service: AnalysisService): Hono {
 
       return c.json(result);
     } catch (error: unknown) {
-      console.error("API Analysis Error:", error);
-      const message = error instanceof Error ? error.message : "Internal server error during analysis.";
-      return c.json({ error: message }, 500);
+      return serverError(c, error);
     }
   });
 
@@ -77,9 +76,7 @@ export function createAnalysisRoutes(service: AnalysisService): Hono {
       });
       return c.json(result);
     } catch (error: unknown) {
-      console.error("API Analysis (URLs) Error:", error);
-      const message = error instanceof Error ? error.message : "Internal server error during URL analysis.";
-      return c.json({ error: message }, 500);
+      return serverError(c, error);
     }
   });
 
@@ -93,8 +90,7 @@ export function createAnalysisRoutes(service: AnalysisService): Hono {
       }
       return c.json(result);
     } catch (error: unknown) {
-      console.error("Get Analysis Error:", error);
-      return c.json({ error: "Failed to retrieve analysis." }, 500);
+      return serverError(c, error);
     }
   });
 

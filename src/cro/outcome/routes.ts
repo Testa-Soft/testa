@@ -5,6 +5,7 @@
 import { Hono } from "hono";
 import type { OutcomeService } from "./service.js";
 import type { ImagePart } from "../shared/types.js";
+import { serverError } from "../../api/middleware/error-handler.js";
 
 export function createOutcomeRoutes(service: OutcomeService): Hono {
   const app = new Hono();
@@ -27,12 +28,7 @@ export function createOutcomeRoutes(service: OutcomeService): Hono {
       const result = await service.analyze(idea, outcome, imageParts);
       return c.json(result);
     } catch (error: unknown) {
-      console.error("Outcome Analysis Error:", error);
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Internal server error.";
-      return c.json({ error: message }, 500);
+      return serverError(c, error);
     }
   });
 

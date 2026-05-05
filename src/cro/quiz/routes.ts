@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import type { AnalysisService } from "../analysis/service.js";
 import type { RoadmapService } from "../roadmap/service.js";
 import type { ImagePart } from "../shared/types.js";
+import { serverError, captureError } from "../../api/middleware/error-handler.js";
 
 export function createQuizRoutes(
   analysisService: AnalysisService,
@@ -40,10 +41,7 @@ export function createQuizRoutes(
 
       return c.json(result);
     } catch (error: unknown) {
-      console.error("Quiz Analyze Error:", error);
-      const message =
-        error instanceof Error ? error.message : "Internal server error.";
-      return c.json({ error: message }, 500);
+      return serverError(c, error);
     }
   });
 
@@ -77,11 +75,17 @@ export function createQuizRoutes(
 
       return c.json(result);
     } catch (err: unknown) {
-      console.error("Quiz Roadmap Error:", err);
-      const statusCode = (err as { statusCode?: number }).statusCode ?? 500;
-      const message =
-        err instanceof Error ? err.message : "Failed to generate roadmap";
-      return c.json({ error: message }, statusCode as 400);
+      const statusCode = (err as { statusCode?: number }).statusCode;
+      if (statusCode && statusCode !== 500) {
+        captureError(c, err);
+        const message =
+          err instanceof Error ? err.message : "Failed to generate roadmap";
+        return c.json(
+          { error: message, requestId: c.req.header("x-request-id") ?? "unknown" },
+          statusCode as 400,
+        );
+      }
+      return serverError(c, err);
     }
   });
 

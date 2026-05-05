@@ -7,6 +7,7 @@
 
 import { Hono } from "hono";
 import type { CroServices } from "../services.js";
+import { serverError } from "../../api/middleware/error-handler.js";
 
 export function createCroServiceRoutes(services: CroServices): Hono {
   const app = new Hono();
@@ -37,9 +38,7 @@ export function createCroServiceRoutes(services: CroServices): Hono {
 
       return c.json(result);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[cro-services] capture failed: ${msg}`);
-      return c.json({ error: msg }, 500);
+      return serverError(c, err);
     }
   });
 
@@ -73,9 +72,7 @@ export function createCroServiceRoutes(services: CroServices): Hono {
 
       return c.json(result);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[cro-services] analyze failed: ${msg}`);
-      return c.json({ error: msg }, 500);
+      return serverError(c, err);
     }
   });
 
@@ -107,9 +104,7 @@ export function createCroServiceRoutes(services: CroServices): Hono {
       const result = await services.analyzePages({ pages });
       return c.json(result);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[cro-services] analyze-batch failed: ${msg}`);
-      return c.json({ error: msg }, 500);
+      return serverError(c, err);
     }
   });
 
@@ -139,9 +134,7 @@ export function createCroServiceRoutes(services: CroServices): Hono {
 
       return c.json(result);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[cro-services] variation failed: ${msg}`);
-      return c.json({ error: msg }, 500);
+      return serverError(c, err);
     }
   });
 
@@ -170,9 +163,7 @@ export function createCroServiceRoutes(services: CroServices): Hono {
 
       return c.json(result);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[cro-services] synthesize failed: ${msg}`);
-      return c.json({ error: msg }, 500);
+      return serverError(c, err);
     }
   });
 
