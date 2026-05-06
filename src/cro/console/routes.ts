@@ -163,8 +163,96 @@ export function createConsoleRoutes(
         callsByTask[row.task_name ?? "_unscoped"] = Number(row.n);
       }
 
+      // Latest LLM call per task — its started_at is the freshest evidence
+      // of progress for a running stage. We use it to detect "stuck"
+      // tasks: status=running but no LLM call activity in a while.
+      const latestCallActivity = await db.query<{
+        task_name: string | null;
+        latest: string;
+      }>(
+        `SELECT task_name, MAX(started_at)::text as latest
+           FROM llm_call_log
+          WHERE audit_id = $1
+          GROUP BY task_name`,
+        [id],
+      );
+      const latestCallByTask: Record<string, string> = {};
+      for (const row of latestCallActivity.rows) {
+        if (row.task_name) latestCallByTask[row.task_name] = row.latest;
+      }
+
       // Sub-jobs (e.g. roadmap jobs that descend from this audit).
       const children = await jobRepo.getByParentId(db, id);
+
+      // ── True status derivation ───────────────────────────────────────────
+      // The orchestrator pings jobRepo.heartbeat() periodically while an
+      // audit runs. If the heartbeat is fresh, anything still flagged
+      // "running" really is running. If the heartbeat is stale (process
+      // crashed, machine evicted, OOM kill before failTask could fire),
+      // running tasks are zombies — we surface that as effectiveStatus.
+      const STALE_AFTER_MS = 60_000;
+      const now = Date.now();
+      const heartbeatAt = job.heartbeat_at
+        ? new Date(job.heartbeat_at).getTime()
+        : null;
+      const heartbeatAgeMs = heartbeatAt ? now - heartbeatAt : null;
+      const jobIsStale =
+        (job.status === "pending" || job.status === "running") &&
+        (heartbeatAgeMs === null || heartbeatAgeMs > STALE_AFTER_MS);
+
+      const tasksWithStatus = tasks.map((t) => {
+        const startedMs = t.started_at ? new Date(t.started_at).getTime() : null;
+        const completedMs = t.completed_at
+          ? new Date(t.completed_at).getTime()
+          : null;
+        const elapsedMs =
+          completedMs && startedMs
+            ? completedMs - startedMs
+            : startedMs
+              ? now - startedMs
+              : null;
+        const lastCallAt = latestCallByTask[t.name] ?? null;
+        const lastCallAgeMs = lastCallAt
+          ? now - new Date(lastCallAt).getTime()
+          : null;
+
+        // effectiveStatus widens the persisted status with two derived states:
+        //   "stale"   — task is running but the job heartbeat has died, OR
+        //              the task has been "running" >> any LLM call activity.
+        //              Likely a crash or upstream timeout that bypassed
+        //              failTask.
+        //   "stuck"   — task is running, job is alive, but no LLM activity
+        //              for a while. Could be a long disk-only write or a
+        //              real hang — surfaces a yellow warning, not red.
+        let effectiveStatus: string = t.status;
+        let staleReason: string | null = null;
+        if (t.status === "running") {
+          if (jobIsStale) {
+            effectiveStatus = "stale";
+            staleReason = heartbeatAgeMs
+              ? `audit heartbeat hasn't updated in ${Math.round(heartbeatAgeMs / 1000)}s — orchestrator likely crashed`
+              : "audit has no heartbeat — orchestrator never reported progress";
+          } else if (
+            lastCallAgeMs !== null &&
+            lastCallAgeMs > STALE_AFTER_MS &&
+            (callsByTask[t.name] ?? 0) > 0
+          ) {
+            effectiveStatus = "stuck";
+            staleReason = `last LLM call ${Math.round(lastCallAgeMs / 1000)}s ago — task may be hung`;
+          } else if (elapsedMs !== null && elapsedMs > 5 * 60 * 1000) {
+            effectiveStatus = "stuck";
+            staleReason = `running for ${Math.round(elapsedMs / 1000)}s with no recent activity`;
+          }
+        }
+
+        return {
+          ...t,
+          effectiveStatus,
+          staleReason,
+          elapsedMs,
+          lastCallAt,
+        };
+      });
 
       return c.json({
         id: job.id,
@@ -176,7 +264,10 @@ export function createConsoleRoutes(
         result,
         createdAt: job.created_at,
         updatedAt: job.updated_at,
-        tasks,
+        heartbeatAt: job.heartbeat_at,
+        heartbeatAgeMs,
+        jobIsStale,
+        tasks: tasksWithStatus,
         callsByTask,
         manifestSummary: manifest
           ? {

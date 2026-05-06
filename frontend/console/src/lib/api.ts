@@ -59,10 +59,25 @@ export interface AuditSummary {
   updatedAt: string;
 }
 
+export type TaskStatus = "pending" | "running" | "complete" | "failed";
+/**
+ * Server-derived widening of the persisted status:
+ *  - "stale" — the audit's heartbeat hasn't updated; a task still flagged
+ *    running is almost certainly a zombie row from a crashed orchestrator.
+ *  - "stuck" — heartbeat is alive but this specific task hasn't shown any
+ *    LLM call activity for a while; could be a long disk write or a real
+ *    hang. Yellow warning, not red.
+ */
+export type EffectiveStatus = TaskStatus | "stale" | "stuck";
+
 export interface AuditTask {
   id: string;
   name: string;
-  status: "pending" | "running" | "complete" | "failed";
+  status: TaskStatus;
+  effectiveStatus: EffectiveStatus;
+  staleReason: string | null;
+  elapsedMs: number | null;
+  lastCallAt: string | null;
   started_at: string | null;
   completed_at: string | null;
   error: string | null;
@@ -79,6 +94,9 @@ export interface AuditDetail {
   result: unknown;
   createdAt: string;
   updatedAt: string;
+  heartbeatAt: string | null;
+  heartbeatAgeMs: number | null;
+  jobIsStale: boolean;
   tasks: AuditTask[];
   callsByTask: Record<string, number>;
   manifestSummary: { pageCount: number; manifestUrl: string } | null;

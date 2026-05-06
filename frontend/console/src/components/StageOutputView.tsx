@@ -1,4 +1,6 @@
-import type { AuditDetail } from "../lib/api";
+import { useEffect, useState } from "react";
+import { Loader2 } from "lucide-react";
+import { api, type AuditDetail, type CallSummary } from "../lib/api";
 import { ScreenshotGrid } from "./ScreenshotGrid";
 import { JsonView } from "./JsonView";
 
@@ -44,12 +46,10 @@ export function StageOutputView({
     return <DecisionTreeView result={result} />;
   }
   if (stageName === "visual-analysis") {
-    return (
-      <div className="text-sm text-slate-600">
-        Per-page observations are captured as LLM calls (see right panel).
-        Pick a call to inspect the structured observation for that page.
-      </div>
-    );
+    return <VisualAnalysisView audit={audit} />;
+  }
+  if (stageName === "classification") {
+    return <ClassificationView audit={audit} />;
   }
   return (
     <div className="text-sm text-slate-500">
@@ -229,4 +229,346 @@ function camelToTitle(s: string): string {
   return s
     .replace(/([A-Z])/g, " $1")
     .replace(/^./, (c) => c.toUpperCase());
+}
+
+/**
+ * Hook: load every captured call for the audit then narrow to ones tagged
+ * with the given task name. Used by the visual-analysis and classification
+ * stage views so colleagues can see the per-page output inline rather than
+ * having to click through each call individually on the right pane.
+ */
+function useCallsForTask(auditId: string, taskName: string) {
+  const [calls, setCalls] = useState<CallSummary[] | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .listCalls(auditId)
+      .then((r) => {
+        if (cancelled) return;
+        setCalls(r.calls.filter((c) => c.taskName === taskName));
+      })
+      .catch((e) => !cancelled && setError(e));
+    return () => {
+      cancelled = true;
+    };
+  }, [auditId, taskName]);
+  return { calls, error };
+}
+
+interface PageObservation {
+  pageUrl?: string;
+  pageTitle?: string;
+  pageType?: string;
+  summary?: string;
+  issues?: string[];
+  opportunities?: string[];
+  heuristicNotes?: {
+    usability?: string;
+    clarity?: string;
+    friction?: string;
+    trust?: string;
+    style?: string;
+  };
+  keyElements?: string[];
+}
+
+/**
+ * Best-effort extraction of per-page observations from a captured Claude
+ * or Gemini call. The visual-analyst pipeline ships either a single
+ * `pageObservations: [...]` array (batched orchestrator path) or a single
+ * observation object per call (per-page path). We handle both.
+ */
+function extractObservations(callOutput: unknown): PageObservation[] {
+  if (!callOutput || typeof callOutput !== "object") return [];
+  const obj = callOutput as Record<string, unknown>;
+
+  // Anthropic-shaped: text content is a JSON-stringified observation.
+  if (Array.isArray(obj["content"])) {
+    for (const block of obj["content"] as unknown[]) {
+      if (
+        block &&
+        typeof block === "object" &&
+        (block as { type?: string }).type === "text"
+      ) {
+        try {
+          const parsed = JSON.parse((block as { text: string }).text) as unknown;
+          return extractObservations(parsed);
+        } catch {
+          // not JSON — give up on this block
+        }
+      }
+    }
+  }
+
+  // Direct: pageObservations[] from batch shape.
+  if (Array.isArray(obj["pageObservations"])) {
+    return obj["pageObservations"] as PageObservation[];
+  }
+
+  // Single page object — has at least one of the marker fields.
+  if (
+    typeof obj["pageUrl"] === "string" ||
+    typeof obj["pageTitle"] === "string" ||
+    Array.isArray(obj["issues"])
+  ) {
+    return [obj as PageObservation];
+  }
+
+  return [];
+}
+
+function VisualAnalysisView({ audit }: { audit: AuditDetail }) {
+  const { calls, error } = useCallsForTask(audit.id, "visual-analysis");
+
+  if (error) {
+    return (
+      <Empty msg="Couldn't load visual-analysis calls — check the network tab." />
+    );
+  }
+  if (!calls) {
+    return (
+      <div className="flex items-center gap-2 text-slate-500 py-4 text-sm">
+        <Loader2 className="w-4 h-4 animate-spin" />
+        Loading per-page observations…
+      </div>
+    );
+  }
+  if (calls.length === 0) {
+    return (
+      <Empty msg="No visual-analysis calls captured yet. The stage may still be running." />
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-slate-500">
+        {calls.length} captured call{calls.length === 1 ? "" : "s"} · click any
+        card for the full call I/O on the right.
+      </p>
+      <div className="space-y-3">
+        {calls.map((c) => (
+          <ObservationCard key={c.id} callId={c.id} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ObservationCard({ callId }: { callId: string }) {
+  const [obs, setObs] = useState<PageObservation[] | null>(null);
+  const [meta, setMeta] = useState<{
+    durationMs: number;
+    tokens: string;
+    error: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getCall(callId)
+      .then((r) => {
+        if (cancelled) return;
+        let parsed: unknown = null;
+        try {
+          parsed = r.output ? JSON.parse(r.output) : null;
+        } catch {
+          parsed = r.output;
+        }
+        setObs(extractObservations(parsed));
+        setMeta({
+          durationMs: r.durationMs,
+          tokens:
+            r.inputTokens != null
+              ? `${r.inputTokens} in / ${r.outputTokens ?? "?"} out`
+              : "—",
+          error: r.error,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setObs([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [callId]);
+
+  if (obs === null) {
+    return (
+      <div className="rounded-md border border-slate-200 bg-white p-3 text-xs text-slate-500">
+        loading…
+      </div>
+    );
+  }
+
+  if (meta?.error) {
+    return (
+      <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm">
+        <div className="font-medium text-red-800">Call failed</div>
+        <div className="text-red-700 text-xs mt-1">{meta.error}</div>
+      </div>
+    );
+  }
+
+  if (obs.length === 0) {
+    return (
+      <div className="rounded-md border border-slate-200 bg-white p-3 text-xs text-slate-500">
+        Output didn't match the visual-analysis schema. Open the call on the
+        right to see the raw JSON.
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-md border border-slate-200 bg-white p-3 space-y-3">
+      {meta && (
+        <div className="text-xs text-slate-500 flex gap-3">
+          <span>{(meta.durationMs / 1000).toFixed(1)}s</span>
+          <span>{meta.tokens}</span>
+        </div>
+      )}
+      {obs.map((o, i) => (
+        <div
+          key={`${i}-${o.pageUrl ?? ""}`}
+          className="border-t border-slate-100 first:border-t-0 first:pt-0 pt-3"
+        >
+          <div className="flex items-baseline gap-2">
+            <span className="font-medium text-slate-900 truncate">
+              {o.pageTitle ?? o.pageUrl ?? `Page ${i + 1}`}
+            </span>
+            {o.pageType && (
+              <span className="text-xs px-1.5 rounded bg-slate-100 text-slate-700">
+                {o.pageType}
+              </span>
+            )}
+          </div>
+          {o.pageUrl && (
+            <div className="text-xs text-slate-500 truncate">{o.pageUrl}</div>
+          )}
+          {o.summary && (
+            <p className="text-sm text-slate-700 mt-2">{o.summary}</p>
+          )}
+          {o.issues && o.issues.length > 0 && (
+            <Bullets label="Issues" items={o.issues} tone="red" />
+          )}
+          {o.opportunities && o.opportunities.length > 0 && (
+            <Bullets
+              label="Opportunities"
+              items={o.opportunities}
+              tone="emerald"
+            />
+          )}
+          {o.heuristicNotes &&
+            Object.entries(o.heuristicNotes).filter(([, v]) => v).length >
+              0 && (
+              <div className="mt-2 grid grid-cols-2 md:grid-cols-5 gap-1 text-xs">
+                {Object.entries(o.heuristicNotes)
+                  .filter(([, v]) => v)
+                  .map(([k, v]) => (
+                    <div
+                      key={k}
+                      className="rounded border border-slate-200 px-2 py-1"
+                    >
+                      <div className="text-[10px] uppercase tracking-wide text-slate-500">
+                        {k}
+                      </div>
+                      <div className="text-slate-700">{v}</div>
+                    </div>
+                  ))}
+              </div>
+            )}
+          {o.keyElements && o.keyElements.length > 0 && (
+            <Bullets label="Key elements" items={o.keyElements} tone="slate" />
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Bullets({
+  label,
+  items,
+  tone,
+}: {
+  label: string;
+  items: string[];
+  tone: "red" | "emerald" | "slate";
+}) {
+  const dotColor = {
+    red: "bg-red-500",
+    emerald: "bg-emerald-500",
+    slate: "bg-slate-400",
+  }[tone];
+  return (
+    <div className="mt-2">
+      <div className="text-xs uppercase tracking-wide text-slate-500 mb-1">
+        {label}
+      </div>
+      <ul className="space-y-0.5 text-sm text-slate-700">
+        {items.map((it, i) => (
+          <li key={i} className="flex items-start gap-2">
+            <span
+              className={`mt-1.5 w-1.5 h-1.5 rounded-full ${dotColor} flex-shrink-0`}
+            />
+            <span>{it}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ClassificationView({ audit }: { audit: AuditDetail }) {
+  // Classification output isn't on the audit row — it's per-page metadata.
+  // Surface what's known from the manifest (page count) and the call list.
+  const { calls, error } = useCallsForTask(audit.id, "classification");
+  if (error) return <Empty msg="Couldn't load classification calls." />;
+  if (!calls) {
+    return (
+      <div className="flex items-center gap-2 text-slate-500 py-4 text-sm">
+        <Loader2 className="w-4 h-4 animate-spin" />
+        Loading classifications…
+      </div>
+    );
+  }
+  if (calls.length === 0) {
+    return (
+      <Empty msg="No classification LLM calls — page categorization may be running heuristically (no LLM)." />
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-slate-600">
+        {calls.length} classification call{calls.length === 1 ? "" : "s"}.
+        Click any call on the right to see the assigned page type and
+        reasoning.
+      </p>
+      <ul className="space-y-1 text-sm">
+        {calls.map((c) => (
+          <li
+            key={c.id}
+            className="flex items-center gap-2 px-2 py-1 rounded border border-slate-200"
+          >
+            <span className="font-mono text-xs text-slate-500">
+              {(c.durationMs / 1000).toFixed(1)}s
+            </span>
+            <span className="text-slate-700 truncate">
+              {c.op}
+              {c.taskName ? ` · ${c.taskName}` : ""}
+            </span>
+            <span
+              className={
+                c.outcome === "ok"
+                  ? "ml-auto text-xs text-emerald-700"
+                  : "ml-auto text-xs text-red-700"
+              }
+            >
+              {c.outcome}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }

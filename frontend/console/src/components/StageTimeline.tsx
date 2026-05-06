@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { AlertTriangle, Clock } from "lucide-react";
 import type { AuditTask } from "../lib/api";
 import { StatusPill } from "./StatusPill";
 import { cn } from "../lib/cn";
@@ -15,9 +17,28 @@ const STAGE_ORDER: Record<string, number> = {
   "webhook-delivery": 9,
 };
 
-function durationMs(t: AuditTask): number | null {
-  if (!t.started_at || !t.completed_at) return null;
-  return new Date(t.completed_at).getTime() - new Date(t.started_at).getTime();
+function formatDuration(ms: number): string {
+  if (ms < 1000) return `${ms}ms`;
+  const s = ms / 1000;
+  if (s < 60) return `${s.toFixed(1)}s`;
+  const m = Math.floor(s / 60);
+  const rem = Math.floor(s % 60);
+  return `${m}m ${rem}s`;
+}
+
+/**
+ * Re-rendering hook that fires once per second. Used to tick live duration
+ * counters on running tasks without making each row maintain its own
+ * timer.
+ */
+function useNow(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const handle = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(handle);
+  }, [active]);
+  return now;
 }
 
 export function StageTimeline({
@@ -38,6 +59,16 @@ export function StageTimeline({
     return a.name.localeCompare(b.name);
   });
 
+  // Tick once per second only if any task is in a live state — avoids
+  // the cost of re-rendering completed audits.
+  const hasLive = sorted.some(
+    (t) =>
+      t.effectiveStatus === "running" ||
+      t.effectiveStatus === "stuck" ||
+      t.effectiveStatus === "pending",
+  );
+  const now = useNow(hasLive);
+
   if (sorted.length === 0) {
     return (
       <div className="text-sm text-slate-500 py-4">
@@ -49,9 +80,19 @@ export function StageTimeline({
   return (
     <ol className="space-y-1">
       {sorted.map((t) => {
-        const d = durationMs(t);
         const calls = callsByTask[t.name] ?? 0;
         const active = selectedTask === t.name;
+        const isLive =
+          t.effectiveStatus === "running" || t.effectiveStatus === "stuck";
+
+        // For live tasks, recompute elapsed against the ticking `now` so the
+        // counter increments visibly. For completed/failed tasks the server
+        // already gave us the final elapsedMs; trust it.
+        const liveElapsed =
+          isLive && t.started_at
+            ? now - new Date(t.started_at).getTime()
+            : t.elapsedMs;
+
         return (
           <li key={t.id}>
             <button
@@ -61,37 +102,92 @@ export function StageTimeline({
                 "w-full text-left rounded-md border px-3 py-2 transition-colors",
                 active
                   ? "border-indigo-300 bg-indigo-50/60"
-                  : "border-slate-200 bg-white hover:bg-slate-50",
+                  : t.effectiveStatus === "stale"
+                    ? "border-orange-200 bg-orange-50/40 hover:bg-orange-50"
+                    : t.effectiveStatus === "stuck"
+                      ? "border-yellow-200 bg-yellow-50/40 hover:bg-yellow-50"
+                      : t.effectiveStatus === "failed"
+                        ? "border-red-200 bg-red-50/40 hover:bg-red-50"
+                        : "border-slate-200 bg-white hover:bg-slate-50",
               )}
             >
               <div className="flex items-center gap-2">
-                <span className="font-mono text-xs text-slate-500 w-5">
+                <span className="font-mono text-xs text-slate-400 w-5">
                   {(STAGE_ORDER[t.name] ?? 99).toString().padStart(2, "0")}
                 </span>
                 <span className="font-medium">{t.name}</span>
-                <StatusPill status={t.status} />
+                <StatusPill
+                  status={t.effectiveStatus}
+                  title={t.staleReason ?? undefined}
+                />
+                {(t.effectiveStatus === "stale" ||
+                  t.effectiveStatus === "stuck") && (
+                  <AlertTriangle
+                    className={cn(
+                      "w-3.5 h-3.5",
+                      t.effectiveStatus === "stale"
+                        ? "text-orange-600"
+                        : "text-yellow-600",
+                    )}
+                  />
+                )}
                 {calls > 0 && (
                   <span className="ml-auto text-xs text-slate-500">
                     {calls} call{calls === 1 ? "" : "s"}
                   </span>
                 )}
               </div>
-              <div className="mt-1 ml-7 text-xs text-slate-500">
-                {d !== null
-                  ? `${(d / 1000).toFixed(1)}s`
-                  : t.status === "running"
-                    ? "running…"
-                    : "—"}
-                {t.error && (
-                  <span className="ml-2 text-red-600 truncate">
-                    {t.error.slice(0, 80)}
+              <div className="mt-1 ml-7 text-xs text-slate-500 flex items-center gap-2">
+                <Clock className="w-3 h-3" />
+                {liveElapsed !== null ? (
+                  <span
+                    className={
+                      isLive ? "text-amber-700 tabular-nums" : "tabular-nums"
+                    }
+                  >
+                    {formatDuration(liveElapsed)}
+                    {isLive && " · running"}
+                  </span>
+                ) : (
+                  <span>—</span>
+                )}
+                {t.lastCallAt && isLive && (
+                  <span className="text-slate-400">
+                    · last call {formatRelativeTime(now, t.lastCallAt)}
                   </span>
                 )}
               </div>
+              {t.staleReason && (
+                <div
+                  className={cn(
+                    "mt-1 ml-7 text-xs",
+                    t.effectiveStatus === "stale"
+                      ? "text-orange-700"
+                      : "text-yellow-700",
+                  )}
+                >
+                  {t.staleReason}
+                </div>
+              )}
+              {t.error && (
+                <div className="mt-1 ml-7 text-xs text-red-600">
+                  {t.error.length > 120
+                    ? t.error.slice(0, 120) + "…"
+                    : t.error}
+                </div>
+              )}
             </button>
           </li>
         );
       })}
     </ol>
   );
+}
+
+function formatRelativeTime(now: number, iso: string): string {
+  const ms = now - new Date(iso).getTime();
+  if (ms < 5000) return "just now";
+  if (ms < 60_000) return `${Math.round(ms / 1000)}s ago`;
+  if (ms < 3_600_000) return `${Math.round(ms / 60_000)}m ago`;
+  return `${Math.round(ms / 3_600_000)}h ago`;
 }

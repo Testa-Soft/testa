@@ -107,6 +107,18 @@ export default function AuditDetailPage() {
         </div>
       )}
 
+      {audit.jobIsStale && audit.status !== "complete" && audit.status !== "failed" && (
+        <div className="rounded-md border border-orange-200 bg-orange-50 p-3 text-sm text-orange-800">
+          <strong>Audit may have crashed.</strong>{" "}
+          {audit.heartbeatAgeMs
+            ? `Last heartbeat ${Math.round(audit.heartbeatAgeMs / 1000)}s ago`
+            : "No heartbeat ever recorded"}
+          . The orchestrator should ping every few seconds while running —
+          stages still flagged "running" below are zombie rows. Check Datadog
+          for the audit's last log line, or just start a new audit.
+        </div>
+      )}
+
       <div className="grid grid-cols-12 gap-4">
         {/* Left column: stage timeline */}
         <aside className="col-span-12 lg:col-span-3">
