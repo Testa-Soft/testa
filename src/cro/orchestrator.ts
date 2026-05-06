@@ -925,11 +925,20 @@ export class AuditOrchestrator {
    * synthesized task ID. DB writes are fire-and-forget — task tracking is
    * best-effort observability, not load-bearing for the audit pipeline.
    */
+  /**
+   * Per-task promise for the in-flight INSERT/start sequence. completeTask /
+   * failTask chain on this so a fast-completing stage (e.g. manifest, which
+   * is just disk I/O) can't fire its UPDATE before the row exists. Without
+   * this, the UPDATE matches 0 rows and the task is stuck at 'running'
+   * forever in the operator console.
+   */
+  private readonly pendingTaskCreates = new Map<string, Promise<void>>();
+
   private createAndStartTask(jobId: string | undefined, name: string): string | undefined {
     if (!jobId) return undefined;
     const taskId = `task-${name}-${Date.now()}`;
     const db = this.db;
-    (async () => {
+    const create = (async () => {
       try {
         await taskRepo.create(db, taskId, jobId, name);
         await taskRepo.start(db, taskId);
@@ -939,25 +948,33 @@ export class AuditOrchestrator {
         );
       }
     })();
+    this.pendingTaskCreates.set(taskId, create);
+    create.finally(() => this.pendingTaskCreates.delete(taskId));
     return taskId;
   }
 
   private completeTask(taskId: string | undefined): void {
     if (!taskId) return;
-    taskRepo.complete(this.db, taskId).catch((err) => {
-      this.logger.error(
-        `[task-tracking] complete failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    });
+    const pending = this.pendingTaskCreates.get(taskId) ?? Promise.resolve();
+    pending
+      .then(() => taskRepo.complete(this.db, taskId))
+      .catch((err) => {
+        this.logger.error(
+          `[task-tracking] complete failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
   }
 
   private failTask(taskId: string | undefined, error: string): void {
     if (!taskId) return;
-    taskRepo.fail(this.db, taskId, error).catch((err) => {
-      this.logger.error(
-        `[task-tracking] fail failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    });
+    const pending = this.pendingTaskCreates.get(taskId) ?? Promise.resolve();
+    pending
+      .then(() => taskRepo.fail(this.db, taskId, error))
+      .catch((err) => {
+        this.logger.error(
+          `[task-tracking] fail failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
   }
 
   // ── Trigger system ──
