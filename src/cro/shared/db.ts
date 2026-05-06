@@ -153,10 +153,14 @@ export function createCroDatabase(_dbPath?: string): Db {
     throw new Error("DATABASE_URL is not set — required for the CRO Postgres database");
   }
 
+  // Neon (and most managed Postgres providers) require TLS. Local Postgres
+  // — the dev/test setup — typically rejects it. Honor `?sslmode=disable`
+  // in the connection string so colleagues can run a plain `docker run
+  // postgres` without patching code.
+  const sslDisabled = /[?&]sslmode=disable\b/.test(connectionString);
   const pool = new Pool({
     connectionString,
-    // Neon and most managed Postgres providers require TLS.
-    ssl: { rejectUnauthorized: false },
+    ssl: sslDisabled ? false : { rejectUnauthorized: false },
     max: 10,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
