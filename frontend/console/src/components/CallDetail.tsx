@@ -41,6 +41,10 @@ export function CallDetail({ callId }: { callId: string }) {
 
   const input = useMemo(() => tryParse(data?.input ?? null), [data]);
   const output = useMemo(() => tryParse(data?.output ?? null), [data]);
+  // Hoisted above the early-return below — calling a hook conditionally
+  // (i.e. after `if (!data) return …`) is a React rules-of-hooks violation
+  // and silently blanks the entire component on the next render.
+  const replayOutput = useMemoSafeJSON(replay?.outputText ?? null);
 
   // Replay is only viable for Claude calls without images.
   const replayable = useMemo(() => {
@@ -76,8 +80,6 @@ export function CallDetail({ callId }: { callId: string }) {
       </div>
     );
   }
-
-  const replayOutput = useMemoSafeJSON(replay?.outputText ?? null);
 
   return (
     <div className="space-y-4 text-sm">
