@@ -22,12 +22,14 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { SCREENSHOT_ROOT } from "../../workflows/funnel-crawl/storage/screenshot-store.js";
+import { nameToSlug } from "../../workflows/funnel-crawl/storage/slug.js";
 import {
   jobRepo,
   taskRepo,
   llmCallLogRepo,
   promptOverrideRepo,
   promptPresetRepo,
+  analysisRepo,
   type Db,
 } from "../shared/db.js";
 import {
@@ -78,6 +80,45 @@ function parsePresetOverrides(raw: string): Record<string, string> {
     // fall through
   }
   return {};
+}
+
+async function dirHasFiles(dir: string): Promise<boolean> {
+  try {
+    const entries = await fs.readdir(dir);
+    return entries.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Find the screenshots directory name for an audit. Three sources, in
+ * order: (1) explicit `runId` on the audit's metadata (set by the
+ * orchestrator after resolveRunId), (2) `nameToSlug(metadata.name)`
+ * for audits started before the runId was persisted, (3) auditId as a
+ * last-resort guess.
+ */
+async function resolveRunIdForAudit(
+  auditId: string,
+  metadata: Record<string, unknown>,
+): Promise<string> {
+  const explicit = metadata["runId"];
+  if (typeof explicit === "string" && explicit.length > 0) return explicit;
+
+  const name = metadata["name"];
+  if (typeof name === "string" && name.length > 0) {
+    const slug = nameToSlug(name);
+    if (await dirHasFiles(path.join(SCREENSHOT_ROOT, slug))) return slug;
+    // Collision suffix from resolveRunId — try -2 through -9 quickly.
+    for (let n = 2; n <= 9; n++) {
+      const candidate = `${slug}-${n}`;
+      if (await dirHasFiles(path.join(SCREENSHOT_ROOT, candidate))) {
+        return candidate;
+      }
+    }
+  }
+
+  return auditId;
 }
 
 async function loadManifest(
@@ -238,19 +279,56 @@ export function createConsoleRoutes(
       } catch {
         metadata = {};
       }
-      let result: unknown = null;
+      let result: Record<string, unknown> = {};
       try {
-        result = job.result ? JSON.parse(job.result) : null;
+        const parsed = job.result ? JSON.parse(job.result) : null;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          result = parsed as Record<string, unknown>;
+        }
       } catch {
-        result = job.result;
+        // job.result is a string we couldn't parse — treat as empty so the
+        // analysis-row merge below still works.
+      }
+
+      // The audit job's `result` field is only filled at completion. While
+      // the audit is still running, intermediate stage outputs (competitive,
+      // insights, observations) live on the `analyses` row keyed by
+      // analysisId. Pull them in so the console can render stage cards as
+      // each stage finishes — not only after the entire audit completes.
+      const analysisId = metadata["analysisId"] as string | undefined;
+      if (analysisId) {
+        try {
+          const raw = await analysisRepo.getById(db, analysisId);
+          if (raw) {
+            const analysis = JSON.parse(raw) as Record<string, unknown>;
+            // Job result wins on overlapping keys (it's the post-completion
+            // canonical) but for in-progress audits it's empty so analysis
+            // fields surface unblocked.
+            result = { ...analysis, ...result };
+          }
+        } catch (err) {
+          // Best-effort merge — never break the response if the analysis
+          // row is malformed; just log and proceed with what's on the job.
+          console.warn(
+            "[console] failed to merge analysis row:",
+            err instanceof Error ? err.message : String(err),
+          );
+        }
       }
 
       const tasks = await taskRepo.getByJobId(db, id);
-      const manifest = await loadManifest(appUrl, id);
+      // Screenshots aren't keyed by auditId — the orchestrator slugifies the
+      // human-readable `name` ("Noreo audit" → "noreo-audit") into a runId
+      // and writes screenshots there. We persist the resolved runId on the
+      // metadata so the console can find them. Older audits (pre-fix) won't
+      // have it on metadata; try a name-derived slug and fall back to
+      // auditId if neither location has anything on disk.
+      const runId = await resolveRunIdForAudit(id, metadata);
+      const manifest = await loadManifest(appUrl, runId);
       // Even before the manifest is written, screenshots land on disk one
       // page at a time. Read the directory so the crawl stage card can
       // show "X pages captured so far" while it's still running.
-      const liveProgress = manifest ? null : await liveCrawlProgress(id);
+      const liveProgress = manifest ? null : await liveCrawlProgress(runId);
 
       // Count LLM calls per task name so the timeline can show "5 calls" pills.
       const callCounts = await db.query<{ task_name: string | null; n: string }>(
@@ -380,10 +458,11 @@ export function createConsoleRoutes(
         jobIsStale,
         tasks: tasksWithStatus,
         callsByTask,
+        runId,
         manifestSummary: manifest
           ? {
               pageCount: manifest.pages?.length ?? 0,
-              manifestUrl: `/screenshots/${id}/manifest.json`,
+              manifestUrl: `/screenshots/${runId}/manifest.json`,
             }
           : null,
         liveCrawl: liveProgress,

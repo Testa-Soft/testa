@@ -230,6 +230,38 @@ export class AuditOrchestrator {
       fallbackId: auditId,
     });
 
+    // Persist the resolved runId AND analysisId on the job's metadata so
+    // the operator console can find them while the audit is still running:
+    //   - runId   → screenshots directory (resolveRunId may slugify the name
+    //               or append a collision suffix; the auditId alone won't
+    //               find /screenshots/<runId>/...)
+    //   - analysisId → the `analyses` row where intermediate stage results
+    //               (competitive, insights) are written via updateAnalysisField
+    //               *while* the audit runs. Without this link the console can't
+    //               read those rows until the final v1Shape is committed.
+    if (opts.jobId) {
+      try {
+        const existing = await jobRepo.getById(this.db, opts.jobId);
+        const meta = existing?.metadata ? JSON.parse(existing.metadata) : {};
+        let dirty = false;
+        if (meta.runId !== runId) {
+          meta.runId = runId;
+          dirty = true;
+        }
+        if (meta.analysisId !== analysisId) {
+          meta.analysisId = analysisId;
+          dirty = true;
+        }
+        if (dirty) {
+          await jobRepo.updateMetadata(this.db, opts.jobId, meta);
+        }
+      } catch (err) {
+        this.logger.warning(
+          `[meta-persist] failed to record runId/analysisId on audit job: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
     const store = new ScreenshotStore(runId);
     await store.init();
 

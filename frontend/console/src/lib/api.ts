@@ -99,6 +99,8 @@ export interface AuditDetail {
   jobIsStale: boolean;
   tasks: AuditTask[];
   callsByTask: Record<string, number>;
+  /** Slug used for screenshot directory paths. May differ from auditId. */
+  runId: string;
   manifestSummary: { pageCount: number; manifestUrl: string } | null;
   liveCrawl: {
     pagesCaptured: number;
