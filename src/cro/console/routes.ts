@@ -95,36 +95,75 @@ async function loadManifest(
   }
 }
 
+interface LivePageInfo {
+  readonly slug: string;
+  readonly fullScreenshotUrl: string;
+  readonly capturedAt: string;
+  readonly sectionCount: number;
+}
+
+interface LiveCrawlProgress {
+  readonly pagesCaptured: number;
+  readonly latestPageAt: string | null;
+  readonly pages: readonly LivePageInfo[];
+}
+
 /**
- * Best-effort live progress for a still-running crawl: count `full.jpg`
- * files inside the audit's screenshot directory. Each subdirectory under
- * `pages/` corresponds to a captured page, so the count tells colleagues
- * "X pages so far" before the manifest is finalized.
+ * Best-effort live progress for a still-running crawl. Reads the audit's
+ * SCREENSHOT_ROOT directory directly so colleagues see screenshots land
+ * page-by-page before the manifest is finalized. Each `pages/<slug>/`
+ * subdirectory is one captured page; we surface its full.jpg URL and
+ * how many sections have been captured so far.
  */
 async function liveCrawlProgress(
   auditId: string,
-): Promise<{ pagesCaptured: number; latestPageAt: string | null } | null> {
+): Promise<LiveCrawlProgress | null> {
   try {
     const pagesDir = path.join(SCREENSHOT_ROOT, auditId, "pages");
     const entries = await fs.readdir(pagesDir, { withFileTypes: true });
-    let pagesCaptured = 0;
+    const pages: LivePageInfo[] = [];
     let latestMtimeMs = 0;
+
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
-      const fullPath = path.join(pagesDir, entry.name, "full.jpg");
+      const slug = entry.name;
+      const fullPath = path.join(pagesDir, slug, "full.jpg");
+      let capturedAtMs: number;
       try {
         const stat = await fs.stat(fullPath);
-        pagesCaptured += 1;
-        if (stat.mtimeMs > latestMtimeMs) latestMtimeMs = stat.mtimeMs;
+        capturedAtMs = stat.mtimeMs;
       } catch {
-        // page directory exists but full.jpg not yet written — skip
+        // Directory exists but full.jpg not yet written — skip.
+        continue;
       }
+      if (capturedAtMs > latestMtimeMs) latestMtimeMs = capturedAtMs;
+
+      // Count any section JPEGs already on disk.
+      let sectionCount = 0;
+      try {
+        const sectionDir = path.join(pagesDir, slug, "sections");
+        const sectionEntries = await fs.readdir(sectionDir);
+        sectionCount = sectionEntries.filter((s) => s.endsWith(".jpg")).length;
+      } catch {
+        // No sections directory yet — that's fine.
+      }
+
+      pages.push({
+        slug,
+        fullScreenshotUrl: `/screenshots/${auditId}/pages/${slug}/full.jpg`,
+        capturedAt: new Date(capturedAtMs).toISOString(),
+        sectionCount,
+      });
     }
+
+    // Sort by capturedAt ascending so the UI shows them in crawl order.
+    pages.sort((a, b) => a.capturedAt.localeCompare(b.capturedAt));
+
     return {
-      pagesCaptured,
-      latestPageAt: latestMtimeMs > 0
-        ? new Date(latestMtimeMs).toISOString()
-        : null,
+      pagesCaptured: pages.length,
+      latestPageAt:
+        latestMtimeMs > 0 ? new Date(latestMtimeMs).toISOString() : null,
+      pages,
     };
   } catch {
     return null;

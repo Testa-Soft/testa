@@ -225,6 +225,70 @@ function camelToTitle(s: string): string {
 }
 
 /**
+ * Live page-by-page grid rendered while the crawl is still running.
+ * Pulls thumbnails from the server's directory scan rather than the (yet
+ * unwritten) manifest. Lightbox-on-click matches the post-crawl grid so
+ * colleagues get the same interaction during and after.
+ */
+function LivePagesGrid({
+  pages,
+}: {
+  pages: AuditDetail["liveCrawl"] extends infer L
+    ? L extends { pages: infer P }
+      ? P
+      : never
+    : never;
+}) {
+  const [lightbox, setLightbox] = useState<string | null>(null);
+  return (
+    <>
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+        {pages.map((p) => (
+          <button
+            key={p.slug}
+            type="button"
+            onClick={() => setLightbox(p.fullScreenshotUrl)}
+            className="rounded-md border border-slate-200 bg-white overflow-hidden text-left hover:border-indigo-300 transition-colors"
+            title={`${p.slug} · ${new Date(p.capturedAt).toLocaleTimeString()}`}
+          >
+            <img
+              src={p.fullScreenshotUrl}
+              alt={p.slug}
+              className="w-full h-32 object-cover object-top"
+              loading="lazy"
+            />
+            <div className="px-2 py-1 text-xs">
+              <div className="text-slate-700 truncate">{p.slug}</div>
+              <div className="text-slate-400 flex justify-between">
+                <span>{new Date(p.capturedAt).toLocaleTimeString()}</span>
+                {p.sectionCount > 0 && (
+                  <span>
+                    {p.sectionCount} section{p.sectionCount === 1 ? "" : "s"}
+                  </span>
+                )}
+              </div>
+            </div>
+          </button>
+        ))}
+      </div>
+      {lightbox && (
+        <div
+          className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-6"
+          onClick={() => setLightbox(null)}
+        >
+          <img
+            src={lightbox}
+            alt="screenshot"
+            className="max-w-full max-h-full object-contain"
+            onClick={(e) => e.stopPropagation()}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
  * Crawl stage view. The manifest is only written when the crawl finishes,
  * so during the run we lean on the server's `liveCrawl` field (which counts
  * full.jpg files on disk) to give colleagues a sense of progress.
@@ -241,9 +305,7 @@ function CrawlView({ audit }: { audit: AuditDetail }) {
     return (
       <div className="space-y-3">
         <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm">
-          <div className="font-medium text-amber-900">
-            Crawl in progress
-          </div>
+          <div className="font-medium text-amber-900">Crawl in progress</div>
           <div className="text-amber-800 mt-1">
             {live && live.pagesCaptured > 0
               ? `${live.pagesCaptured} page${live.pagesCaptured === 1 ? "" : "s"} captured so far${
@@ -254,10 +316,12 @@ function CrawlView({ audit }: { audit: AuditDetail }) {
               : "Playwright is booting and visiting the start URL — pages will appear below as they're captured."}
           </div>
         </div>
-        <p className="text-xs text-slate-500">
-          The full screenshot grid renders once the manifest is written
-          (after classification). Refresh the page in a few seconds.
-        </p>
+        {live && live.pages.length > 0 && <LivePagesGrid pages={live.pages} />}
+        {(!live || live.pages.length === 0) && (
+          <p className="text-xs text-slate-500">
+            Screenshots will appear here in real time as Playwright visits each page.
+          </p>
+        )}
       </div>
     );
   }

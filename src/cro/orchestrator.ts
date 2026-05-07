@@ -51,6 +51,7 @@ import { generateWithClaude } from "./shared/claude-cro.js";
 import { batchObservationSchema, OBSERVATION_SCHEMA_HINT, type BatchObservation } from "./shared/batch-analysis.js";
 import { buildObservationPrompt } from "./shared/prompts.js";
 import { getPrompt } from "./console/prompt-registry.js";
+import { runWithLlmContext } from "../observability/llm-context.js";
 
 // ── Types ──
 
@@ -1105,7 +1106,14 @@ export class AuditOrchestrator {
       this.taskManager.enqueue({
         analysisId: state.analysisId,
         agentName: trigger.name,
-        fn: () => trigger.run(state),
+        // Tag every nested LLM call with this trigger's name so the
+        // operator console can group them under the right stage. Without
+        // this wrap the calls inherit only the auditId/jobId set by the
+        // audit runner and end up in the `_unscoped` bucket.
+        fn: () =>
+          runWithLlmContext({ taskName: trigger.name }, () =>
+            trigger.run(state),
+          ),
         onComplete: (result) => trigger.onComplete(result, state),
         maxRetries: 2,
         jobId: state.jobId,
@@ -1119,25 +1127,30 @@ export class AuditOrchestrator {
     analyst: VisualAnalyst,
     page: RawPageRecord,
   ): Promise<VisualAnalystObservation | null> {
-    try {
-      const screenshotBuffer = await fs.readFile(page.fullPageScreenshotAbsolutePath);
-      const tiles = await compressForAnalysisToTiles(screenshotBuffer);
-      return await analyst.analyze(
-        {
-          url: page.url,
-          title: page.title,
-          pageType: page.pageType,
-          seq: page.seq,
-        },
-        tiles,
-      );
-    } catch (err) {
-      this.logger.warning(
-        `Visual analysis failed for page ${page.seq} (${page.url}): ` +
-          (err instanceof Error ? err.message : String(err)),
-      );
-      return null;
-    }
+    // Tag every nested LLM call (Gemini Flash for the per-page analyst,
+    // plus any retry call) with taskName so the console groups them under
+    // the visual-analysis stage instead of dumping them into _unscoped.
+    return runWithLlmContext({ taskName: "visual-analysis" }, async () => {
+      try {
+        const screenshotBuffer = await fs.readFile(page.fullPageScreenshotAbsolutePath);
+        const tiles = await compressForAnalysisToTiles(screenshotBuffer);
+        return await analyst.analyze(
+          {
+            url: page.url,
+            title: page.title,
+            pageType: page.pageType,
+            seq: page.seq,
+          },
+          tiles,
+        );
+      } catch (err) {
+        this.logger.warning(
+          `Visual analysis failed for page ${page.seq} (${page.url}): ` +
+            (err instanceof Error ? err.message : String(err)),
+        );
+        return null;
+      }
+    });
   }
 
   /**

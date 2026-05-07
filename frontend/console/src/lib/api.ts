@@ -100,7 +100,16 @@ export interface AuditDetail {
   tasks: AuditTask[];
   callsByTask: Record<string, number>;
   manifestSummary: { pageCount: number; manifestUrl: string } | null;
-  liveCrawl: { pagesCaptured: number; latestPageAt: string | null } | null;
+  liveCrawl: {
+    pagesCaptured: number;
+    latestPageAt: string | null;
+    pages: {
+      slug: string;
+      fullScreenshotUrl: string;
+      capturedAt: string;
+      sectionCount: number;
+    }[];
+  } | null;
   children: { id: string; type: string; status: string; createdAt: string }[];
 }
 

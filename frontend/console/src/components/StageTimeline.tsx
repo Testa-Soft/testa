@@ -55,7 +55,22 @@ export function StageTimeline({
   selectedTask: string | null;
   onSelect: (name: string) => void;
 }) {
-  const sorted = [...tasks].sort((a, b) => {
+  // Backwards-compat: if the backend hasn't been redeployed since the
+  // effectiveStatus/staleReason/elapsedMs fields were added, fall back so
+  // the UI renders against an older response shape rather than a blank page.
+  const normalized = tasks.map((t) => ({
+    ...t,
+    effectiveStatus: t.effectiveStatus ?? t.status,
+    staleReason: t.staleReason ?? null,
+    elapsedMs:
+      t.elapsedMs ??
+      (t.completed_at && t.started_at
+        ? new Date(t.completed_at).getTime() - new Date(t.started_at).getTime()
+        : null),
+    lastCallAt: t.lastCallAt ?? null,
+  }));
+
+  const sorted = [...normalized].sort((a, b) => {
     const ao = STAGE_ORDER[a.name] ?? 99;
     const bo = STAGE_ORDER[b.name] ?? 99;
     if (ao !== bo) return ao - bo;
