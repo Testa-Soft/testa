@@ -21,14 +21,7 @@ export function StageOutputView({
   audit: AuditDetail;
 }) {
   if (stageName === "crawl" || stageName === "manifest") {
-    return (
-      <div>
-        <p className="text-sm text-slate-600 mb-3">
-          Captured pages and per-section screenshots from the crawl.
-        </p>
-        <ScreenshotGrid auditId={audit.id} />
-      </div>
-    );
+    return <CrawlView audit={audit} />;
   }
 
   const result = (audit.result ?? {}) as Record<string, unknown>;
@@ -229,6 +222,59 @@ function camelToTitle(s: string): string {
   return s
     .replace(/([A-Z])/g, " $1")
     .replace(/^./, (c) => c.toUpperCase());
+}
+
+/**
+ * Crawl stage view. The manifest is only written when the crawl finishes,
+ * so during the run we lean on the server's `liveCrawl` field (which counts
+ * full.jpg files on disk) to give colleagues a sense of progress.
+ */
+function CrawlView({ audit }: { audit: AuditDetail }) {
+  const crawlTask = audit.tasks.find((t) => t.name === "crawl");
+  const isCrawlRunning =
+    crawlTask?.effectiveStatus === "running" ||
+    crawlTask?.effectiveStatus === "stuck";
+  const live = audit.liveCrawl;
+  const manifest = audit.manifestSummary;
+
+  if (!manifest && isCrawlRunning) {
+    return (
+      <div className="space-y-3">
+        <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm">
+          <div className="font-medium text-amber-900">
+            Crawl in progress
+          </div>
+          <div className="text-amber-800 mt-1">
+            {live && live.pagesCaptured > 0
+              ? `${live.pagesCaptured} page${live.pagesCaptured === 1 ? "" : "s"} captured so far${
+                  live.latestPageAt
+                    ? ` · latest at ${new Date(live.latestPageAt).toLocaleTimeString()}`
+                    : ""
+                }`
+              : "Playwright is booting and visiting the start URL — pages will appear below as they're captured."}
+          </div>
+        </div>
+        <p className="text-xs text-slate-500">
+          The full screenshot grid renders once the manifest is written
+          (after classification). Refresh the page in a few seconds.
+        </p>
+      </div>
+    );
+  }
+
+  if (!manifest) {
+    return <Empty msg="No manifest written yet — crawl may have failed before completing. Check the crawl stage's error if any." />;
+  }
+
+  return (
+    <div>
+      <p className="text-sm text-slate-600 mb-3">
+        {manifest.pageCount} page{manifest.pageCount === 1 ? "" : "s"} captured.
+        Click any thumbnail to enlarge.
+      </p>
+      <ScreenshotGrid auditId={audit.id} />
+    </div>
+  );
 }
 
 /**

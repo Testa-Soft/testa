@@ -18,7 +18,10 @@
 
 import { Hono } from "hono";
 import { randomUUID } from "node:crypto";
+import { promises as fs } from "node:fs";
+import path from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
+import { SCREENSHOT_ROOT } from "../../workflows/funnel-crawl/storage/screenshot-store.js";
 import {
   jobRepo,
   taskRepo,
@@ -39,6 +42,26 @@ import { serverError } from "../../api/middleware/error-handler.js";
 
 interface ScreenshotsManifest {
   readonly pages?: readonly { readonly seq?: number; readonly slug?: string }[];
+}
+
+/**
+ * Postgres returns TIMESTAMPTZ as text in its native format
+ * (`2026-05-07 08:36:17.413707+00`) thanks to the type parsers we install in
+ * shared/db.ts. Some JS Date implementations (and JSON consumers) struggle
+ * with that — the offset is two chars, the fractional seconds are 6 digits,
+ * and there's no `T` separator. Normalize to ISO 8601 so every console
+ * client (browser, curl-piped-into-jq) sees a consistent shape.
+ */
+function toIso(value: string | null | undefined): string | null {
+  if (!value) return null;
+  // Already ISO? Cheap check: starts with YYYY-MM-DDT.
+  if (/^\d{4}-\d{2}-\d{2}T/.test(value)) return value;
+  // Insert the `T` separator and pad the offset to ±HH:MM if shorter.
+  const withT = value.replace(" ", "T");
+  const padded = withT.replace(/([+-])(\d{2})$/, "$1$2:00");
+  const date = new Date(padded);
+  if (Number.isNaN(date.getTime())) return value; // last-resort passthrough
+  return date.toISOString();
 }
 
 function parsePresetOverrides(raw: string): Record<string, string> {
@@ -67,6 +90,42 @@ async function loadManifest(
     const res = await fetch(`${appUrl}/screenshots/${auditId}/manifest.json`);
     if (!res.ok) return null;
     return (await res.json()) as ScreenshotsManifest;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Best-effort live progress for a still-running crawl: count `full.jpg`
+ * files inside the audit's screenshot directory. Each subdirectory under
+ * `pages/` corresponds to a captured page, so the count tells colleagues
+ * "X pages so far" before the manifest is finalized.
+ */
+async function liveCrawlProgress(
+  auditId: string,
+): Promise<{ pagesCaptured: number; latestPageAt: string | null } | null> {
+  try {
+    const pagesDir = path.join(SCREENSHOT_ROOT, auditId, "pages");
+    const entries = await fs.readdir(pagesDir, { withFileTypes: true });
+    let pagesCaptured = 0;
+    let latestMtimeMs = 0;
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const fullPath = path.join(pagesDir, entry.name, "full.jpg");
+      try {
+        const stat = await fs.stat(fullPath);
+        pagesCaptured += 1;
+        if (stat.mtimeMs > latestMtimeMs) latestMtimeMs = stat.mtimeMs;
+      } catch {
+        // page directory exists but full.jpg not yet written — skip
+      }
+    }
+    return {
+      pagesCaptured,
+      latestPageAt: latestMtimeMs > 0
+        ? new Date(latestMtimeMs).toISOString()
+        : null,
+    };
   } catch {
     return null;
   }
@@ -117,8 +176,8 @@ export function createConsoleRoutes(
           startUrl: meta["startUrl"] ?? null,
           name: meta["name"] ?? null,
           objective: meta["objective"] ?? null,
-          createdAt: row.created_at,
-          updatedAt: row.updated_at,
+          createdAt: toIso(row.created_at) ?? row.created_at,
+          updatedAt: toIso(row.updated_at) ?? row.updated_at,
         };
       });
       return c.json({ audits });
@@ -149,6 +208,10 @@ export function createConsoleRoutes(
 
       const tasks = await taskRepo.getByJobId(db, id);
       const manifest = await loadManifest(appUrl, id);
+      // Even before the manifest is written, screenshots land on disk one
+      // page at a time. Read the directory so the crawl stage card can
+      // show "X pages captured so far" while it's still running.
+      const liveProgress = manifest ? null : await liveCrawlProgress(id);
 
       // Count LLM calls per task name so the timeline can show "5 calls" pills.
       const callCounts = await db.query<{ task_name: string | null; n: string }>(
@@ -201,19 +264,22 @@ export function createConsoleRoutes(
         (heartbeatAgeMs === null || heartbeatAgeMs > STALE_AFTER_MS);
 
       const tasksWithStatus = tasks.map((t) => {
-        const startedMs = t.started_at ? new Date(t.started_at).getTime() : null;
-        const completedMs = t.completed_at
-          ? new Date(t.completed_at).getTime()
-          : null;
+        const startedIso = toIso(t.started_at);
+        const completedIso = toIso(t.completed_at);
+        const startedMs = startedIso ? new Date(startedIso).getTime() : NaN;
+        const completedMs = completedIso ? new Date(completedIso).getTime() : NaN;
+        const startedFinite = Number.isFinite(startedMs);
+        const completedFinite = Number.isFinite(completedMs);
         const elapsedMs =
-          completedMs && startedMs
+          completedFinite && startedFinite
             ? completedMs - startedMs
-            : startedMs
+            : startedFinite
               ? now - startedMs
               : null;
-        const lastCallAt = latestCallByTask[t.name] ?? null;
-        const lastCallAgeMs = lastCallAt
-          ? now - new Date(lastCallAt).getTime()
+        const lastCallIso = toIso(latestCallByTask[t.name] ?? null);
+        const lastCallMs = lastCallIso ? new Date(lastCallIso).getTime() : NaN;
+        const lastCallAgeMs = Number.isFinite(lastCallMs)
+          ? now - lastCallMs
           : null;
 
         // effectiveStatus widens the persisted status with two derived states:
@@ -247,10 +313,16 @@ export function createConsoleRoutes(
 
         return {
           ...t,
+          // Normalize all task timestamps so the frontend can do `new Date()`
+          // arithmetic without falling into NaN territory.
+          started_at: startedIso,
+          completed_at: completedIso,
+          created_at: toIso(t.created_at) ?? t.created_at,
+          updated_at: toIso(t.updated_at) ?? t.updated_at,
           effectiveStatus,
           staleReason,
           elapsedMs,
-          lastCallAt,
+          lastCallAt: lastCallIso,
         };
       });
 
@@ -262,9 +334,9 @@ export function createConsoleRoutes(
         error: job.error,
         metadata,
         result,
-        createdAt: job.created_at,
-        updatedAt: job.updated_at,
-        heartbeatAt: job.heartbeat_at,
+        createdAt: toIso(job.created_at) ?? job.created_at,
+        updatedAt: toIso(job.updated_at) ?? job.updated_at,
+        heartbeatAt: toIso(job.heartbeat_at),
         heartbeatAgeMs,
         jobIsStale,
         tasks: tasksWithStatus,
@@ -275,6 +347,7 @@ export function createConsoleRoutes(
               manifestUrl: `/screenshots/${id}/manifest.json`,
             }
           : null,
+        liveCrawl: liveProgress,
         children: children.map((child) => ({
           id: child.id,
           type: child.type,

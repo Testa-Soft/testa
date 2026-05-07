@@ -17,8 +17,11 @@ const STAGE_ORDER: Record<string, number> = {
   "webhook-delivery": 9,
 };
 
-function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
+function formatDuration(ms: number | null | undefined): string {
+  // Defensive: a malformed timestamp from upstream can produce NaN — we'd
+  // rather show "—" than render literal "NaNm NaNs" to the user.
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return "—";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
   const s = ms / 1000;
   if (s < 60) return `${s.toFixed(1)}s`;
   const m = Math.floor(s / 60);
@@ -87,11 +90,18 @@ export function StageTimeline({
 
         // For live tasks, recompute elapsed against the ticking `now` so the
         // counter increments visibly. For completed/failed tasks the server
-        // already gave us the final elapsedMs; trust it.
-        const liveElapsed =
-          isLive && t.started_at
-            ? now - new Date(t.started_at).getTime()
-            : t.elapsedMs;
+        // already gave us the final elapsedMs; trust it. Use Number.isFinite
+        // throughout — a malformed timestamp must not bleed NaN into the UI.
+        let liveElapsed: number | null = null;
+        if (isLive && t.started_at) {
+          const startedMs = new Date(t.started_at).getTime();
+          if (Number.isFinite(startedMs)) {
+            liveElapsed = now - startedMs;
+          }
+        }
+        if (liveElapsed === null && Number.isFinite(t.elapsedMs)) {
+          liveElapsed = t.elapsedMs;
+        }
 
         return (
           <li key={t.id}>
