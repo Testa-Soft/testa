@@ -118,13 +118,38 @@ function normalize(s: string): string {
 }
 
 /**
+ * For multi-field forms where two inputs share a key (e.g. "current
+ * weight" + "goal weight" both matching `weight_lbs`), the second match
+ * should yield a *different* value so form-level validation that
+ * compares them passes.
+ *
+ * Map of primary-key → secondary-key. When `matchField` is called with
+ * `occurrence > 0` and the primary key has a secondary, the secondary
+ * value is returned. Generic mechanism — applies to any form with
+ * paired inputs, not just bioma's quiz.
+ */
+const SECONDARY_KEY: Readonly<Record<string, string>> = {
+  weight_lbs: "target_weight_lbs",
+  weight_kg: "target_weight_kg",
+  weight: "target_weight",
+  // password / email duplicates intentionally use the SAME value (these
+  // are typically "confirm password" / "confirm email" fields where the
+  // second input must match the first). No entry here = same value.
+};
+
+/**
  * Try to match a form field to our test data dictionary.
  * Returns null if no match is found.
+ *
+ * `occurrence` is the 0-based index of how many times the same key has
+ * already been matched in this snapshot. When >0 and the key has a
+ * known sequel (e.g. weight → target_weight), returns the alternative.
  */
 export function matchField(
   field: Pick<PageSnapshotFormField, "name" | "placeholder" | "type"> & {
     readonly label?: string;
   },
+  occurrence: number = 0,
 ): FieldMatch | null {
   const name = field.name ?? "";
   const placeholder = field.placeholder ?? "";
@@ -134,10 +159,24 @@ export function matchField(
   // Build runtime data with the configured email
   const runtimeData: Readonly<Record<string, string>> = { ...TEST_DATA, email: _testEmail };
 
+  // Resolve the value for a given key, preferring the secondary key when
+  // this is the 2nd+ occurrence of the same key in the snapshot. Used
+  // for paired inputs like "current weight" + "goal weight".
+  const resolveValue = (key: string): string | undefined => {
+    if (occurrence > 0) {
+      const altKey = SECONDARY_KEY[key];
+      if (altKey) {
+        const altValue = runtimeData[altKey];
+        if (altValue !== undefined) return altValue;
+      }
+    }
+    return runtimeData[key];
+  };
+
   // Strategy 1: Exact name match (case-insensitive, normalized)
   if (name) {
     const normalized = normalize(name);
-    const value = runtimeData[normalized];
+    const value = resolveValue(normalized);
     if (value !== undefined) {
       return { key: normalized, value, confidence: 1.0 };
     }
@@ -147,7 +186,7 @@ export function matchField(
   if (name) {
     for (const [pattern, key] of PATTERNS) {
       if (pattern.test(name)) {
-        const value = runtimeData[key];
+        const value = resolveValue(key);
         if (value !== undefined) {
           return { key, value, confidence: 0.9 };
         }
@@ -159,7 +198,7 @@ export function matchField(
   if (placeholder) {
     for (const [pattern, key] of PATTERNS) {
       if (pattern.test(placeholder)) {
-        const value = runtimeData[key];
+        const value = resolveValue(key);
         if (value !== undefined) {
           return { key, value, confidence: 0.8 };
         }
@@ -171,7 +210,7 @@ export function matchField(
   if (label) {
     for (const [pattern, key] of PATTERNS) {
       if (pattern.test(label)) {
-        const value = runtimeData[key];
+        const value = resolveValue(key);
         if (value !== undefined) {
           return { key, value, confidence: 0.8 };
         }

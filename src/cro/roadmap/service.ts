@@ -2,13 +2,12 @@
  * Roadmap service — generates strategic CRO roadmaps via Claude (preferred) or Gemini (fallback).
  */
 
-import type { GoogleGenAI } from "@google/genai";
 import type Anthropic from "@anthropic-ai/sdk";
+import type { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
-import {
-  withRetry,
-  roadmapResponseSchema,
-} from "../shared/gemini.js";
+import { extractJson } from "../../ai/claude-client.js";
+import { withLlmCall } from "../../observability/llm-instrument.js";
+import { callWithRetry } from "../shared/call-with-retry.js";
 import {
   buildRoadmapPrompt,
   buildDecisionTreePrompt,
@@ -29,12 +28,10 @@ import { validateRoadmapCompleteness } from "../shared/roadmap-validator.js";
 import { MODELS } from "../../config.js";
 import type { SectionIndexEntry } from "../../workflows/funnel-crawl/schemas.js";
 import type {
-  ImagePart,
   RoadmapResult,
   RoadmapVariation,
   RoadmapOptions,
   TestIdea,
-  CroProvider,
 } from "../shared/types.js";
 
 /**
@@ -301,15 +298,16 @@ export const nodeBranchesSchema = z.object({
 export const TREE_STRUCTURE_SCHEMA_HINT = `{
   "id": "string",
   "summary": "string",
-  "totalRevenueImpact": "string",
-  "rpvImprovement": "string",
+  "totalRevenueImpact": "concise phrase, max 60 chars (e.g. '+$10–25K MRR' or 'roughly +5–8% revenue lift'). No prose paragraphs.",
+  "rpvImprovement": "concise phrase, max 60 chars (e.g. '+$0.40–0.90 RPV' or 'roughly +3–6% RPV lift'). No prose paragraphs.",
   "decisionTree": {
     "rootNodeId": "string",
     "nodes": [
       {
         "id": "string", "name": "string", "hypothesis": "string",
         "impactScore": 0, "rationale": "string",
-        "estimatedConversionUplift": "string", "estimatedRevenueImpact": "string",
+        "estimatedConversionUplift": "concise phrase, max 30 chars (e.g. '+3–6% CR')",
+        "estimatedRevenueImpact": "concise phrase, max 40 chars (e.g. '+$2–5K MRR' or '+5–8% revenue lift')",
         "branches": {
           "win": { "nextNodeId": "string" },
           "loss": { "nextNodeId": "string" },
@@ -355,8 +353,8 @@ export const NODE_BRANCHES_SCHEMA_HINT = `{
 export const ROADMAP_SCHEMA_HINT = `{
   "id": "string",
   "summary": "string",
-  "totalRevenueImpact": "string",
-  "rpvImprovement": "string",
+  "totalRevenueImpact": "concise phrase, max 60 chars (e.g. '+$10–25K MRR' or 'roughly +5–8% revenue lift'). No prose paragraphs.",
+  "rpvImprovement": "concise phrase, max 60 chars (e.g. '+$0.40–0.90 RPV' or 'roughly +3–6% RPV lift'). No prose paragraphs.",
   "heuristicAnalysis": {
     "usability": "string", "usabilityScore": 0,
     "clarity": "string", "clarityScore": 0,
@@ -379,8 +377,8 @@ export const ROADMAP_SCHEMA_HINT = `{
         "hypothesis": "string",
         "impactScore": 0,
         "rationale": "string",
-        "estimatedConversionUplift": "string",
-        "estimatedRevenueImpact": "string",
+        "estimatedConversionUplift": "concise phrase, max 30 chars (e.g. '+3–6% CR')",
+        "estimatedRevenueImpact": "concise phrase, max 40 chars (e.g. '+$2–5K MRR' or '+5–8% revenue lift')",
         "branches": {
           "win": { "interpretation": "string", "nextNodeId": "string" },
           "loss": { "interpretation": "string", "nextNodeId": "string" },
@@ -472,15 +470,12 @@ export interface RoadmapService {
 }
 
 export function createRoadmapService(
-  ai: GoogleGenAI,
+  anthropic: Anthropic,
   db: Db,
   appUrl: string,
-  anthropic?: Anthropic,
-  provider?: CroProvider,
+  gemini?: GoogleGenAI,
 ): RoadmapService {
-  const resolvedProvider = provider ?? (anthropic ? "claude" : "gemini");
-
-  // ── Single-call Claude roadmap (legacy, fallback) ──
+  // ── Single-call Claude roadmap (legacy fallback path) ──
 
   async function generateRoadmapWithClaude(
     opts: RoadmapOptions,
@@ -489,15 +484,13 @@ export function createRoadmapService(
     console.log(">>> STARTING AI ROADMAP GENERATION with provider: claude (single-call)");
     const startTime = Date.now();
 
-    const result = await generateWithClaude(anthropic!, {
+    const result = await generateWithClaude(anthropic, {
       system: ROADMAP_SYSTEM,
       prompt,
       imageParts: opts.imageParts,
       maxTokens: 16384,
       schema: roadmapZodSchema,
       schemaHint: ROADMAP_SCHEMA_HINT,
-      gemini: ai,
-      geminiResponseSchema: roadmapResponseSchema,
     });
 
     const duration = Date.now() - startTime;
@@ -591,73 +584,96 @@ export function createRoadmapService(
         }
       })(),
 
-      // Call C: Competitive positioning (uses Gemini with Google Search for web results)
+      // Call C: Competitive positioning via Claude with the web_search tool.
+      // Anthropic runs the search server-side; the model fires 1–3 queries
+      // autonomously and synthesizes results into the required JSON schema.
       (async () => {
         if (cached?.competitive) {
           console.log("[CRO:roadmap:parallel] Call C: Using cached competitive (skipped)");
           return cached.competitive;
         }
-        console.log("[CRO:roadmap:parallel] Call C: Competitive positioning...");
+        console.log("[CRO:roadmap:parallel] Call C: Competitive positioning (web_search)...");
         const callStart = Date.now();
+        const corePrompt = buildCompetitivePrompt(promptInputs);
+        const userPrompt = `${corePrompt}
+
+You have a \`web_search\` tool available. Use it 1–3 times to find:
+- 2–4 actual competitors operating in the same vertical
+- Real public information about each competitor's pricing, positioning, or differentiators
+
+After your research, respond with a SINGLE JSON object — no prose before or
+after, no markdown, no code fences — matching this exact schema:
+
+${COMPETITIVE_SCHEMA_HINT}`;
         try {
-          try {
-            const response = await withRetry(
-              () =>
-                ai.models.generateContent({
-                  model: MODELS.geminiFlash,
-                  contents: [{ parts: [{ text: buildCompetitivePrompt(promptInputs) }] }],
-                  config: {
-                    // googleSearch + responseMimeType:"application/json" are incompatible
-                    // in Gemini — prompt already asks for JSON, so we parse the raw text
-                    tools: [{ googleSearch: {} }],
+          const response = await callWithRetry(
+            () =>
+              withLlmCall(
+                {
+                  provider: "claude",
+                  model: MODELS.claudeSonnet,
+                  op: "competitive_research",
+                  promptName: "roadmap.system",
+                  taskName: "competitive-researcher",
+                  input: {
+                    system: ROADMAP_SYSTEM,
+                    prompt: userPrompt,
+                    schemaHint: COMPETITIVE_SCHEMA_HINT,
+                    maxTokens: 4096,
+                    tools: ["web_search"],
                   },
-                }),
-              2,
-              2000,
-            );
-            const rawText = response.text ?? "";
-            // Extract JSON from possible markdown fences or surrounding text
-            const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-            if (jsonMatch) {
-              const parsed = JSON.parse(jsonMatch[0]);
-              const validated = competitivePartialSchema.safeParse(parsed);
-              if (validated.success) {
-                console.log(
-                  `[CRO:roadmap:parallel] Call C done in ${Date.now() - callStart}ms — ` +
-                    `competitors=${validated.data.competitivePositioning.competitors.length}`,
-                );
-                return validated.data;
-              }
-              console.warn("[CRO:roadmap:parallel] Call C: Gemini response failed validation, using Claude fallback");
-            } else {
-              console.warn("[CRO:roadmap:parallel] Call C: No JSON object found in Gemini response, using Claude fallback");
-            }
-          } catch (err) {
-            console.warn(
-              "[CRO:roadmap:parallel] Call C: Gemini competitive analysis failed:",
-              err instanceof Error ? err.message : err,
+                },
+                () =>
+                  anthropic.messages.create({
+                    model: MODELS.claudeSonnet,
+                    max_tokens: 4096,
+                    system: ROADMAP_SYSTEM,
+                    tools: [
+                      {
+                        type: "web_search_20250305",
+                        name: "web_search",
+                        max_uses: 5,
+                      } as unknown as Anthropic.Messages.ToolUnion,
+                    ],
+                    messages: [{ role: "user", content: userPrompt }],
+                  }),
+              ),
+            {
+              label: `claude:roadmap:competitive_research`,
+              timeoutMs: 90_000,
+              maxAttempts: 2,
+              backoffMs: [10_000],
+              logger: { info: () => {}, warning: console.warn, error: console.error },
+            },
+          );
+          const responseText = response.content
+            .filter((b): b is Anthropic.Messages.TextBlock => b.type === "text")
+            .map((b) => b.text)
+            .join("\n");
+          const json = extractJson(responseText);
+          if (!json) {
+            throw new Error("Claude web_search response had no extractable JSON");
+          }
+          const parsed = JSON.parse(json);
+          const validated = competitivePartialSchema.safeParse(parsed);
+          if (!validated.success) {
+            throw new Error(
+              `competitive schema validation failed: ${validated.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`,
             );
           }
-          // Fallback: Claude for competitive positioning (Haiku — simpler task)
-          const r = await generateWithClaude(anthropic!, {
-            model: MODELS.claudeHaiku,
-            system: ROADMAP_SYSTEM,
-            prompt: buildCompetitivePrompt(promptInputs),
-            imageParts: [],
-            maxTokens: 4096,
-            schema: competitivePartialSchema,
-            schemaHint: COMPETITIVE_SCHEMA_HINT,
-          });
-          console.log(`[CRO:roadmap:parallel] Call C (Claude fallback) done in ${Date.now() - callStart}ms`);
-          return r;
+          console.log(
+            `[CRO:roadmap:parallel] Call C done in ${Date.now() - callStart}ms — ` +
+              `competitors=${validated.data.competitivePositioning.competitors.length}`,
+          );
+          return validated.data;
         } catch (err) {
           console.warn(
-            "[CRO:roadmap:parallel] Call C FAILED (both Gemini + Claude), using empty placeholder:",
+            "[CRO:roadmap:parallel] Call C FAILED, using empty placeholder:",
             err instanceof Error ? err.message : err,
           );
           return {
             competitivePositioning: {
-              description: "Competitive analysis unavailable — all providers failed.",
+              description: "Competitive analysis unavailable — Claude web_search call failed.",
               competitors: [],
               insight: "Unable to generate competitive insights at this time.",
             },
@@ -696,50 +712,6 @@ export function createRoadmapService(
     return merged;
   }
 
-  async function generateRoadmapWithGemini(
-    opts: RoadmapOptions,
-    prompt: string,
-  ): Promise<RoadmapResult> {
-    console.log(
-      `>>> STARTING AI ROADMAP GENERATION with model: ${MODELS.geminiFlash}`,
-    );
-    const startTime = Date.now();
-
-    const response = await withRetry(
-      () =>
-        ai.models.generateContent({
-          model: MODELS.geminiFlash,
-          contents: [
-            {
-              parts: [
-                ...(opts.imageParts as ImagePart[]),
-                { text: prompt },
-              ],
-            },
-          ],
-          config: {
-            tools: [{ googleSearch: {} }],
-            responseMimeType: "application/json",
-            responseSchema: roadmapResponseSchema,
-          },
-        }),
-      10,
-      5000,
-    );
-
-    const duration = Date.now() - startTime;
-    console.log(`>>> AI ROADMAP GENERATION COMPLETED (gemini) in ${duration}ms`);
-
-    const text = response.text;
-    if (!text) throw new Error("AI returned empty text");
-
-    console.log(
-      ">>> AI ROADMAP RESPONSE TEXT:",
-      text.substring(0, 500) + "...",
-    );
-    return JSON.parse(text) as RoadmapResult;
-  }
-
   async function generateRoadmap(
     opts: RoadmapOptions,
     observationsText?: string,
@@ -757,7 +729,7 @@ export function createRoadmapService(
     }
 
     console.log(
-      `[CRO:roadmap] Starting roadmap generation — provider=${resolvedProvider}, ` +
+      `[CRO:roadmap] Starting Claude roadmap generation — ` +
         `tests=${opts.selectedTests.length}, images=${opts.imageParts.length}, ` +
         `hasObservationsText=${!!observationsText}, ` +
         `objective="${opts.objective}", traffic=${opts.trafficVolume}, ` +
@@ -766,12 +738,10 @@ export function createRoadmapService(
 
     let roadmapResult: RoadmapResult;
 
-    // Use parallel path when we have text context (text-only, no images needed)
-    if (observationsText && resolvedProvider === "claude" && anthropic) {
+    if (observationsText) {
       console.log(
         `[CRO:roadmap] Using parallel path (text-only) — observationsText=${observationsText.length} chars`,
       );
-
       const promptInputs: RoadmapPromptInputs = {
         selectedTests: opts.selectedTests,
         objective: opts.objective,
@@ -780,10 +750,11 @@ export function createRoadmapService(
         baselineCR,
         observationsText,
       };
-
       roadmapResult = await generateRoadmapParallel(promptInputs, cached);
     } else {
-      // Single-call path (no text context, or Gemini provider)
+      // Single-call path — used when we don't have batched observations
+      // (e.g. legacy upload flow or small audits that fell through the
+      // single-call analysis path).
       const prompt = buildRoadmapPrompt({
         selectedTests: opts.selectedTests,
         objective: opts.objective,
@@ -792,20 +763,7 @@ export function createRoadmapService(
         baselineCR,
       });
       console.log(`[CRO:roadmap] Using single-call path — prompt=${prompt.length} chars`);
-
-      if (resolvedProvider === "claude" && anthropic) {
-        try {
-          roadmapResult = await generateRoadmapWithClaude(opts, prompt);
-        } catch (err) {
-          console.error(
-            "[CRO:roadmap] Claude roadmap generation failed, falling back to Gemini:",
-            err instanceof Error ? err.message : err,
-          );
-          roadmapResult = await generateRoadmapWithGemini(opts, prompt);
-        }
-      } else {
-        roadmapResult = await generateRoadmapWithGemini(opts, prompt);
-      }
+      roadmapResult = await generateRoadmapWithClaude(opts, prompt);
     }
 
     console.log(
@@ -986,9 +944,11 @@ export function createRoadmapService(
         };
       }
 
-      // Fire variation image generation in background (non-blocking)
-      if (matches.length > 0) {
-        generateVariationsForMatches(ai, matches, variationRunId, appUrl)
+      // Fire variation image generation in background (non-blocking).
+      // Skipped silently when no Gemini client — image gen has no Claude
+      // equivalent, so the roadmap response just lacks variation thumbnails.
+      if (matches.length > 0 && gemini) {
+        generateVariationsForMatches(gemini, matches, variationRunId, appUrl)
           .then((results) =>
             console.log(
               `[CRO:roadmap:bg-variations] Complete: ${results.length}/${matches.length} generated`,

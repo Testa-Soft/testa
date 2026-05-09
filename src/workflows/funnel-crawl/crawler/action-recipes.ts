@@ -136,10 +136,20 @@ function getTextInputRecipe(
       !formSelectors.has(el.selector),
   );
 
+  // Track how many times each test-data key has been matched in this
+  // snapshot. When the same key (e.g. weight_lbs) is matched twice —
+  // typical for "current weight" + "goal weight" — the 2nd call to
+  // matchField() returns the secondary value (target_weight_lbs=150)
+  // so the form's current≠goal validation passes.
+  const keyOccurrences = new Map<string, number>();
+
   // Fill form fields first
   for (const field of textFieldsFromForms) {
-    const match = matchField(field);
+    const probe = matchField(field, 0);
+    const occurrence = probe ? (keyOccurrences.get(probe.key) ?? 0) : 0;
+    const match = matchField(field, occurrence);
     if (match) {
+      keyOccurrences.set(match.key, occurrence + 1);
       actions.push({
         type: "fill",
         selector: field.selector,
@@ -152,13 +162,17 @@ function getTextInputRecipe(
 
   // Then fill standalone element inputs (using text/placeholder/name as hints)
   for (const el of textElementInputs) {
-    const match = matchField({
+    const probeInput = {
       name: el.name,
       placeholder: el.placeholder,
       type: el.type,
       label: el.text,
-    });
+    };
+    const probe = matchField(probeInput, 0);
+    const occurrence = probe ? (keyOccurrences.get(probe.key) ?? 0) : 0;
+    const match = matchField(probeInput, occurrence);
     if (match) {
+      keyOccurrences.set(match.key, occurrence + 1);
       actions.push({
         type: "fill",
         selector: el.selector,

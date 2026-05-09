@@ -39,6 +39,34 @@ export const MODELS = {
     "claude-haiku-4-5-20251001",
 } as const;
 
+/**
+ * Translate a public Anthropic model id (e.g. `claude-sonnet-4-5-20250929`)
+ * to a Bedrock cross-region inference profile id
+ * (e.g. `eu.anthropic.claude-sonnet-4-5-20250929-v1:0`).
+ *
+ * Idempotent — already-translated ids pass through untouched. The region
+ * prefix follows `BEDROCK_REGION`: `eu-*` → "eu", `us-*` → "us", anything
+ * else falls back to "eu" (where the EU account is provisioned).
+ */
+export function bedrockModelId(model: string): string {
+  if (
+    model.startsWith("eu.anthropic.") ||
+    model.startsWith("us.anthropic.") ||
+    model.startsWith("apac.anthropic.")
+  ) {
+    return model;
+  }
+  if (model.startsWith("anthropic.")) return model;
+
+  const region = process.env["BEDROCK_REGION"]?.trim() ?? "eu-central-1";
+  const prefix = region.startsWith("us")
+    ? "us"
+    : region.startsWith("ap")
+      ? "apac"
+      : "eu";
+  return `${prefix}.anthropic.${model}-v1:0`;
+}
+
 // ── CRO pipeline tunables ────────────────────────────────────────────────────
 
 export const CRO = {
@@ -49,6 +77,35 @@ export const CRO = {
   viewportHeight: numEnv("CRO_VIEWPORT_HEIGHT", 1080),
   /** dHash threshold for treating two pages as duplicates (0–64). */
   dedupHashThreshold: numEnv("CRO_DEDUP_HASH_THRESHOLD", 5),
+} as const;
+
+// ── Cross-provider fallback ──────────────────────────────────────────────────
+
+export const FALLBACK = {
+  /**
+   * When true, `generateWithClaude` falls back to Gemini-via-Vertex
+   * after Claude exhausts its retry budget on a retryable failure
+   * (rate_limit / overloaded / timeout). Default off — flip on during
+   * an incident when Bedrock + retries aren't enough headroom.
+   */
+  enabled: process.env["LLM_FALLBACK_ENABLED"] === "true",
+  /** Gemini analytical model used by the fallback path. */
+  geminiModel:
+    process.env["MODEL_GEMINI_FALLBACK"] ??
+    process.env["MODEL_GEMINI_FLASH"] ??
+    "gemini-2.5-flash",
+} as const;
+
+// ── Variation generator tunables ─────────────────────────────────────────────
+
+export const VARIATION = {
+  /**
+   * Max concurrent image generation calls per batch. Lower values trade
+   * throughput for per-call latency under congestion — image-gen endpoints
+   * throttle hard at peak, and unbounded parallelism backs up worse than
+   * a small cap. Default 2.
+   */
+  concurrency: numEnv("VARIATION_GENERATION_CONCURRENCY", 2),
 } as const;
 
 // ── External services / runtime ──────────────────────────────────────────────

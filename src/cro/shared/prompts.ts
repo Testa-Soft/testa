@@ -76,6 +76,13 @@ IMPORTANT:
 
 Output must be actionable and grounded in the observations provided. Avoid generic advice like "improve CTA" unless you specify exactly how.
 
+Evidence standard:
+- Report what the observations directly support. Do not invent metrics, percentages, or user-behavior claims you cannot verify.
+- Frame test ideas as hypotheses, not predictions of outcome. Tie each one back to a specific observation.
+- Use neutral, professional language proportionate to the evidence.
+- Industry-knowledge speculation is welcome when clearly framed as such, but do not attach specific numbers to it.
+- It is valid to produce fewer test ideas if the observations don't support five strong, distinct hypotheses. Quality over quantity.
+
 Ensure every object that requires an "id" in the schema (analysis, test ideas, critical fixes) has a unique, stable string ID.`;
 
 export const ITERATE_SYSTEM_INSTRUCTION = `You are a senior Conversion Rate Optimization strategist.
@@ -131,6 +138,14 @@ Do NOT generate test ideas or hypotheses. Focus purely on what you see:
 - Opportunities for improvement you can identify from the screenshots
 
 Be specific: reference exact elements, sections, and pages. Avoid generic observations.
+
+Evidence standard:
+- Report what you can directly observe in the screenshot or DOM. Do not invent metrics, percentages, or user-behavior claims you cannot verify.
+- Frame improvement suggestions as hypotheses, not predictions of outcome.
+- Use neutral, professional language proportionate to the evidence.
+- Empty findings are valid output — do not pad. If a page has no observable issues, return an empty issues array.
+- Industry-knowledge speculation is welcome when clearly framed as such, but do not attach specific numbers to it.
+- Cap output: at most 3 issues and 3 opportunities per page, ranked by clarity-of-evidence.
 
 IMPORTANT:
 - Screenshots may be incomplete or partially broken — note this and work with what's visible.

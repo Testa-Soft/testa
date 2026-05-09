@@ -1,7 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { GoogleGenAI } from "@google/genai";
 import type { WorkflowStep } from "../../../core/types.js";
 import {
   VariationGeneratorInputSchema,
@@ -12,6 +11,10 @@ import {
 import { generateBatch, DEFAULT_VARIATION_MODEL } from "../gemini.js";
 import { resolveVariationRunId } from "../storage/variation-store.js";
 import { SCREENSHOT_ROOT } from "../../funnel-crawl/storage/screenshot-store.js";
+import {
+  createGeminiClient,
+  isGeminiConfigured,
+} from "../../../cro/shared/gemini.js";
 
 /**
  * Step 1: Resolve the source image and call Gemini for each hypothesis.
@@ -82,15 +85,19 @@ export const generateVariationsStep: WorkflowStep<
     });
 
     // ── Call Gemini ──
-    const apiKey =
-      input.apiKey ?? process.env["GEMINI_API_KEY"];
-    if (!apiKey) {
+    // Routes through the dual-mode factory: Vertex AI (Express API key)
+    // when GEMINI_VERTEX_API_KEY is set, else direct Gemini API. An
+    // explicit input.apiKey forces direct mode with that key — preserves
+    // back-compat for callers passing keys at request time.
+    if (!input.apiKey && !isGeminiConfigured()) {
       throw new Error(
-        "Gemini API key is required. Set GEMINI_API_KEY env var or pass `apiKey` in the request.",
+        "Gemini is not configured. Set GEMINI_VERTEX_API_KEY (preferred) or GEMINI_API_KEY_NEW, or pass `apiKey` in the request.",
       );
     }
 
-    const client = new GoogleGenAI({ apiKey });
+    const client = input.apiKey
+      ? createGeminiClient({ mode: "direct", apiKey: input.apiKey })
+      : createGeminiClient();
     const model = input.model ?? DEFAULT_VARIATION_MODEL;
 
     const variations = await generateBatch(

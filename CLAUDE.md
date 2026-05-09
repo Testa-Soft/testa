@@ -2,6 +2,12 @@
 
 Multi-workflow AI agent framework powered by Claude. Define deterministic DAG workflows in TypeScript, run them via CLI or REST API, trigger them from webhooks.
 
+> **Before changing anything: read [docs/architecture-invariants.md](./docs/architecture-invariants.md).**
+>
+> If you want to improve audit output (tone, length, what gets reported), iterate **prompts in the operator console UI** at `http://localhost:3005/console/`, not in source. Console edits are saved as DB overrides and apply immediately, with no rebuild and no risk of breaking the audit pipeline. Source-level prompt edits are also OK but should match the patterns documented in `docs/architecture-invariants.md`.
+>
+> Architectural surface (provider routing, retry/caching, orchestrator state machine, crawler core, schemas) is load-bearing. Don't change those without review.
+
 ## Quick Reference
 
 ```bash

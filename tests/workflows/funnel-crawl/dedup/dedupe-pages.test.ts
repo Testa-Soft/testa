@@ -100,7 +100,7 @@ describe("dedupePages", () => {
     expect(result.removed).toHaveLength(0);
   });
 
-  it("removes visually identical pages (same color)", async () => {
+  it("removes visually identical pages (same color, same URL)", async () => {
     const dir = await setup();
     const img1 = join(dir, "page1.jpg");
     const img2 = join(dir, "page2.jpg");
@@ -111,7 +111,15 @@ describe("dedupePages", () => {
     await writeFile(img2, jpegBuf);
     await writeFile(img3, jpegBuf);
 
-    const pages = [makePage(1, img1), makePage(2, img2), makePage(3, img3)];
+    // Visual dedup only fires within the same URL (URL guard introduced
+    // for funnel crawls — quiz `?question=N` pages with near-identical
+    // layouts but distinct URLs are valuable separate states).
+    const sharedUrl = "https://example.com/same";
+    const pages = [
+      makePage(1, img1, { url: sharedUrl }),
+      makePage(2, img2, { url: sharedUrl }),
+      makePage(3, img3, { url: sharedUrl }),
+    ];
     const result = await dedupePages(pages);
 
     expect(result.kept).toHaveLength(1);
@@ -119,6 +127,28 @@ describe("dedupePages", () => {
     expect(result.removed).toHaveLength(2);
     expect(result.removed[0]!.duplicateOf).toBe(1);
     expect(result.removed[1]!.duplicateOf).toBe(1);
+  });
+
+  it("URL guard: keeps visually identical pages on different URLs", async () => {
+    const dir = await setup();
+    const img1 = join(dir, "page1.jpg");
+    const img2 = join(dir, "page2.jpg");
+
+    const jpegBuf = await solidJpeg(100, 100, 100);
+    await writeFile(img1, jpegBuf);
+    await writeFile(img2, jpegBuf);
+
+    // Same image, different URLs — dedup should keep both. Mirrors the
+    // bioma quiz case: ?question=2 vs ?question=4 look identical but are
+    // distinct funnel states.
+    const pages = [
+      makePage(1, img1, { url: "https://example.com/quiz?question=1" }),
+      makePage(2, img2, { url: "https://example.com/quiz?question=2" }),
+    ];
+    const result = await dedupePages(pages);
+
+    expect(result.kept).toHaveLength(2);
+    expect(result.removed).toHaveLength(0);
   });
 
   it("keeps visually distinct pages", async () => {
@@ -146,10 +176,12 @@ describe("dedupePages", () => {
     await writeFile(img2, await solidJpeg(255, 0, 0)); // duplicate of 1
     await writeFile(img3, await checkerboardJpeg()); // distinct
 
+    // Pages 1+2 share a URL so they collapse via visual dedup. Page 3
+    // is on its own URL with a distinct image so it stays.
     const pages = [
-      makePage(1, img1),
-      makePage(2, img2),
-      makePage(3, img3),
+      makePage(1, img1, { url: "https://example.com/a" }),
+      makePage(2, img2, { url: "https://example.com/a" }),
+      makePage(3, img3, { url: "https://example.com/b" }),
     ];
     const result = await dedupePages(pages);
 

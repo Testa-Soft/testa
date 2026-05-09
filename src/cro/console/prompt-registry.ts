@@ -37,11 +37,22 @@ const log = createLogger("prompt-registry");
  * the agents themselves switch to `getPrompt("...")` and the legacy local
  * constants are removed in the same commit.
  */
+const EVIDENCE_STANDARD = `
+
+Evidence standard:
+- Report what the observations directly support. Do not invent metrics, percentages, or user-behavior claims you cannot verify.
+- Frame improvement suggestions as hypotheses, not predictions of outcome.
+- Use neutral, professional language proportionate to the evidence.
+- Industry-knowledge speculation is welcome when clearly framed as such, but do not attach specific numbers to it.
+- Empty findings are valid output — do not pad.`;
+
 const INSIGHTS_SYSTEM_CANONICAL =
-  "You are a world-class CRO Strategist and Business Consultant. You specialize in heuristic analysis, design system review, and copywriting assessment. Respond with structured JSON only.";
+  "You are a world-class CRO Strategist and Business Consultant. You specialize in heuristic analysis, design system review, and copywriting assessment. Respond with structured JSON only." +
+  EVIDENCE_STANDARD;
 
 const ROADMAP_SYSTEM_CANONICAL =
-  "You are a world-class CRO Strategist and Business Consultant. You specialize in A/B testing roadmaps, conversion optimization, competitive analysis, and business growth strategy. Respond with structured JSON only.";
+  "You are a world-class CRO Strategist and Business Consultant. You specialize in A/B testing roadmaps, conversion optimization, competitive analysis, and business growth strategy. Respond with structured JSON only." +
+  EVIDENCE_STANDARD;
 
 export interface PromptDefinition {
   /** Stable id used by the registry, the override table, and the API. */

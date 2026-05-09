@@ -46,11 +46,14 @@ export const FunnelCrawlInputSchema = z.object({
   maxDurationMs: z.number().int().min(30_000).max(1_800_000).default(300_000),
   /**
    * Early-exit page count: once this many distinct pages have been
-   * captured, the loop exits even if budget remains. Stops the crawler
-   * from chasing marginal alternate branches once we have enough
-   * material for an audit. Effective threshold is min(enoughPages, maxPages).
+   * captured AND at least one terminal page (checkout/payment/signup)
+   * has been reached, the loop exits even if budget remains. The
+   * terminal-found guard prevents premature exit on funnels with deep
+   * quizzes — without it, sites like bioma's 19-question quiz would
+   * stop right before reaching checkout.
+   * Effective threshold is min(enoughPages, maxPages).
    */
-  enoughPages: z.number().int().min(2).max(200).default(12),
+  enoughPages: z.number().int().min(2).max(200).default(30),
   waitAfterClick: z.number().int().min(100).max(10_000).default(1000),
   viewportWidth: z.number().int().min(320).max(1920).default(1440),
   viewportHeight: z.number().int().min(480).max(1920).default(1080),

@@ -16,6 +16,7 @@ import { createLogger } from "../logger.js";
 import { metrics } from "./datadog-metrics.js";
 import { logEvent } from "./event-log.js";
 import { getAmbientLlmContext } from "./llm-context.js";
+import { withAnthropicGate } from "../ai/global-semaphore.js";
 
 const log = createLogger("llm");
 
@@ -70,6 +71,15 @@ export interface LlmCallRecord {
   readonly error?: unknown;
   readonly inputTokens?: number;
   readonly outputTokens?: number;
+  /**
+   * Anthropic prompt-cache metrics. `cacheCreate` is the input tokens
+   * billed at the cache-write rate (1.25× normal); `cacheRead` is the
+   * input tokens billed at the cache-hit rate (~10% of normal). Useful
+   * for verifying that prompt caching is actually engaging on Sonnet
+   * paths after the resilience PR.
+   */
+  readonly cacheCreateTokens?: number;
+  readonly cacheReadTokens?: number;
 }
 
 export type LlmCallRecorder = (record: LlmCallRecord) => void | Promise<void>;
@@ -109,6 +119,8 @@ interface MaybeUsage {
     readonly outputTokens?: number;
     readonly promptTokenCount?: number;
     readonly candidatesTokenCount?: number;
+    readonly cache_creation_input_tokens?: number;
+    readonly cache_read_input_tokens?: number;
   };
   readonly stop_reason?: string;
   readonly stopReason?: string;
@@ -131,9 +143,15 @@ export async function withLlmCall<T>(
         taskName: rawCtx.taskName ?? ambient.taskName,
       }
     : rawCtx;
+  // Route Anthropic calls through the global concurrency gate so
+  // crawl-phase + classification + post-crawl batched analysis can't
+  // collectively blow the rate limit even when each phase respects its
+  // own per-phase cap. Non-Anthropic providers (e.g. Gemini variation
+  // generator) skip the gate — they have their own quota.
+  const gated = ctx.provider === "claude" ? withAnthropicGate(fn) : fn();
   const start = Date.now();
   try {
-    const result = await fn();
+    const result = await gated;
     const durationMs = Date.now() - start;
     const usage = extractUsage(result);
     const finishReason = extractFinishReason(result);
@@ -147,6 +165,12 @@ export async function withLlmCall<T>(
       durationMs,
       ...(usage.inputTokens !== undefined ? { inputTokens: usage.inputTokens } : {}),
       ...(usage.outputTokens !== undefined ? { outputTokens: usage.outputTokens } : {}),
+      ...(usage.cacheCreateTokens !== undefined
+        ? { cacheCreateTokens: usage.cacheCreateTokens }
+        : {}),
+      ...(usage.cacheReadTokens !== undefined
+        ? { cacheReadTokens: usage.cacheReadTokens }
+        : {}),
       ...(finishReason ? { finishReason } : {}),
       ...(ctx.auditId ? { auditId: ctx.auditId } : {}),
       ...(ctx.runId ? { runId: ctx.runId } : {}),
@@ -172,6 +196,12 @@ export async function withLlmCall<T>(
       output: result,
       ...(usage.inputTokens !== undefined ? { inputTokens: usage.inputTokens } : {}),
       ...(usage.outputTokens !== undefined ? { outputTokens: usage.outputTokens } : {}),
+      ...(usage.cacheCreateTokens !== undefined
+        ? { cacheCreateTokens: usage.cacheCreateTokens }
+        : {}),
+      ...(usage.cacheReadTokens !== undefined
+        ? { cacheReadTokens: usage.cacheReadTokens }
+        : {}),
     });
 
     return result;
@@ -219,9 +249,12 @@ export async function withLlmCall<T>(
   }
 }
 
-function extractUsage(
-  response: unknown,
-): { inputTokens?: number; outputTokens?: number } {
+function extractUsage(response: unknown): {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheCreateTokens?: number;
+  cacheReadTokens?: number;
+} {
   if (!response || typeof response !== "object") return {};
   const r = response as MaybeUsage;
   const usage = r.usage;
@@ -231,6 +264,12 @@ function extractUsage(
       usage.input_tokens ?? usage.inputTokens ?? usage.promptTokenCount,
     outputTokens:
       usage.output_tokens ?? usage.outputTokens ?? usage.candidatesTokenCount,
+    ...(usage.cache_creation_input_tokens !== undefined
+      ? { cacheCreateTokens: usage.cache_creation_input_tokens }
+      : {}),
+    ...(usage.cache_read_input_tokens !== undefined
+      ? { cacheReadTokens: usage.cache_read_input_tokens }
+      : {}),
   };
 }
 

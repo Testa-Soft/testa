@@ -7,8 +7,9 @@
  */
 
 import { Hono } from "hono";
-import Anthropic from "@anthropic-ai/sdk";
-import { createGeminiClient } from "./shared/gemini.js";
+import type Anthropic from "@anthropic-ai/sdk";
+import { createGeminiClient, isGeminiConfigured } from "./shared/gemini.js";
+import { createAnthropicClient } from "../ai/anthropic-provider.js";
 import { createCroDatabase, startCleanupInterval, type Db } from "./shared/db.js";
 import { recoverStaleJobs } from "./shared/recovery.js";
 import { croAuthMiddleware } from "./middleware.js";
@@ -35,28 +36,37 @@ import { AuditOrchestrator } from "./orchestrator.js";
 import { ClaudeClient } from "../ai/claude-client.js";
 import { createCrawlerLogger } from "../logger.js";
 import { MODELS } from "../config.js";
-import type { CroConfig, CroProvider } from "./shared/types.js";
+import type { CroConfig } from "./shared/types.js";
 
 export function createCroRoutes(config: CroConfig): Hono {
-  const ai = createGeminiClient(config.geminiApiKey);
+  if (!config.anthropicApiKey) {
+    throw new Error(
+      "ANTHROPIC_API_KEY is required — powers every CRO LLM call after the Gemini exit",
+    );
+  }
+  // Default provider is env-driven (LLM_PROVIDER=bedrock recommended for
+  // CRO analytical paths — separate AWS quota in eu-central-1 avoids the
+  // public-API peak-hour congestion). Falls back to direct API when
+  // LLM_PROVIDER is unset.
+  const anthropic: Anthropic = createAnthropicClient({
+    apiKey: config.anthropicApiKey,
+  });
+  // Gemini is now optional. Only the variation-generator (image gen) and
+  // a couple of legacy CroServices methods reach for it; everything
+  // analytical runs on Claude. The factory picks Vertex (Express API key)
+  // when GEMINI_VERTEX_API_KEY is set, else direct Gemini API. The
+  // `geminiApiKey` config field is treated as an enable-flag at this
+  // layer — when truthy, instantiate; the factory reads env directly.
+  const gemini =
+    config.geminiApiKey || isGeminiConfigured()
+      ? createGeminiClient()
+      : undefined;
   const db: Db = createCroDatabase();
   const appUrl = config.appUrl ?? "http://localhost:3005";
 
-  // Resolve Anthropic client + provider
-  const anthropic = config.anthropicApiKey
-    ? new Anthropic({ apiKey: config.anthropicApiKey })
-    : undefined;
-
-  const provider: CroProvider =
-    config.provider ??
-    (process.env["CRO_PROVIDER"] as CroProvider | undefined) ??
-    (anthropic ? "claude" : "gemini");
-
-  if (anthropic) {
-    console.log(`CRO provider: ${provider} (Anthropic client available, Gemini fallback ready)`);
-  } else {
-    console.log("CRO provider: gemini (no ANTHROPIC_API_KEY)");
-  }
+  console.log(
+    `CRO module up — provider=claude${gemini ? " (+ gemini for variation gen)" : " (no gemini)"}`,
+  );
 
   // Start TTL cleanup interval
   startCleanupInterval(db);
@@ -73,24 +83,26 @@ export function createCroRoutes(config: CroConfig): Hono {
     );
   });
 
-  // Services
-  const analysisService = createAnalysisService(ai, db, appUrl, anthropic, provider);
-  const roadmapService = createRoadmapService(ai, db, appUrl, anthropic, provider);
+  // Services — all Claude-backed now
+  const analysisService = createAnalysisService(anthropic, db, appUrl);
+  const roadmapService = createRoadmapService(anthropic, db, appUrl, gemini);
   const feedbackService = createFeedbackService(db);
-  const iterateService = createIterateService(ai);
-  const outcomeService = createOutcomeService(ai);
+  const iterateService = createIterateService(anthropic);
+  const outcomeService = createOutcomeService(anthropic);
 
-  // Audit orchestrator (requires both Anthropic + Gemini)
-  const orchestrator = anthropic
-    ? new AuditOrchestrator({
-        anthropic,
-        gemini: ai,
-        db,
-        appUrl,
-        claude: new ClaudeClient({ model: MODELS.funnelCrawl }),
-        logger: createCrawlerLogger("audit"),
-      })
-    : undefined;
+  // Audit orchestrator. Gemini is forwarded so the post-roadmap
+  // background variation-image generation step (in orchestrator.ts
+  // around line 692) can actually fire — without it, matches are
+  // computed but `if (matches.length > 0 && this.gemini)` falls
+  // through and variation thumbnails never get generated.
+  const orchestrator = new AuditOrchestrator({
+    anthropic,
+    db,
+    appUrl,
+    claude: new ClaudeClient({ model: MODELS.funnelCrawl }),
+    logger: createCrawlerLogger("audit"),
+    ...(gemini ? { gemini } : {}),
+  });
 
   // Auth middleware
   const auth = croAuthMiddleware(config.apiKeySecret);
@@ -144,32 +156,33 @@ export function createCroRoutes(config: CroConfig): Hono {
   app.route("/", outcomeRoutes);
   app.route("/", quizRoutes);
 
-  // Mount audit routes (only if orchestrator is available)
-  if (orchestrator) {
-    const auditRoutes = createAuditRoutes(orchestrator, db, appUrl);
-    app.route("/", auditRoutes);
+  // Mount audit routes
+  const auditRoutes = createAuditRoutes(orchestrator, db, appUrl);
+  app.route("/", auditRoutes);
 
-    // Boot-time crash recovery: scan for jobs whose owning process died and
-    // either re-run them from their persisted request payload or mark them
-    // failed once the restart cap is hit. Fire-and-forget — we don't block
-    // server startup on it.
-    recoverStaleJobs(db, orchestrator, appUrl).catch((err) => {
-      console.error(
-        "[cro-recovery] sweep failed at startup:",
-        err instanceof Error ? err.message : String(err),
-      );
-    });
-  }
+  // Boot-time crash recovery: scan for jobs whose owning process died and
+  // either re-run them from their persisted request payload or mark them
+  // failed once the restart cap is hit. Fire-and-forget — we don't block
+  // server startup on it.
+  recoverStaleJobs(db, orchestrator, appUrl).catch((err) => {
+    console.error(
+      "[cro-recovery] sweep failed at startup:",
+      err instanceof Error ? err.message : String(err),
+    );
+  });
 
-  // Mount granular CRO service routes (requires Anthropic for synthesize)
-  if (anthropic) {
-    const croServices = new CroServices({ gemini: ai, anthropic });
+  // Granular CRO service routes — variation generation requires Gemini
+  // (image model), the rest run on Claude. Mount only when Gemini is
+  // configured to keep the variation endpoint functional; the analytical
+  // endpoints would still work without it but the route bundle is
+  // currently shipped together.
+  if (gemini) {
+    const croServices = new CroServices({ gemini, anthropic });
     const serviceRoutes = createCroServiceRoutes(croServices);
     app.route("/", serviceRoutes);
   }
 
-  // Mount the operator console routes (read audits/calls + edit prompts +
-  // replay calls when Anthropic is configured).
+  // Operator console (audit inspection + prompt overrides + replay)
   const consoleRoutes = createConsoleRoutes(db, appUrl, anthropic);
   app.route("/", consoleRoutes);
 

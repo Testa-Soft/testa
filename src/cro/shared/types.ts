@@ -270,11 +270,19 @@ export type TaskName = (typeof TASK_NAMES)[keyof typeof TASK_NAMES];
 // ── CRO config ──
 
 export interface CroConfig {
-  readonly geminiApiKey: string;
+  /**
+   * Anthropic API key. Required: powers every CRO LLM call (visual analysis,
+   * synthesis, insights, competitive research via web_search, decision tree).
+   */
+  readonly anthropicApiKey: string;
+  /**
+   * Optional. Only needed for variation image generation (Nano Banana /
+   * Imagen). All analytical paths run on Claude. When unset the CRO module
+   * mounts everything except `/api/cro/variation`.
+   */
+  readonly geminiApiKey?: string;
   readonly apiKeySecret: string;
   readonly appUrl?: string;
-  readonly anthropicApiKey?: string;
-  readonly provider?: CroProvider;
 }
 
 // ── Persisted request shapes (for crash recovery) ──

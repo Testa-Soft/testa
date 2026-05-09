@@ -21,6 +21,7 @@
   },
   "license": "MIT",
   "dependencies": {
+    "@anthropic-ai/bedrock-sdk": "^0.29.1",
     "@anthropic-ai/sdk": "^0.86.1",
     "@google/genai": "^1.50.1",
     "@hono/node-server": "^1.19.13",
@@ -28,6 +29,7 @@
     "commander": "^14.0.3",
     "dotenv": "^17.4.1",
     "hono": "^4.12.12",
+    "p-limit": "^7.3.0",
     "pg": "^8.20.0",
     "pino": "^10.3.1",
     "pino-abstract-transport": "^3.0.0",

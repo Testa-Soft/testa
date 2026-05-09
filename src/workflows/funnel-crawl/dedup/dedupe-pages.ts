@@ -122,6 +122,7 @@ export async function dedupePages(
 
   const kept: RawPageRecord[] = [];
   const keptHashes: bigint[] = [];
+  const keptUrls: string[] = [];
   const removed: { page: RawPageRecord; duplicateOf: number }[] = [];
 
   for (let i = 0; i < pages.length; i++) {
@@ -130,6 +131,13 @@ export async function dedupePages(
 
     let isDuplicate = false;
     for (let k = 0; k < keptHashes.length; k++) {
+      // URL guard: pages with distinct URLs are NEVER deduped against
+      // each other, even when their screenshots look near-identical.
+      // Quiz funnels (`?question=2` vs `?question=4`) and SPA-route
+      // changes are valuable separate states even when the layout is
+      // visually identical — the dHash check is a fallback for cases
+      // where the same URL is captured twice (rare).
+      if (keptUrls[k] !== page.url) continue;
       if (hammingDistance(hash, keptHashes[k]!) <= threshold) {
         removed.push({ page, duplicateOf: kept[k]!.seq });
         isDuplicate = true;
@@ -140,6 +148,7 @@ export async function dedupePages(
     if (!isDuplicate) {
       kept.push(page);
       keptHashes.push(hash);
+      keptUrls.push(page.url);
     }
   }
 

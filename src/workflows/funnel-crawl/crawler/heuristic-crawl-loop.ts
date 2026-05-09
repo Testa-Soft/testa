@@ -175,15 +175,23 @@ export async function runHeuristicCrawl(
       break;
     }
 
-    // "Good enough" early-exit — once we have a useful funnel sample,
-    // stop chasing alternate branches that yield diminishing returns.
-    // Capped at session.maxPages so this never reduces a small budget.
+    // "Good enough" early-exit — once we have a useful funnel sample
+    // AND we've already reached at least one terminal (checkout /
+    // payment / signup) page, stop chasing alternate branches.
+    //
+    // The terminal-found guard is critical: without it, this exits
+    // mid-funnel for sites with deep quizzes (bioma's 19-question quiz
+    // hit page 12 right when Q19 was about to transition to checkout)
+    // and we never see what comes after the quiz. With the guard, we
+    // keep crawling until we either reach checkout/payment OR hit
+    // session.maxPages.
     if (
       enoughPagesEffective !== undefined &&
-      session.getPages().length >= enoughPagesEffective
+      session.getPages().length >= enoughPagesEffective &&
+      session.getStats().terminalsFound > 0
     ) {
       logger.info(
-        `Captured ${session.getPages().length} pages (≥ enoughPages=${enoughPagesEffective}) — ending crawl early`,
+        `Captured ${session.getPages().length} pages (≥ enoughPages=${enoughPagesEffective}) with ${session.getStats().terminalsFound} terminal(s) found — ending crawl early`,
       );
       break;
     }

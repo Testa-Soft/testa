@@ -127,9 +127,15 @@ describe("generateVariationsStep", () => {
     expect(output.runId).toBe("ctx-fallback-id");
   });
 
-  it("throws when no API key is available", async () => {
-    const savedKey = process.env["GEMINI_API_KEY"];
+  it("throws when no Gemini credential is available", async () => {
+    const saved = {
+      GEMINI_API_KEY: process.env["GEMINI_API_KEY"],
+      GEMINI_API_KEY_NEW: process.env["GEMINI_API_KEY_NEW"],
+      GEMINI_VERTEX_API_KEY: process.env["GEMINI_VERTEX_API_KEY"],
+    };
     delete process.env["GEMINI_API_KEY"];
+    delete process.env["GEMINI_API_KEY_NEW"];
+    delete process.env["GEMINI_VERTEX_API_KEY"];
 
     const { generateVariationsStep } = await import(
       "../../../../src/workflows/variation-generator/steps/generate-variations-step.js"
@@ -146,8 +152,11 @@ describe("generateVariationsStep", () => {
         { image: "AAAA", hypotheses: ["Test"] },
         ctx,
       ),
-    ).rejects.toThrow("Gemini API key is required");
+    ).rejects.toThrow(/Gemini is not configured/);
 
-    process.env["GEMINI_API_KEY"] = savedKey;
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
   });
 });

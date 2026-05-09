@@ -8,24 +8,21 @@
  */
 
 import type Anthropic from "@anthropic-ai/sdk";
-import type { GoogleGenAI } from "@google/genai";
 import type { AnalysisResult } from "../shared/types.js";
 import type { VisualAnalystObservation } from "./visual-analyst.js";
 import { generateWithClaude } from "../shared/claude-cro.js";
 import { buildSynthesisPrompt } from "../shared/prompts.js";
 import { getPrompt } from "../console/prompt-registry.js";
-
-const SYNTHESIS_PROMPT_NAME = "synthesis.system";
 import {
   analysisZodSchema,
   normalizeAnalysisResponse,
   ANALYSIS_SCHEMA_HINT,
 } from "../analysis/service.js";
-import { analysisResponseSchema } from "../shared/gemini.js";
 import { addSlugsToTestIdeas } from "../shared/utils.js";
 import { MODELS } from "../../config.js";
 
 const DEFAULT_MODEL = MODELS.claudeSonnet;
+const SYNTHESIS_PROMPT_NAME = "synthesis.system";
 
 /** Convert VisualAnalystObservation[] to the batch format expected by buildSynthesisPrompt. */
 function toBatchFormat(observations: readonly VisualAnalystObservation[]) {
@@ -46,16 +43,10 @@ function toBatchFormat(observations: readonly VisualAnalystObservation[]) {
 
 export class TestSynthesizer {
   private readonly anthropic: Anthropic;
-  private readonly gemini?: GoogleGenAI;
   private readonly model: string;
 
-  constructor(
-    anthropic: Anthropic,
-    gemini?: GoogleGenAI,
-    model = DEFAULT_MODEL,
-  ) {
+  constructor(anthropic: Anthropic, model = DEFAULT_MODEL) {
     this.anthropic = anthropic;
-    this.gemini = gemini;
     this.model = model;
   }
 
@@ -92,8 +83,6 @@ export class TestSynthesizer {
       maxTokens: 8192,
       schema: analysisZodSchema,
       schemaHint: ANALYSIS_SCHEMA_HINT,
-      gemini: this.gemini,
-      geminiResponseSchema: analysisResponseSchema,
       normalize: normalizeAnalysisResponse,
       observability: { promptName: SYNTHESIS_PROMPT_NAME, taskName: "test-synthesizer" },
     });

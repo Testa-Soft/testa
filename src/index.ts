@@ -70,21 +70,35 @@ const webhookRouter = new WebhookRouter(registry, engine, {
 // Alias for API routes (Haiku for cost-efficient section search)
 const claude = claudeHaiku;
 
-// CRO module (optional — gated behind GEMINI_API_KEY_NEW)
-const geminiApiKey = process.env["GEMINI_API_KEY_NEW"]?.trim().replace(/['"]/g, "");
-const croApp = geminiApiKey
+// CRO module — gated on ANTHROPIC_API_KEY (the Gemini exit made Claude the
+// primary provider). Gemini stays optional: only the variation image
+// generator needs it. Either GEMINI_VERTEX_API_KEY (preferred — Vertex AI
+// Express, isolated quota) or GEMINI_API_KEY_NEW (direct API fallback)
+// enables the variation generator.
+const anthropicApiKey = process.env["ANTHROPIC_API_KEY"]?.trim();
+const geminiVertexKey = process.env["GEMINI_VERTEX_API_KEY"]?.trim();
+const geminiDirectKey = process.env["GEMINI_API_KEY_NEW"]
+  ?.trim()
+  .replace(/['"]/g, "");
+const geminiEnableFlag = geminiVertexKey || geminiDirectKey;
+const croApp = anthropicApiKey
   ? createCroRoutes({
-      geminiApiKey,
+      anthropicApiKey,
+      ...(geminiEnableFlag ? { geminiApiKey: geminiEnableFlag } : {}),
       apiKeySecret: process.env["CRO_API_KEY"] || "cro-secret-123",
       appUrl: process.env["APP_URL"],
-      anthropicApiKey: process.env["ANTHROPIC_API_KEY"],
     })
   : undefined;
 
-if (geminiApiKey) {
-  logger.info("CRO module enabled (GEMINI_API_KEY_NEW detected)");
+if (anthropicApiKey) {
+  const mode = geminiVertexKey
+    ? " (+ Gemini via Vertex for variation gen)"
+    : geminiDirectKey
+      ? " (+ Gemini direct API for variation gen)"
+      : " (no variation gen — set GEMINI_VERTEX_API_KEY to enable)";
+  logger.info(`CRO module enabled${mode}`);
 } else {
-  logger.info("CRO module disabled (no GEMINI_API_KEY_NEW)");
+  logger.info("CRO module disabled (no ANTHROPIC_API_KEY)");
 }
 
 // API app

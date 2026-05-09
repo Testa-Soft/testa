@@ -4,19 +4,23 @@
  * Recovery cascade:
  *  1. Claude generates JSON with schemaHint → extractJson → Zod validate
  *  2. If Zod fails: Claude "repair" call (text-only, cheap) with broken JSON + errors
- *  3. If repair fails and Gemini client provided: Gemini formats text → responseSchema
- *  4. If all fail: throw (service-level Gemini fallback catches it)
+ *  3. If repair fails: throw (the previous third-tier Gemini formatting
+ *     fallback was removed during the Gemini exit — Claude's repair pass
+ *     catches the cases that mattered, the third tier almost never fired).
  */
 
 import type Anthropic from "@anthropic-ai/sdk";
-import type { GoogleGenAI } from "@google/genai";
 import type { z } from "zod";
 import { extractJson } from "../../ai/claude-client.js";
-import { withRetry } from "./gemini.js";
 import { callWithRetry } from "./call-with-retry.js";
 import { withLlmCall } from "../../observability/llm-instrument.js";
 import { MODELS } from "../../config.js";
 import type { ImagePart } from "./types.js";
+import {
+  isFallbackEnabled,
+  shouldFallbackForError,
+  generateWithGeminiVertex,
+} from "../../ai/fallback-router.js";
 
 /** Hard cap per Anthropic call. Anthropic has no native AbortSignal support
  *  on `messages.create`, so a wrapper is the only thing standing between us
@@ -32,7 +36,6 @@ const claudeLogger = {
 };
 
 const DEFAULT_CRO_MODEL = MODELS.claudeSonnet;
-const DEFAULT_GEMINI_MODEL = MODELS.geminiFlash;
 
 export interface GenerateWithClaudeOptions<T> {
   readonly model?: string;
@@ -43,17 +46,13 @@ export interface GenerateWithClaudeOptions<T> {
   readonly schema: z.ZodType<T>;
   /** JSON example showing exact field names/types Claude must use. Appended to the prompt. */
   readonly schemaHint?: string;
-  /** Optional Gemini client for last-resort formatting fallback. */
-  readonly gemini?: GoogleGenAI;
-  /** Gemini Type-based response schema (required if gemini is provided). */
-  readonly geminiResponseSchema?: Record<string, unknown>;
   /** Optional normalizer applied to parsed JSON before schema validation (handles field name mismatches). */
   readonly normalize?: (parsed: Record<string, unknown>) => Record<string, unknown>;
   /**
    * Optional observability passthrough. When `auditId` is set, every LLM
-   * call this function makes (primary, repair, gemini-formatting) gets
-   * persisted to `llm_call_log` for the operator console. `promptName`
-   * lets the console link back to the prompt-override editor.
+   * call this function makes (primary + repair) gets persisted to
+   * `llm_call_log` for the operator console. `promptName` lets the
+   * console link back to the prompt-override editor.
    */
   readonly observability?: {
     readonly auditId?: string;
@@ -82,7 +81,7 @@ function toImageBlocks(
 }
 
 /** Try extractJson → Zod safeParse (with wrapper unwrap + optional normalizer). */
-function tryParseAndValidate<T>(
+export function tryParseAndValidate<T>(
   responseText: string,
   schema: z.ZodType<T>,
   label: string,
@@ -149,7 +148,6 @@ function tryParseAndValidate<T>(
  * Recovery cascade:
  *  1. Claude primary call (images + prompt + schemaHint) → extract + validate
  *  2. Claude repair call (text-only, cheap) — sends broken JSON + Zod errors back to Claude
- *  3. Gemini formatting (text-only, responseSchema) — if gemini client provided
  */
 export async function generateWithClaude<T>(
   client: Anthropic,
@@ -185,49 +183,83 @@ export async function generateWithClaude<T>(
   console.log(`[CRO:claude] Step 1: Primary API request...`);
   const apiStart = Date.now();
 
-  const response = await callWithRetry(
-    () =>
-      withLlmCall(
-        {
-          provider: "claude",
-          model,
-          op: "cro.generate",
-          ...(opts.observability?.auditId
-            ? { auditId: opts.observability.auditId }
-            : {}),
-          ...(opts.observability?.jobId
-            ? { jobId: opts.observability.jobId }
-            : {}),
-          ...(opts.observability?.taskName
-            ? { taskName: opts.observability.taskName }
-            : {}),
-          ...(opts.observability?.promptName
-            ? { promptName: opts.observability.promptName }
-            : {}),
-          input: {
-            system: opts.system,
-            prompt: opts.prompt,
-            schemaHint: opts.schemaHint,
-            maxTokens: opts.maxTokens,
-            imageCount: opts.imageParts.length,
-          },
-        },
-        () =>
-          client.messages.create({
+  let response: Awaited<ReturnType<typeof client.messages.create>>;
+  try {
+    response = await callWithRetry(
+      () =>
+        withLlmCall(
+          {
+            provider: "claude",
             model,
-            max_tokens: opts.maxTokens,
-            system: opts.system,
-            messages: [{ role: "user", content: userContent }],
-          }),
-      ),
-    {
-      label: `claude:${model}:cro.generate`,
-      timeoutMs: CLAUDE_TIMEOUT_MS,
-      maxAttempts: CLAUDE_MAX_ATTEMPTS,
-      backoffMs: CLAUDE_BACKOFF_MS,
-      logger: claudeLogger,
-    },
-  );
+            op: "cro.generate",
+            ...(opts.observability?.auditId
+              ? { auditId: opts.observability.auditId }
+              : {}),
+            ...(opts.observability?.jobId
+              ? { jobId: opts.observability.jobId }
+              : {}),
+            ...(opts.observability?.taskName
+              ? { taskName: opts.observability.taskName }
+              : {}),
+            ...(opts.observability?.promptName
+              ? { promptName: opts.observability.promptName }
+              : {}),
+            input: {
+              system: opts.system,
+              prompt: opts.prompt,
+              schemaHint: opts.schemaHint,
+              maxTokens: opts.maxTokens,
+              imageCount: opts.imageParts.length,
+            },
+          },
+          () =>
+            client.messages.create({
+              model,
+              max_tokens: opts.maxTokens,
+              // Structured system blocks let Anthropic prompt caching pin
+              // the system text across this PR's multi-call recovery
+              // cascade and across audits running back-to-back within the
+              // 5-minute cache window. Cache hits cost ~10% of normal
+              // input tokens which materially shifts our input-TPM budget.
+              system: [
+                {
+                  type: "text" as const,
+                  text: opts.system,
+                  cache_control: { type: "ephemeral" as const },
+                },
+              ],
+              messages: [{ role: "user", content: userContent }],
+            }),
+        ),
+      {
+        label: `claude:${model}:cro.generate`,
+        timeoutMs: CLAUDE_TIMEOUT_MS,
+        maxAttempts: CLAUDE_MAX_ATTEMPTS,
+        backoffMs: CLAUDE_BACKOFF_MS,
+        logger: claudeLogger,
+      },
+    );
+  } catch (err) {
+    // Cross-provider fallback: when LLM_FALLBACK_ENABLED=true and the
+    // exhaustion was a retryable Anthropic capacity failure (rate_limit
+    // / overloaded / timeout), retry the same analytical request
+    // against Gemini-via-Vertex. Default OFF — wire is in place so we
+    // can flip during an incident without redeploying.
+    if (isFallbackEnabled() && shouldFallbackForError(err)) {
+      console.warn(
+        `[CRO:claude] Step 1 EXHAUSTED — falling back to Gemini via Vertex AI`,
+      );
+      return await generateWithGeminiVertex<T>({
+        system: opts.system,
+        prompt: opts.prompt,
+        imageParts: opts.imageParts,
+        schema: opts.schema,
+        ...(opts.schemaHint !== undefined ? { schemaHint: opts.schemaHint } : {}),
+        ...(opts.normalize !== undefined ? { normalize: opts.normalize } : {}),
+      });
+    }
+    throw err;
+  }
 
   const apiMs = Date.now() - apiStart;
   console.log(
@@ -278,7 +310,16 @@ export async function generateWithClaude<T>(
               client.messages.create({
                 model,
                 max_tokens: Math.max(opts.maxTokens, 8192),
-                system: "You are a JSON repair assistant. Fix the JSON to match the required schema exactly. Return ONLY valid JSON.",
+                // Same caching rationale as the primary call — the
+                // repair system prompt is constant across every audit so
+                // it lives in the cache for the full window.
+                system: [
+                  {
+                    type: "text" as const,
+                    text: "You are a JSON repair assistant. Fix the JSON to match the required schema exactly. Return ONLY valid JSON.",
+                    cache_control: { type: "ephemeral" as const },
+                  },
+                ],
                 messages: [
                   {
                     role: "user",
@@ -329,65 +370,6 @@ Return ONLY the fixed JSON. No explanation, no markdown, no code blocks.`,
       console.warn(
         `[CRO:claude] Step 2 ERROR — repair call failed:`,
         repairErr instanceof Error ? repairErr.message : repairErr,
-      );
-    }
-  }
-
-  // ── Step 3: Gemini formatting (text-only, responseSchema — last resort) ──
-  if (opts.gemini && opts.geminiResponseSchema) {
-    console.log(`[CRO:claude] Step 3: Gemini formatting fallback (text-only)...`);
-    const geminiStart = Date.now();
-
-    try {
-      const geminiResponse = await withRetry(
-        () =>
-          withLlmCall(
-            { provider: "gemini", model: DEFAULT_GEMINI_MODEL, op: "cro.format_fallback" },
-            () => opts.gemini!.models.generateContent({
-            model: DEFAULT_GEMINI_MODEL,
-            contents: [
-              {
-                parts: [
-                  {
-                    text: `Extract and structure the following expert analysis into the required JSON schema. Preserve ALL specific details, numbers, names, and recommendations. Do not summarize or omit information. If a required field cannot be filled, use a reasonable default (empty string for text, 0 for numbers).
-
-SOURCE ANALYSIS:
----
-${responseText}
----
-
-Structure this into the required JSON format.`,
-                  },
-                ],
-              },
-            ],
-            config: {
-              responseMimeType: "application/json",
-              responseSchema: opts.geminiResponseSchema,
-            },
-          }),
-          ),
-        3,
-        2000,
-      );
-
-      const geminiMs = Date.now() - geminiStart;
-      const geminiText = geminiResponse.text;
-      console.log(`[CRO:claude] Gemini formatting response in ${geminiMs}ms`);
-
-      if (geminiText) {
-        const parsed = JSON.parse(geminiText);
-        const geminiResult = opts.schema.safeParse(parsed);
-        if (geminiResult.success) {
-          console.log(`[CRO:claude] Step 3 SUCCESS — Gemini formatting fixed the schema`);
-          return geminiResult.data;
-        }
-        console.warn(`[CRO:claude] Step 3 FAILED — Gemini output didn't pass Zod validation`);
-      }
-    } catch (geminiErr) {
-      console.warn(
-        `[CRO:claude] Step 3 ERROR — Gemini formatting failed:`,
-        geminiErr instanceof Error ? geminiErr.message : geminiErr,
       );
     }
   }

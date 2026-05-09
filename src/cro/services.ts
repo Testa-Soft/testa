@@ -206,7 +206,7 @@ export class CroServices {
     readonly pageType?: string;
     readonly screenshotBase64: string;
   }): Promise<AnalyzeScreenshotResult> {
-    const analyst = new VisualAnalyst(this.gemini);
+    const analyst = new VisualAnalyst(this.anthropic);
     const tiles = await compressForAnalysisToTiles(
       Buffer.from(opts.screenshotBase64, "base64"),
     );
@@ -238,7 +238,7 @@ export class CroServices {
       readonly screenshotBase64: string;
     }>;
   }): Promise<AnalyzePagesResult> {
-    const analyst = new VisualAnalyst(this.gemini);
+    const analyst = new VisualAnalyst(this.anthropic);
     const observations: VisualAnalystObservation[] = [];
 
     for (let i = 0; i < opts.pages.length; i++) {
@@ -298,7 +298,7 @@ export class CroServices {
     readonly observations: readonly VisualAnalystObservation[];
     readonly businessContext: string;
   }): Promise<SynthesizeTestsResult> {
-    const synthesizer = new TestSynthesizer(this.anthropic, this.gemini);
+    const synthesizer = new TestSynthesizer(this.anthropic);
     const analysis = await synthesizer.synthesize(
       opts.observations,
       opts.businessContext,

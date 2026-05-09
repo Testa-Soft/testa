@@ -1,18 +1,23 @@
 /**
  * Competitive Researcher Agent — identifies competitors and benchmarks
- * using Gemini Flash with Google Search grounding, with Claude Sonnet fallback.
+ * using Claude with Anthropic's server-side `web_search` tool.
  *
  * Replaces roadmap Call C — pre-computed during analysis phase so roadmap
  * generation can skip this expensive call.
+ *
+ * Migrated from Gemini Flash + Google Search grounding → Claude with the
+ * web_search_20250305 tool. Anthropic runs the search server-side and the
+ * model autonomously decides when to fire it (typically 1–3 searches per
+ * audit). Returns the same CompetitiveResult shape so downstream code is
+ * unchanged.
  */
 
 import type Anthropic from "@anthropic-ai/sdk";
-import type { GoogleGenAI } from "@google/genai";
 import type { z } from "zod";
 import type { VisualAnalystObservation } from "./visual-analyst.js";
-import { withRetry } from "../shared/gemini.js";
 import { withLlmCall } from "../../observability/llm-instrument.js";
-import { generateWithClaude } from "../shared/claude-cro.js";
+import { callWithRetry } from "../shared/call-with-retry.js";
+import { extractJson } from "../../ai/claude-client.js";
 import { buildCompetitivePrompt, type RoadmapPromptInputs } from "../shared/prompts.js";
 import {
   competitivePartialSchema,
@@ -20,8 +25,21 @@ import {
 } from "../roadmap/service.js";
 import { MODELS } from "../../config.js";
 import { getPrompt } from "../console/prompt-registry.js";
+import { createAnthropicClient } from "../../ai/anthropic-provider.js";
 
+const DEFAULT_MODEL = MODELS.claudeSonnet;
 const ROADMAP_PROMPT_NAME = "roadmap.system";
+const MAX_TOKENS = 4096;
+const MAX_SEARCHES = 5;
+const TIMEOUT_MS = 90_000;
+const MAX_ATTEMPTS = 2;
+const BACKOFF_MS = [10_000];
+
+const claudeLogger = {
+  info: (m: string) => console.log(m),
+  warning: (m: string) => console.warn(m),
+  error: (m: string) => console.error(m),
+};
 
 export type CompetitiveResult = z.infer<typeof competitivePartialSchema>;
 
@@ -39,17 +57,47 @@ function formatObservationsText(
     .join("\n\n");
 }
 
-export class CompetitiveResearcher {
-  private readonly gemini: GoogleGenAI;
-  private readonly anthropic?: Anthropic;
+/**
+ * Build the user-facing instruction. We keep buildCompetitivePrompt's body
+ * (already overridable via shared/prompts.ts) and append two things the
+ * web_search-equipped model needs to know:
+ *   1. that it has a search tool and should use it freely
+ *   2. the JSON schema it MUST return as its final message — without this
+ *      the model frequently writes a prose summary plus citations and we
+ *      can't extract structured competitor data.
+ */
+function buildUserPrompt(corePrompt: string): string {
+  return `${corePrompt}
 
-  constructor(gemini: GoogleGenAI, anthropic?: Anthropic) {
-    this.gemini = gemini;
-    this.anthropic = anthropic;
+You have a \`web_search\` tool available. Use it 1–3 times to find:
+- 2–4 actual competitors operating in the same vertical
+- Real public information about each competitor's pricing, positioning, or differentiators
+
+After your research, respond with a SINGLE JSON object — no prose before or
+after, no markdown, no code fences — matching this exact schema:
+
+${COMPETITIVE_SCHEMA_HINT}`;
+}
+
+export class CompetitiveResearcher {
+  private readonly anthropic: Anthropic;
+  private readonly model: string;
+
+  constructor(_anthropic: Anthropic, model = DEFAULT_MODEL) {
+    // Pinned to direct provider — Anthropic's server-side `web_search`
+    // tool isn't supported on AWS Bedrock (Bedrock returns 400 "request
+    // not valid" for the `web_search_20250305` tool type). The injected
+    // `_anthropic` may route through Bedrock when LLM_PROVIDER=bedrock,
+    // so we ignore it here and construct a direct-provider client just
+    // for this agent. Everything else inherits the env-driven default.
+    this.anthropic = createAnthropicClient({ provider: "direct" });
+    this.model = model;
   }
 
   /**
-   * Research competitors using Gemini + Google Search, with Claude fallback.
+   * Research competitors via Claude + web_search. One model call; the model
+   * autonomously fires search queries server-side and synthesizes results
+   * into the required JSON schema in its final text block.
    *
    * @param observations - Per-page CRO observations from the visual analyst
    * @param businessContext - Business context text (objective, etc.)
@@ -74,81 +122,91 @@ export class CompetitiveResearcher {
       observationsText,
     };
 
-    const prompt = buildCompetitivePrompt(promptInputs);
+    const corePrompt = buildCompetitivePrompt(promptInputs);
+    const userPrompt = buildUserPrompt(corePrompt);
+    const system = getPrompt(ROADMAP_PROMPT_NAME);
 
-    // Try Gemini + Google Search first
     try {
-      const response = await withRetry(
+      const response = await callWithRetry(
         () =>
           withLlmCall(
-            { provider: "gemini", model: MODELS.geminiFlash, op: "competitive_research" },
-            () => this.gemini.models.generateContent({
-              model: MODELS.geminiFlash,
-              contents: [{ parts: [{ text: prompt }] }],
-              config: {
-                tools: [{ googleSearch: {} }],
+            {
+              provider: "claude",
+              model: this.model,
+              op: "competitive_research",
+              promptName: ROADMAP_PROMPT_NAME,
+              taskName: "competitive-researcher",
+              input: {
+                system,
+                prompt: userPrompt,
+                schemaHint: COMPETITIVE_SCHEMA_HINT,
+                maxTokens: MAX_TOKENS,
+                tools: ["web_search"],
               },
-            }),
+            },
+            () =>
+              this.anthropic.messages.create({
+                model: this.model,
+                max_tokens: MAX_TOKENS,
+                system,
+                tools: [
+                  {
+                    type: "web_search_20250305",
+                    name: "web_search",
+                    max_uses: MAX_SEARCHES,
+                  } as unknown as Anthropic.Messages.ToolUnion,
+                ],
+                messages: [{ role: "user", content: userPrompt }],
+              }),
           ),
-        2,
-        2000,
+        {
+          label: `claude:${this.model}:competitive_research`,
+          timeoutMs: TIMEOUT_MS,
+          maxAttempts: MAX_ATTEMPTS,
+          backoffMs: BACKOFF_MS,
+          logger: claudeLogger,
+        },
       );
 
-      const rawText = response.text ?? "";
-      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0]);
-        const validated = competitivePartialSchema.safeParse(parsed);
-        if (validated.success) {
-          console.log(
-            `[CRO:competitive-researcher] Done (Gemini) in ${Date.now() - start}ms — ` +
-              `competitors=${validated.data.competitivePositioning.competitors.length}`,
-          );
-          return validated.data;
-        }
-        console.warn(
-          "[CRO:competitive-researcher] Gemini response failed validation, trying Claude fallback",
-        );
-      } else {
-        console.warn(
-          "[CRO:competitive-researcher] No JSON found in Gemini response, trying Claude fallback",
+      // Concatenate all text blocks — Claude may interleave search results,
+      // tool_use blocks, and text. We want only the trailing structured
+      // JSON, so we join everything and let extractJson pick out the last
+      // {...} segment.
+      const textBlocks = response.content.filter(
+        (b): b is Anthropic.Messages.TextBlock => b.type === "text",
+      );
+      const responseText = textBlocks.map((b) => b.text).join("\n");
+      const json = extractJson(responseText);
+      if (!json) {
+        throw new Error(
+          "Claude web_search response had no extractable JSON",
         );
       }
-    } catch (err) {
-      console.warn(
-        "[CRO:competitive-researcher] Gemini failed:",
-        err instanceof Error ? err.message : err,
-      );
-    }
-
-    // Claude fallback
-    if (this.anthropic) {
-      const result = await generateWithClaude(this.anthropic, {
-        model: MODELS.claudeHaiku,
-        system: getPrompt(ROADMAP_PROMPT_NAME),
-        prompt,
-        imageParts: [],
-        maxTokens: 4096,
-        schema: competitivePartialSchema,
-        schemaHint: COMPETITIVE_SCHEMA_HINT,
-        observability: { promptName: ROADMAP_PROMPT_NAME, taskName: "competitive-researcher" },
-      });
+      const parsed = JSON.parse(json);
+      const validated = competitivePartialSchema.safeParse(parsed);
+      if (!validated.success) {
+        throw new Error(
+          `competitive schema validation failed: ${validated.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`,
+        );
+      }
 
       console.log(
-        `[CRO:competitive-researcher] Done (Claude fallback) in ${Date.now() - start}ms — ` +
-          `competitors=${result.competitivePositioning.competitors.length}`,
+        `[CRO:competitive-researcher] Done in ${Date.now() - start}ms — ` +
+          `competitors=${validated.data.competitivePositioning.competitors.length}`,
       );
-      return result;
+      return validated.data;
+    } catch (err) {
+      console.warn(
+        "[CRO:competitive-researcher] Failed:",
+        err instanceof Error ? err.message : err,
+      );
+      return {
+        competitivePositioning: {
+          description: "Competitive analysis unavailable — Claude web_search call failed.",
+          competitors: [],
+          insight: "Unable to generate competitive insights at this time.",
+        },
+      };
     }
-
-    // All failed
-    console.warn("[CRO:competitive-researcher] All providers failed, returning empty");
-    return {
-      competitivePositioning: {
-        description: "Competitive analysis unavailable — all providers failed.",
-        competitors: [],
-        insight: "Unable to generate competitive insights at this time.",
-      },
-    };
   }
 }

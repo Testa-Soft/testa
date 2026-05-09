@@ -5,6 +5,7 @@ import {
   DEFAULT_VARIATION_MODEL,
   _setBaseDelayMs,
 } from "../../../src/workflows/variation-generator/gemini.js";
+import { VARIATION } from "../../../src/config.js";
 
 /** Helper to build a mock GoogleGenAI client. */
 function makeMockClient(
@@ -128,7 +129,7 @@ describe("generateVariation", () => {
 });
 
 describe("generateBatch", () => {
-  it("calls generateVariation for each hypothesis in parallel", async () => {
+  it("returns results in input order for each hypothesis", async () => {
     let callCount = 0;
     const client = makeMockClient(
       vi.fn().mockImplementation(() => {
@@ -157,5 +158,38 @@ describe("generateBatch", () => {
       "Hypothesis B",
       "Hypothesis C",
     ]);
+  });
+
+  it("respects VARIATION.concurrency cap on in-flight calls", async () => {
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const client = makeMockClient(
+      vi.fn().mockImplementation(async () => {
+        inFlight++;
+        if (inFlight > peakInFlight) peakInFlight = inFlight;
+        // Yield to the event loop a few times so siblings have a chance
+        // to start (and bump in-flight) before this one resolves. Without
+        // the yields, a single microtask tick would race-resolve the call
+        // and never expose the cap.
+        await new Promise((r) => setImmediate(r));
+        await new Promise((r) => setImmediate(r));
+        inFlight--;
+        return {
+          candidates: [
+            { content: { parts: [{ inlineData: { data: "IMG" } }] } },
+          ],
+        };
+      }),
+    );
+
+    const hypotheses = ["A", "B", "C", "D", "E", "F"];
+    await generateBatch(client, MODEL, FAKE_BASE64, FAKE_MIME, hypotheses);
+
+    expect(peakInFlight).toBeLessThanOrEqual(VARIATION.concurrency);
+    // Sanity: we did achieve the cap (otherwise the test would pass even
+    // with no concurrency control at all).
+    expect(peakInFlight).toBeGreaterThanOrEqual(
+      Math.min(VARIATION.concurrency, hypotheses.length),
+    );
   });
 });

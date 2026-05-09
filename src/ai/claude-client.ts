@@ -1,17 +1,41 @@
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
 import type { z } from "zod";
 import type { ToolRegistry } from "../tools/tool-registry.js";
 import { AiError } from "../core/errors.js";
 import { withLlmCall } from "../observability/llm-instrument.js";
 import { MODELS } from "../config.js";
+import {
+  createAnthropicClient,
+  type AnthropicProvider,
+} from "./anthropic-provider.js";
+import { callWithRetry } from "../cro/shared/call-with-retry.js";
+import { createLogger } from "../logger.js";
 
 const DEFAULT_MODEL = MODELS.claudeDefault;
 const MAX_TOOL_ROUNDS = 20;
+
+const CLAUDE_TIMEOUT_MS = 5 * 60 * 1000;
+const CLAUDE_MAX_ATTEMPTS = 3;
+const CLAUDE_BACKOFF_MS = [10_000, 30_000];
+
+const log = createLogger("claude-client");
+const retryLogger = {
+  info: (m: string) => log.info(m),
+  warning: (m: string) => log.warn(m),
+  error: (m: string) => log.error(m),
+};
 
 export interface ClaudeClientOptions {
   readonly model?: string;
   readonly maxTokens?: number;
   readonly apiKey?: string;
+  /**
+   * Override the LLM_PROVIDER env-driven choice for this client. Use
+   * `"direct"` to force the public Anthropic API (e.g. for the
+   * funnel-crawl Haiku tool loop, which is less rate-pressured than CRO
+   * synthesis and currently stays on direct quota).
+   */
+  readonly provider?: AnthropicProvider;
 }
 
 export interface ToolCallEvent {
@@ -71,7 +95,10 @@ export class ClaudeClient {
   private readonly defaultMaxTokens: number;
 
   constructor(options: ClaudeClientOptions = {}) {
-    this.client = new Anthropic({ apiKey: options.apiKey });
+    this.client = createAnthropicClient({
+      ...(options.provider ? { provider: options.provider } : {}),
+      ...(options.apiKey ? { apiKey: options.apiKey } : {}),
+    });
     this.model = options.model ?? DEFAULT_MODEL;
     this.defaultMaxTokens = options.maxTokens ?? 4096;
   }
@@ -87,7 +114,26 @@ export class ClaudeClient {
     const messages: Anthropic.Messages.MessageParam[] = [
       { role: "user", content: prompt },
     ];
-    const tools = options.tools?.toClaudeFormat();
+    const rawTools = options.tools?.toClaudeFormat();
+    // Mark the LAST tool with cache_control so the entire tool array
+    // (which is stable across rounds within a single complete() call) is
+    // covered by Anthropic's positional prompt caching.
+    const tools = rawTools?.length
+      ? withCachedLastTool(rawTools)
+      : rawTools;
+    // Same idea for the system prompt — convert from bare string to the
+    // structured form so it can carry an ephemeral cache_control marker.
+    // After 5 minutes of inactivity the cache evicts; within that window
+    // a cache hit costs ~10% of normal input tokens.
+    const systemBlocks: Anthropic.Messages.TextBlockParam[] = options.system
+      ? [
+          {
+            type: "text",
+            text: options.system,
+            cache_control: { type: "ephemeral" },
+          },
+        ]
+      : [];
 
     const maxRounds = options.maxRounds ?? MAX_TOOL_ROUNDS;
 
@@ -105,17 +151,31 @@ export class ClaudeClient {
       }
 
       const apiStart = Date.now();
-      const response = await withLlmCall(
-        { provider: "claude", model: this.model, op: "complete" },
+      // Retry layer sits OUTSIDE withLlmCall so each individual SDK
+      // attempt is recorded by the observability wrapper with its own
+      // outcome (rate_limit / overloaded / ok), even when the round
+      // ultimately succeeds on attempt 2 or 3.
+      const response = await callWithRetry(
         () =>
-          this.client.messages.create({
-            model: this.model,
-            max_tokens: options.maxTokens ?? this.defaultMaxTokens,
-            system: options.system ?? "",
-            messages: windowedMessages,
-            tools: tools?.length ? tools : undefined,
-            temperature: options.temperature,
-          }),
+          withLlmCall(
+            { provider: "claude", model: this.model, op: "complete" },
+            () =>
+              this.client.messages.create({
+                model: this.model,
+                max_tokens: options.maxTokens ?? this.defaultMaxTokens,
+                ...(systemBlocks.length ? { system: systemBlocks } : {}),
+                messages: windowedMessages,
+                tools: tools?.length ? tools : undefined,
+                temperature: options.temperature,
+              }),
+          ),
+        {
+          label: `claude:${this.model}:complete:round-${round}`,
+          timeoutMs: CLAUDE_TIMEOUT_MS,
+          maxAttempts: CLAUDE_MAX_ATTEMPTS,
+          backoffMs: CLAUDE_BACKOFF_MS,
+          logger: retryLogger,
+        },
       );
       const roundDurationMs = Date.now() - apiStart;
       options.onApiCall?.({
@@ -237,6 +297,24 @@ export class ClaudeClient {
 
     throw new AiError("Unreachable");
   }
+}
+
+/**
+ * Tag the last tool in the array with a cache_control marker. Anthropic
+ * caches positionally — marking the final tool caches everything before
+ * and including it. Returns a new array; the input is unchanged.
+ */
+function withCachedLastTool(
+  tools: readonly Anthropic.Messages.ToolUnion[],
+): Anthropic.Messages.ToolUnion[] {
+  if (tools.length === 0) return [...tools];
+  const out = tools.slice();
+  const last = out[out.length - 1]!;
+  out[out.length - 1] = {
+    ...last,
+    cache_control: { type: "ephemeral" },
+  } as Anthropic.Messages.ToolUnion;
+  return out;
 }
 
 export function extractJson(text: string): string | null {

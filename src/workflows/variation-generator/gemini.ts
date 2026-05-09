@@ -1,12 +1,13 @@
 import { GoogleGenAI } from "@google/genai";
 import { callWithRetry } from "../../cro/shared/call-with-retry.js";
+import { pLimit } from "../funnel-crawl/crawler/async-utils.js";
+import { VARIATION } from "../../config.js";
 
 export const DEFAULT_VARIATION_MODEL = "gemini-3.1-flash-image-preview";
 
 const MAX_ATTEMPTS = 3;
 const TIMEOUT_MS = 5 * 60 * 1000;
 
-/** Retry config — exported with setter for test override. */
 const retryConfig = { baseDelayMs: 2_000 };
 export function _setBaseDelayMs(ms: number): void {
   retryConfig.baseDelayMs = ms;
@@ -17,7 +18,6 @@ export interface VariationResult {
   readonly imageBase64: string;
 }
 
-/** Retry only on transient Gemini errors — 503, 429, UNAVAILABLE, network. */
 function isVariationRetryable(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return (
@@ -39,9 +39,10 @@ const consoleLogger = {
  * Generate a single A/B test variation image via Gemini.
  *
  * Wrapped in `callWithRetry` so each attempt has a hard 5-minute wall-clock
- * budget (Node fetch's default ~5min socket timeout was previously the only
- * thing stopping a hung connection from blocking the pipeline forever).
- * Retries up to 3 times on 503 / 429 / UNAVAILABLE / fetch-failed / timeout.
+ * budget. Retries up to 3 times on 503 / 429 / UNAVAILABLE / fetch-failed /
+ * timeout. The contents payload uses the explicit-role form
+ * (`[{ role: "user", parts: [...] }]`) which Vertex AI requires; the direct
+ * Gemini API also accepts it, so the same shape works in both modes.
  */
 export async function generateVariation(
   client: GoogleGenAI,
@@ -51,7 +52,6 @@ export async function generateVariation(
   hypothesis: string,
   businessContext?: string,
 ): Promise<VariationResult> {
-  // Backoffs derived from retryConfig.baseDelayMs so tests can zero them.
   const backoffMs = [
     retryConfig.baseDelayMs,
     retryConfig.baseDelayMs * 2,
@@ -65,14 +65,17 @@ export async function generateVariation(
 
       const response = await client.models.generateContent({
         model,
-        contents: {
-          parts: [
-            { inlineData: { data: base64, mimeType } },
-            {
-              text: `${contextPreamble}Generate an A/B test variation of this website screenshot based on this hypothesis: "${hypothesis}". The output should be a high-quality visual representation of the changes. Focus on making the changes look professional and integrated into the existing design.`,
-            },
-          ],
-        },
+        contents: [
+          {
+            role: "user",
+            parts: [
+              { inlineData: { data: base64, mimeType } },
+              {
+                text: `${contextPreamble}Generate an A/B test variation of this website screenshot based on this hypothesis: "${hypothesis}". The output should be a high-quality visual representation of the changes. Focus on making the changes look professional and integrated into the existing design.`,
+              },
+            ],
+          },
+        ],
         config: { imageConfig: { imageSize: "1K" } },
       });
 
@@ -100,7 +103,10 @@ export async function generateVariation(
 }
 
 /**
- * Generate variations for all hypotheses in parallel.
+ * Generate variations for all hypotheses with bounded concurrency. Capped
+ * at `VARIATION.concurrency` (default 2) — peak-hour congestion penalises
+ * unbounded parallelism on the image-generation endpoints, so a small cap
+ * usually finishes the batch faster than firing all at once.
  */
 export async function generateBatch(
   client: GoogleGenAI,
@@ -109,11 +115,8 @@ export async function generateBatch(
   mimeType: string,
   hypotheses: readonly string[],
 ): Promise<readonly VariationResult[]> {
-  const results = await Promise.all(
-    hypotheses.map((h) =>
-      generateVariation(client, model, base64, mimeType, h),
-    ),
+  const tasks = hypotheses.map(
+    (h) => () => generateVariation(client, model, base64, mimeType, h),
   );
-  return results;
+  return pLimit(VARIATION.concurrency, tasks);
 }
-

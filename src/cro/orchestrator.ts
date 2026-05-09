@@ -148,7 +148,14 @@ interface AgentTrigger {
 
 export class AuditOrchestrator {
   private readonly anthropic: Anthropic;
-  private readonly gemini: GoogleGenAI;
+  /**
+   * Optional Gemini client. After the Gemini exit, the orchestrator only
+   * uses it for variation image generation (Imagen / Nano Banana). When
+   * unset, the variation step in `runRoadmap` is skipped — everything
+   * else (crawl, visual analysis, synthesis, insights, decision tree,
+   * competitive research) runs entirely on Claude.
+   */
+  private readonly gemini?: GoogleGenAI;
   private readonly db: Db;
   private readonly appUrl: string;
   private readonly claude?: ClaudeClient;
@@ -157,7 +164,7 @@ export class AuditOrchestrator {
 
   constructor(options: {
     readonly anthropic: Anthropic;
-    readonly gemini: GoogleGenAI;
+    readonly gemini?: GoogleGenAI;
     readonly db: Db;
     readonly appUrl: string;
     readonly claude?: ClaudeClient;
@@ -283,7 +290,7 @@ export class AuditOrchestrator {
     const triggers = this.buildTriggers(state, runId);
 
     // Phase A: Set up visual analyst + onPageCaptured callback
-    const visualAnalyst = new VisualAnalyst(this.gemini);
+    const visualAnalyst = new VisualAnalyst(this.anthropic);
 
     const sessionOptions: CrawlSessionOptions = {
       onPageCaptured: (page: RawPageRecord) => {
@@ -679,10 +686,13 @@ export class AuditOrchestrator {
       analysisResult.overallAssessment?.slice(0, 300),
     ].filter(Boolean).join(". ");
 
-    // Fire variation image generation in background (non-blocking)
-    if (matches.length > 0) {
+    // Fire variation image generation in background (non-blocking).
+    // Skipped silently when Gemini isn't configured — no Claude equivalent
+    // for image generation, so the roadmap just lacks variation thumbnails.
+    if (matches.length > 0 && this.gemini) {
+      const gemini = this.gemini;
       const variationTaskId = this.createAndStartTask(opts.roadmapJobId, TASK_NAMES.VARIATION_GENERATION);
-      generateVariationsForMatches(this.gemini, matches, variationRunId, this.appUrl, geminiBusinessContext || undefined)
+      generateVariationsForMatches(gemini, matches, variationRunId, this.appUrl, geminiBusinessContext || undefined)
         .then((results) => {
           this.logger.info(
             `[roadmap:bg-variations] Complete: ${results.length}/${matches.length} generated`,
@@ -781,7 +791,7 @@ export class AuditOrchestrator {
           `[roadmap] Competitive data missing — re-triggering with available data`,
         );
         try {
-          const researcher = new CompetitiveResearcher(this.gemini, this.anthropic);
+          const researcher = new CompetitiveResearcher(this.anthropic);
           const storedObs = stored.observations;
           const minimalObs: VisualAnalystObservation[] =
             storedObs?.flatMap((b: any) =>
@@ -1017,9 +1027,9 @@ export class AuditOrchestrator {
    * and an agent to fire when the precondition is met.
    */
   private buildTriggers(state: AuditState, resolvedRunId: string): AgentTrigger[] {
-    const competitiveResearcher = new CompetitiveResearcher(this.gemini, this.anthropic);
+    const competitiveResearcher = new CompetitiveResearcher(this.anthropic);
     const insightsAggregator = new InsightsAggregator(this.anthropic);
-    const testSynthesizer = new TestSynthesizer(this.anthropic, this.gemini);
+    const testSynthesizer = new TestSynthesizer(this.anthropic);
 
     return [
       {

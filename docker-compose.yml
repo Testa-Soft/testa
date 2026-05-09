@@ -3,23 +3,47 @@ services:
     build: .
     restart: unless-stopped
     ports:
-      - "3001:3000"
+      # Host 3005 matches the frontend console's vite proxy target and
+      # the local-dev PORT=3005 convention from .env, so curl/UI calls
+      # don't have to know whether testa-agent is local or dockerised.
+      - "3005:3000"
     volumes:
-      - screenshots:/app/storage/screenshots
-      - variations:/app/storage/variations
-      - cro-data:/app/data
+      # Bind-mount to the host fs so screenshots/variations/data are
+      # directly inspectable from the project root. Lets you open .jpg
+      # captures in Finder while debugging without going through
+      # `docker exec` or the /screenshots HTTP route. Switch back to
+      # named volumes (e.g. `screenshots:/app/storage/screenshots`) for
+      # production-style runs where the host fs shouldn't be touched.
+      - ./storage/screenshots:/app/storage/screenshots
+      - ./storage/variations:/app/storage/variations
+      - ./storage/cro-data:/app/data
     environment:
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
       - GEMINI_API_KEY_NEW=${GEMINI_API_KEY_NEW}
+      # Vertex AI Express Mode key — enables variation generator routing
+      # through Vertex (isolated GCP quota). Falls back to direct Gemini
+      # API when unset.
+      - GEMINI_VERTEX_API_KEY=${GEMINI_VERTEX_API_KEY}
+      # Anthropic provider routing for Sonnet analytical paths. Bedrock
+      # routes through AWS-isolated quota in BEDROCK_REGION (default
+      # eu-central-1). Haiku call sites pin "direct" internally.
+      - LLM_PROVIDER=${LLM_PROVIDER}
+      - BEDROCK_REGION=${BEDROCK_REGION}
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      # Concurrency knobs — sane defaults bake in via src/config.ts when
+      # unset; override here only when tuning.
+      - PHASE1_CONCURRENCY=${PHASE1_CONCURRENCY:-}
+      - ANTHROPIC_GLOBAL_CONCURRENCY=${ANTHROPIC_GLOBAL_CONCURRENCY:-}
+      - VARIATION_GENERATION_CONCURRENCY=${VARIATION_GENERATION_CONCURRENCY:-}
+      # Cross-provider fallback. Default off — flip to "true" during an
+      # incident to enable Gemini-via-Vertex when Claude exhausts retries.
+      - LLM_FALLBACK_ENABLED=${LLM_FALLBACK_ENABLED:-false}
       - CRO_API_KEY=${CRO_API_KEY}
       - CRO_DB_PATH=/app/data/cro.db
+      - DATABASE_URL=${DATABASE_URL}
       - APP_URL=${APP_URL}
       - BASE_URL=${BASE_URL}
       - UI_DIST_DIR=/app/frontend/cro/dist
       - PORT=3000
     mem_limit: 2g
-
-volumes:
-  screenshots:
-  variations:
-  cro-data:

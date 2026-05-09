@@ -18,7 +18,8 @@
  * large crawls. The scouts already saturate the budget during the crawl
  * itself — classification is a second, smaller wave.
  */
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
+import { createAnthropicClient } from "../../../ai/anthropic-provider.js";
 import { z } from "zod";
 import type { WorkflowStep } from "../../../core/types.js";
 import { StepError } from "../../../core/errors.js";
@@ -67,11 +68,17 @@ export interface ClassifySectionsStepOptions {
 export function createClassifySectionsStep(
   options: ClassifySectionsStepOptions = {},
 ): WorkflowStep<Record<string, unknown>, ClassifyStepOutput> {
+  // Funnel-crawl Haiku stays on the direct API for now — Haiku is less
+  // rate-pressured than Sonnet during peak hours, and the per-page tool
+  // loop here is short enough that Bedrock's per-call overhead would
+  // dominate. Override via the `client` option for tests or future
+  // experimentation.
   const client =
     options.client ??
-    new Anthropic(
-      options.apiKey !== undefined ? { apiKey: options.apiKey } : {},
-    );
+    createAnthropicClient({
+      provider: "direct",
+      ...(options.apiKey !== undefined ? { apiKey: options.apiKey } : {}),
+    });
   const model =
     options.model ??
     process.env["FUNNEL_CRAWL_MODEL"] ??

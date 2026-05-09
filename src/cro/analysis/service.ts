@@ -1,14 +1,13 @@
 /**
- * Analysis service — runs CRO screenshot analysis via Claude (preferred) or Gemini (fallback).
+ * Analysis service — runs CRO screenshot analysis via Claude.
+ *
+ * Migrated from Gemini-first / Claude-fallback to Claude-only as part of
+ * the Gemini exit. All roads — single-call (≤30 images) and batched
+ * (>30 images) — go through generateWithClaude / runBatchedAnalysis.
  */
 
-import type { GoogleGenAI } from "@google/genai";
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
-import {
-  withRetry,
-  analysisResponseSchema,
-} from "../shared/gemini.js";
 import { ANALYSIS_SYSTEM_INSTRUCTION } from "../shared/prompts.js";
 import { addSlugsToTestIdeas, parseRangeToNumber } from "../shared/utils.js";
 import { feedbackRepo, analysisRepo, type Db } from "../shared/db.js";
@@ -22,7 +21,7 @@ import {
   type BatchObservation,
 } from "../shared/batch-analysis.js";
 import { MODELS } from "../../config.js";
-import type { AnalysisOptions, AnalysisResult, CroProvider, ImagePart } from "../shared/types.js";
+import type { AnalysisOptions, AnalysisResult, ImagePart } from "../shared/types.js";
 
 /** Internal result that may carry observations from batched analysis. */
 interface InternalAnalysisResult {
@@ -146,7 +145,7 @@ export function normalizeAnalysisResponse(parsed: Record<string, unknown>): Reco
 
 export const ANALYSIS_SCHEMA_HINT = `{
   "id": "string (unique identifier)",
-  "overallAssessment": "string. Plain text with EXACTLY 4 parts separated by \\n\\n. PART 1: one-sentence headline verdict (< 25 words, contains a clear positive/negative signal word). PART 2: short intro label ending with a colon, immediately followed by (1) (2) (3)... numbered findings (3–6 items, lowercase after each number, comma-separated, final item ends with a period). PART 3: 1–2 diagnosis sentences interpreting the combined effect of the findings. PART 4: 1–2 priority-action sentences starting with \\"Fixing\\", \\"Addressing\\", or \\"Prioritizing\\". 150–250 words total. Never use markdown, headers, or bullet characters — use exactly the (1) numbering style.",
+  "overallAssessment": "string. 200-300 words of plain prose, paragraphs separated by \\n\\n. Descriptive and informational — not a verdict, not a sales pitch. Cover four things in order, in your own words: (a) the funnel's psychological approach (how it tries to capture intent, build trust, escalate commitment, and convert — describe what the funnel is trying to do, neutrally); (b) concrete observations from the screenshots (layout, sections, components present — reference specific pages); (c) industry context (how this compares to common patterns for this funnel type — what's standard, what's present, what's absent, framed as information); (d) notable gaps or strengths in proportion to the evidence. A neutral or balanced overall tone is fine. Avoid quantitative claims you can't verify. Avoid markdown.",
   "testIdeas": [
     {
       "id": "string (unique identifier)",
@@ -155,8 +154,8 @@ export const ANALYSIS_SCHEMA_HINT = `{
       "impact": "High | Medium | Low",
       "effort": "High | Medium | Low",
       "rationale": "string (one-sentence rationale)",
-      "estimatedConversionUplift": "string (e.g. +5% relative uplift)",
-      "estimatedRevenueImpact": "string (estimated monthly revenue increase)"
+      "estimatedConversionUplift": "concise phrase, max 30 chars (e.g. '+3–6% CR')",
+      "estimatedRevenueImpact": "concise phrase, max 40 chars (e.g. '+$2–5K MRR' or '+5–8% revenue lift'). No prose paragraphs."
     }
   ],
   "criticalFixes": [
@@ -192,14 +191,10 @@ export interface AnalysisService {
 }
 
 export function createAnalysisService(
-  ai: GoogleGenAI,
+  anthropic: Anthropic,
   db: Db,
   appUrl: string,
-  anthropic?: Anthropic,
-  provider?: CroProvider,
 ): AnalysisService {
-  const resolvedProvider = provider ?? (anthropic ? "claude" : "gemini");
-
   function buildPromptText(options: AnalysisOptions, likedContext: string): string {
     const objectiveContext = options.objective
       ? `\n\nUSER'S PRIMARY OBJECTIVE: ${options.objective}. Prioritize recommendations that align with this goal.`
@@ -246,121 +241,19 @@ Provide these as strings in the 'estimatedConversionUplift' and 'estimatedRevenu
     );
   }
 
-  async function runAnalysisWithClaude(
-    options: AnalysisOptions,
-    promptText: string,
-    manifestPages?: readonly ManifestPageSummary[],
-  ): Promise<InternalAnalysisResult> {
-    // Use batched path for large crawls with manifest data
-    if (
-      manifestPages &&
-      manifestPages.length > 0 &&
-      options.imageParts.length > DEFAULT_BATCH_SIZE
-    ) {
-      console.log(
-        `>>> STARTING BATCHED AI ANALYSIS with provider: claude-haiku ` +
-          `(${options.imageParts.length} images > ${DEFAULT_BATCH_SIZE} threshold)`,
-      );
-      const startTime = Date.now();
-
-      const { result, observations } = await runBatchedAnalysis(anthropic!, {
-        imageParts: options.imageParts,
-        manifestPages,
-        businessContext: promptText,
-        schema: analysisZodSchema,
-        schemaHint: ANALYSIS_SCHEMA_HINT,
-        gemini: ai,
-        geminiResponseSchema: analysisResponseSchema,
-        normalize: normalizeAnalysisResponse,
-      });
-
-      const duration = Date.now() - startTime;
-      console.log(`>>> BATCHED AI ANALYSIS COMPLETED (claude-haiku) in ${duration}ms`);
-
-      const analysis = { ...result, testIdeas: addSlugsToTestIdeas(result.testIdeas) } as AnalysisResult;
-      return { analysis, observations };
-    }
-
-    // Single-call path for small crawls or URL-based analysis
-    console.log(">>> STARTING AI ANALYSIS with provider: claude-haiku");
-    const startTime = Date.now();
-
-    const result = await generateWithClaude(anthropic!, {
-      model: MODELS.claudeHaiku,
-      system: options.systemInstruction ?? ANALYSIS_SYSTEM_INSTRUCTION,
-      prompt: promptText,
-      imageParts: options.imageParts,
-      maxTokens: 8192,
-      schema: analysisZodSchema,
-      schemaHint: ANALYSIS_SCHEMA_HINT,
-      gemini: ai,
-      geminiResponseSchema: analysisResponseSchema,
-      normalize: normalizeAnalysisResponse,
-    });
-
-    const duration = Date.now() - startTime;
-    console.log(`>>> AI ANALYSIS COMPLETED (claude-haiku) in ${duration}ms`);
-
-    const analysis = { ...result, testIdeas: addSlugsToTestIdeas(result.testIdeas) } as AnalysisResult;
-    return { analysis };
-  }
-
-  async function runAnalysisWithGemini(
-    options: AnalysisOptions,
-    promptText: string,
-  ): Promise<AnalysisResult> {
-    console.log(
-      `>>> STARTING AI ANALYSIS with model: ${MODELS.geminiFlash}`,
-    );
-    const startTime = Date.now();
-
-    const response = await withRetry(() =>
-      ai.models.generateContent({
-        model: MODELS.geminiFlash,
-        contents: [
-          {
-            parts: [
-              ...(options.imageParts as ImagePart[]),
-              { text: promptText },
-            ],
-          },
-        ],
-        config: {
-          systemInstruction:
-            options.systemInstruction ?? ANALYSIS_SYSTEM_INSTRUCTION,
-          responseMimeType: "application/json",
-          responseSchema: analysisResponseSchema,
-        },
-      }),
-    );
-
-    const duration = Date.now() - startTime;
-    console.log(`>>> AI ANALYSIS COMPLETED (gemini) in ${duration}ms`);
-
-    const text = response.text;
-    if (!text) {
-      throw new Error(
-        "The AI failed to generate the analysis. Please try again.",
-      );
-    }
-
-    const parsed = JSON.parse(text) as AnalysisResult;
-    return { ...parsed, testIdeas: addSlugsToTestIdeas(parsed.testIdeas) };
-  }
-
   async function runAnalysis(
     options: AnalysisOptions,
     manifestPages?: readonly ManifestPageSummary[],
   ): Promise<InternalAnalysisResult> {
     const totalStart = Date.now();
     console.log(
-      `[CRO:analysis] Starting analysis — provider=${resolvedProvider}, ` +
+      `[CRO:analysis] Starting Claude analysis — ` +
         `images=${options.imageParts.length}, hasObjective=${!!options.objective}, ` +
         `hasTraffic=${!!options.trafficVolume}, hasTxns=${!!options.monthlyTransactions}, ` +
         `manifestPages=${manifestPages?.length ?? 0}`,
     );
 
-    // Fetch "liked" ideas from the database to "learn" from them
+    // Fetch "liked" ideas from the database to "learn" from them.
     let likedContext = "";
     try {
       const likedRows = await feedbackRepo.getLikedRecent(db);
@@ -377,31 +270,53 @@ Provide these as strings in the 'estimatedConversionUplift' and 'estimatedRevenu
     const promptText = buildPromptText(options, likedContext);
     console.log(`[CRO:analysis] Built prompt: ${promptText.length} chars`);
 
-    // Gemini first (fast, single-call, sees all images), Claude Haiku fallback
-    try {
-      const result = await runAnalysisWithGemini(options, promptText);
+    // Batched path for large crawls; single-call for small batches and URL/upload mode.
+    if (
+      manifestPages &&
+      manifestPages.length > 0 &&
+      options.imageParts.length > DEFAULT_BATCH_SIZE
+    ) {
+      const startTime = Date.now();
+      const { result, observations } = await runBatchedAnalysis(anthropic, {
+        imageParts: options.imageParts,
+        manifestPages,
+        businessContext: promptText,
+        schema: analysisZodSchema,
+        schemaHint: ANALYSIS_SCHEMA_HINT,
+        normalize: normalizeAnalysisResponse,
+      });
+      const analysis = {
+        ...result,
+        testIdeas: addSlugsToTestIdeas(result.testIdeas),
+      } as AnalysisResult;
       console.log(
-        `[CRO:analysis] Complete — provider=gemini, testIdeas=${result.testIdeas.length}, ` +
-          `totalTime=${Date.now() - totalStart}ms`,
+        `[CRO:analysis] Complete (batched) — testIdeas=${analysis.testIdeas.length}, ` +
+          `observations=${observations?.length ?? 0} batches, ` +
+          `totalTime=${Date.now() - totalStart}ms (analysis ${Date.now() - startTime}ms)`,
       );
-      return { analysis: result };
-    } catch (err) {
-      console.error(
-        "[CRO:analysis] Gemini analysis failed, falling back to Claude Haiku:",
-        err instanceof Error ? err.message : err,
-      );
+      return { analysis, observations };
     }
 
-    if (anthropic) {
-      const internal = await runAnalysisWithClaude(options, promptText, manifestPages);
-      console.log(
-        `[CRO:analysis] Complete — provider=claude-haiku, testIdeas=${internal.analysis.testIdeas.length}, ` +
-          `observations=${internal.observations?.length ?? 0}, totalTime=${Date.now() - totalStart}ms`,
-      );
-      return internal;
-    }
+    const result = await generateWithClaude(anthropic, {
+      model: MODELS.claudeHaiku,
+      system: options.systemInstruction ?? ANALYSIS_SYSTEM_INSTRUCTION,
+      prompt: promptText,
+      imageParts: options.imageParts,
+      maxTokens: 8192,
+      schema: analysisZodSchema,
+      schemaHint: ANALYSIS_SCHEMA_HINT,
+      normalize: normalizeAnalysisResponse,
+    });
 
-    throw new Error("Gemini analysis failed and no Anthropic client available for fallback");
+    const analysis = {
+      ...result,
+      testIdeas: addSlugsToTestIdeas(result.testIdeas),
+    } as AnalysisResult;
+    console.log(
+      `[CRO:analysis] Complete (single-call) — testIdeas=${analysis.testIdeas.length}, ` +
+        `totalTime=${Date.now() - totalStart}ms`,
+    );
+    return { analysis };
   }
 
   return {
@@ -452,7 +367,7 @@ Provide these as strings in the 'estimatedConversionUplift' and 'estimatedRevenu
           `${Object.keys(crawlData.manifest.sectionIndex).length} sections in ${Date.now() - loadStart}ms`,
       );
 
-      // Extract manifest page summaries for batched analysis
+      // Extract manifest page summaries for batched analysis.
       const manifestPages: ManifestPageSummary[] = crawlData.manifest.pages.map((p) => ({
         seq: p.seq,
         url: p.url,

@@ -112,7 +112,7 @@ describe("dedupeScreenshotsStep", () => {
     );
   });
 
-  it("removes visually duplicate pages", async () => {
+  it("removes visually duplicate pages (same URL)", async () => {
     const img1 = join(testDir, "page1.jpg");
     const img2 = join(testDir, "page2.jpg");
     const img3 = join(testDir, "page3.jpg");
@@ -122,10 +122,13 @@ describe("dedupeScreenshotsStep", () => {
     await writeFile(img2, sameBuf);
     await writeFile(img3, await checkerboardJpeg());
 
+    // dedupePages now requires same URL for visual dedup. Pages 1+2
+    // share a URL → collapse via visual hash; page 3 has its own URL +
+    // distinct image so it stays.
     const output = makeCrawlOutput([
-      makePage(1, img1),
-      makePage(2, img2),
-      makePage(3, img3),
+      makePage(1, img1, { url: "https://example.com/a" }),
+      makePage(2, img2, { url: "https://example.com/a" }),
+      makePage(3, img3, { url: "https://example.com/b" }),
     ]);
     const ctx = contextWithCrawlOutput(output);
 

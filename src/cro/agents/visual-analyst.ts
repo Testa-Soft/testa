@@ -1,21 +1,24 @@
 /**
- * Visual Analyst Agent — per-page CRO analysis using Gemini Flash vision.
+ * Visual Analyst Agent — per-page CRO analysis using Claude Haiku 4.5.
  *
  * Each page screenshot is analyzed individually with running funnel context
  * (summaries of previously analyzed pages), producing structured observations.
+ * Designed to be called during crawl (via onPageCaptured) so analysis
+ * happens in parallel with page capture.
  *
- * Designed to be called during crawl (via onPageCaptured) so analysis happens
- * in parallel with page capture.
+ * Migrated from Gemini Flash → Claude Haiku to consolidate on a single
+ * provider. Schema/hint pattern matches every other CRO Claude call so
+ * generateWithClaude's repair pipeline applies uniformly.
  */
-
-import { Type } from "@google/genai";
-import type { GoogleGenAI } from "@google/genai";
+import type Anthropic from "@anthropic-ai/sdk";
+import { z } from "zod";
 import type { PageObservation } from "../shared/batch-analysis.js";
-import { withRetry } from "../shared/gemini.js";
-import { withLlmCall } from "../../observability/llm-instrument.js";
+import { generateWithClaude } from "../shared/claude-cro.js";
 import { MODELS } from "../../config.js";
+import { getPrompt } from "../console/prompt-registry.js";
 
-const DEFAULT_MODEL = MODELS.geminiFlash;
+const DEFAULT_MODEL = MODELS.claudeHaiku;
+const PROMPT_NAME = "observation.system";
 
 /** Minimal page info needed by the visual analyst. */
 export interface VisualAnalystPageInput {
@@ -30,74 +33,49 @@ export interface VisualAnalystObservation extends PageObservation {
   readonly summary: string;
 }
 
-/** Gemini response schema for structured per-page observation. */
-const observationResponseSchema = {
-  type: Type.OBJECT,
-  properties: {
-    pageUrl: { type: Type.STRING },
-    pageTitle: { type: Type.STRING },
-    issues: {
-      type: Type.ARRAY,
-      items: { type: Type.STRING },
-      description: "Specific CRO issues found on this page",
-    },
-    opportunities: {
-      type: Type.ARRAY,
-      items: { type: Type.STRING },
-      description: "Specific improvement opportunities",
-    },
-    heuristicNotes: {
-      type: Type.OBJECT,
-      properties: {
-        usability: { type: Type.STRING },
-        clarity: { type: Type.STRING },
-        friction: { type: Type.STRING },
-        trust: { type: Type.STRING },
-        style: { type: Type.STRING },
-      },
-      required: ["usability", "clarity", "friction", "trust", "style"],
-    },
-    summary: {
-      type: Type.STRING,
-      description: "One-sentence summary of this page for funnel context",
-    },
+const heuristicNotesSchema = z.object({
+  usability: z.string(),
+  clarity: z.string(),
+  friction: z.string(),
+  trust: z.string(),
+  style: z.string(),
+});
+
+const observationSchema = z.object({
+  pageUrl: z.string(),
+  pageTitle: z.string(),
+  issues: z.array(z.string()),
+  opportunities: z.array(z.string()),
+  heuristicNotes: heuristicNotesSchema,
+  summary: z.string(),
+});
+
+const OBSERVATION_SCHEMA_HINT = `{
+  "pageUrl": "string",
+  "pageTitle": "string",
+  "issues": ["string — specific CRO issue found on this page"],
+  "opportunities": ["string — specific improvement opportunity"],
+  "heuristicNotes": {
+    "usability": "string",
+    "clarity": "string",
+    "friction": "string",
+    "trust": "string",
+    "style": "string"
   },
-  required: [
-    "pageUrl",
-    "pageTitle",
-    "issues",
-    "opportunities",
-    "heuristicNotes",
-    "summary",
-  ],
-} as const;
-
-const SYSTEM_INSTRUCTION = `You are a senior Conversion Rate Optimization analyst performing a page-by-page funnel audit.
-
-For each page screenshot you receive, analyze it for:
-- Usability problems (navigation confusion, broken flows, hidden CTAs)
-- Clarity issues (unclear value proposition, ambiguous messaging)
-- Friction points (too many form fields, unclear progress, missing info)
-- Trust gaps (missing social proof, no security badges, unclear policies)
-- Style problems (visual hierarchy issues, inconsistent design, poor readability)
-- Improvement opportunities visible in the screenshot
-
-Be specific: reference exact elements, sections, and visible content.
-If the screenshot is partially broken, note this and work with what's visible.
-
-You will receive context about previously analyzed pages in the funnel — use this to identify cross-page patterns and funnel flow issues.`;
+  "summary": "string — one sentence describing this page for funnel context"
+}`;
 
 /**
  * Stateful per-page visual analyst. Maintains memory of previously analyzed
  * pages so each new analysis has funnel context.
  */
 export class VisualAnalyst {
-  private readonly gemini: GoogleGenAI;
+  private readonly anthropic: Anthropic;
   private readonly model: string;
   private readonly analyzedPages: VisualAnalystObservation[] = [];
 
-  constructor(gemini: GoogleGenAI, model = DEFAULT_MODEL) {
-    this.gemini = gemini;
+  constructor(anthropic: Anthropic, model = DEFAULT_MODEL) {
+    this.anthropic = anthropic;
     this.model = model;
   }
 
@@ -120,9 +98,6 @@ export class VisualAnalyst {
     const memoryContext = this.buildMemoryContext();
     const prompt = this.buildPrompt(page, memoryContext, tiles.length);
 
-    // Build the parts array: tiles in order, then the prompt text. The
-    // prompt's "TILES" header tells the model the images are slices of
-    // one page when there are multiple.
     const imageParts = tiles.map((buf) => ({
       inlineData: {
         mimeType: "image/jpeg" as const,
@@ -136,43 +111,25 @@ export class VisualAnalyst {
     );
     const start = Date.now();
 
-    const response = await withRetry(
-      () =>
-        withLlmCall(
-          { provider: "gemini", model: this.model, op: "visual_analyst.analyze" },
-          () => this.gemini.models.generateContent({
-            model: this.model,
-            contents: [
-              {
-                parts: [
-                  ...imageParts,
-                  { text: prompt },
-                ],
-              },
-            ],
-            config: {
-              systemInstruction: SYSTEM_INSTRUCTION,
-              responseMimeType: "application/json",
-              responseSchema: observationResponseSchema,
-            },
-          }),
-        ),
-      3,
-      2000,
-    );
+    const result = await generateWithClaude(this.anthropic, {
+      model: this.model,
+      system: getPrompt(PROMPT_NAME),
+      prompt,
+      imageParts,
+      maxTokens: 2048,
+      schema: observationSchema,
+      schemaHint: OBSERVATION_SCHEMA_HINT,
+      observability: {
+        promptName: PROMPT_NAME,
+        taskName: "visual-analysis",
+      },
+    });
 
-    const text = response.text;
-    if (!text) {
-      throw new Error(
-        `Gemini returned empty response for page ${page.seq}: ${page.url}`,
-      );
-    }
-
-    const parsed = JSON.parse(text) as VisualAnalystObservation;
-
-    // Ensure url/title match the input (Gemini may echo incorrectly)
+    // Defensive: pin url/title to the canonical input regardless of what
+    // the model echoes — the orchestrator relies on these matching the
+    // crawled page record so the manifest stays consistent.
     const observation: VisualAnalystObservation = {
-      ...parsed,
+      ...result,
       pageUrl: page.url,
       pageTitle: page.title,
     };

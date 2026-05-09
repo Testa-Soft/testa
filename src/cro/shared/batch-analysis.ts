@@ -11,17 +11,33 @@
  */
 
 import type Anthropic from "@anthropic-ai/sdk";
-import type { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
 import type { ImagePart, AnalysisResult } from "./types.js";
 import { generateWithClaude } from "./claude-cro.js";
 import { buildObservationPrompt, buildSynthesisPrompt } from "./prompts.js";
 import { getPrompt } from "../console/prompt-registry.js";
 import { MODELS } from "../../config.js";
+import { pLimit } from "../../workflows/funnel-crawl/crawler/async-utils.js";
 
 // ── Configuration ──
 
 export const DEFAULT_BATCH_SIZE = 30;
+/**
+ * Max concurrent Phase 1 vision batches in flight at once. Each batch is
+ * a heavy Sonnet call with ~30 images attached, and unbounded
+ * parallelism here was the dominant `RetryExhaustedError` source during
+ * peak hours (a 200-page audit at the default batch size fans out to 7
+ * concurrent calls — guaranteed to trip the rate limit). 2 is the sweet
+ * spot: enough throughput to stay fast on small-to-medium audits, low
+ * enough that the global Anthropic gate (Tier 2.2) absorbs overflow
+ * gracefully without queuing forever. Override via env if Bedrock quota
+ * proves materially higher than what we measure today.
+ */
+const PHASE1_CONCURRENCY = (() => {
+  const raw = process.env["PHASE1_CONCURRENCY"];
+  const n = raw ? Number(raw) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : 2;
+})();
 
 // ── Phase 1 output schema ──
 
@@ -155,7 +171,6 @@ async function observeBatch(
   imageParts: readonly ImagePart[],
   manifestSummary: string,
   batchIndex: number,
-  gemini?: GoogleGenAI,
 ): Promise<BatchObservation> {
   const label = `batch-${batchIndex + 1}`;
   console.log(
@@ -173,7 +188,6 @@ async function observeBatch(
     maxTokens: 16384,
     schema: batchObservationSchema,
     schemaHint: OBSERVATION_SCHEMA_HINT,
-    gemini,
     observability: { promptName: "observation.system", taskName: "visual-analysis" },
   });
 
@@ -196,10 +210,6 @@ export interface SynthesizeOptions {
   readonly schemaHint: string;
   /** Business context prompt text (objective, traffic, liked ideas, etc.). */
   readonly businessContext: string;
-  /** Optional Gemini client for last-resort fallback. */
-  readonly gemini?: GoogleGenAI;
-  /** Optional Gemini response schema for fallback. */
-  readonly geminiResponseSchema?: Record<string, unknown>;
   /** Optional normalizer for response shape mismatches. */
   readonly normalize?: (parsed: Record<string, unknown>) => Record<string, unknown>;
 }
@@ -224,8 +234,6 @@ async function synthesizeTestIdeas(
     maxTokens: 8192,
     schema: opts.schema,
     schemaHint: opts.schemaHint,
-    gemini: opts.gemini,
-    geminiResponseSchema: opts.geminiResponseSchema,
     normalize: opts.normalize,
     observability: { promptName: "synthesis.system", taskName: "test-synthesizer" },
   });
@@ -253,10 +261,6 @@ export interface BatchAnalysisOptions {
   readonly schemaHint: string;
   /** Max screenshots per batch. Default: DEFAULT_BATCH_SIZE. */
   readonly batchSize?: number;
-  /** Optional Gemini client for fallback. */
-  readonly gemini?: GoogleGenAI;
-  /** Optional Gemini response schema. */
-  readonly geminiResponseSchema?: Record<string, unknown>;
   /** Optional normalizer for response shape mismatches. */
   readonly normalize?: (parsed: Record<string, unknown>) => Record<string, unknown>;
 }
@@ -284,17 +288,19 @@ export async function runBatchedAnalysis(
   // Build the manifest summary once (shared by all batches)
   const manifestSummary = buildManifestSummaryText(opts.manifestPages);
 
-  // ── Phase 1: parallel observe ──
-  const batchPromises: Promise<BatchObservation>[] = [];
+  // ── Phase 1: bounded-parallel observe ──
+  // pLimit takes task factories (() => Promise<T>), not promises, so
+  // each batch is wrapped in a thunk. Order is preserved.
+  const batchTasks: (() => Promise<BatchObservation>)[] = [];
   for (let i = 0; i < numBatches; i++) {
     const start = i * batchSize;
     const batchImages = opts.imageParts.slice(start, start + batchSize);
-    batchPromises.push(
-      observeBatch(client, batchImages, manifestSummary, i, opts.gemini),
+    batchTasks.push(() =>
+      observeBatch(client, batchImages, manifestSummary, i),
     );
   }
 
-  const observations = await Promise.all(batchPromises);
+  const observations = await pLimit(PHASE1_CONCURRENCY, batchTasks);
   const phase1Ms = Date.now() - pipelineStart;
   const totalObservations = observations.reduce(
     (sum, o) => sum + o.pageObservations.length,
@@ -310,8 +316,6 @@ export async function runBatchedAnalysis(
     schema: opts.schema,
     schemaHint: opts.schemaHint,
     businessContext: opts.businessContext,
-    gemini: opts.gemini,
-    geminiResponseSchema: opts.geminiResponseSchema,
     normalize: opts.normalize,
   });
 
