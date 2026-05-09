@@ -171,6 +171,15 @@ Respond with structured JSON only.`;
 export function buildSynthesisPrompt(
   observations: readonly { pageObservations: readonly { pageUrl: string; pageTitle: string; issues: readonly string[]; opportunities: readonly string[]; heuristicNotes: { usability: string; clarity: string; friction: string; trust: string; style: string } }[]; crossPagePatterns: readonly string[]; quickWins: readonly string[] }[],
   businessContext: string,
+  context?: {
+    readonly insights?: unknown;
+    readonly competitive?: unknown;
+    readonly baseline?: {
+      readonly monthlyTraffic?: number;
+      readonly monthlyTransactions?: number;
+      readonly baselineConversionRatePct?: number;
+    };
+  },
 ): string {
   const allObservations = observations.flatMap((batch) => batch.pageObservations);
   const allCrossPagePatterns = observations.flatMap((batch) => batch.crossPagePatterns);
@@ -196,68 +205,49 @@ export function buildSynthesisPrompt(
       ? `\n\nQUICK WINS IDENTIFIED:\n${allQuickWins.map((w) => `- ${w}`).join("\n")}`
       : "";
 
+  // Inject pre-computed insights / competitive / baseline math so the
+  // synthesizer can ground test ideas in heuristic gaps, competitor
+  // positioning, and honest numerical context — not just observations.
+  const insightsSection =
+    context?.insights !== undefined
+      ? `\n\nHEURISTIC INSIGHTS (from insights-aggregator):\n${JSON.stringify(context.insights, null, 2)}`
+      : "";
+  const competitiveSection =
+    context?.competitive !== undefined
+      ? `\n\nCOMPETITIVE LANDSCAPE (from competitive-researcher):\n${JSON.stringify(context.competitive, null, 2)}`
+      : "";
+  const baselineSection =
+    context?.baseline?.baselineConversionRatePct !== undefined
+      ? `\n\nBASELINE METRICS (computed from inputs — use these for honest impact estimates, do not invent numbers):
+- Monthly traffic: ${context.baseline.monthlyTraffic ?? "unknown"} sessions
+- Monthly transactions: ${context.baseline.monthlyTransactions ?? "unknown"}
+- Current conversion rate: ${context.baseline.baselineConversionRatePct.toFixed(2)}%
+- A 1% relative CR uplift on this baseline = ${
+          context.baseline.monthlyTransactions !== undefined
+            ? `${(context.baseline.monthlyTransactions * 0.01).toFixed(1)} extra monthly transactions`
+            : "unknown"
+        }
+Anchor estimatedConversionUplift / estimatedRevenueImpact to these numbers. Use ranges (e.g. "+2–5% CR") rather than single point values.`
+      : "";
+
   return `You have detailed page-by-page CRO observations from a full funnel analysis below.
 Use these observations to generate the \`overallAssessment\`, exactly 5 high-impact A/B test ideas, and 0-3 critical fixes.
 
 PAGE OBSERVATIONS (${allObservations.length} pages analyzed):
-${observationsSummary}${patternsSection}${quickWinsSection}
+${observationsSummary}${patternsSection}${quickWinsSection}${insightsSection}${competitiveSection}${baselineSection}
 
 BUSINESS CONTEXT:
 ${businessContext}
 
-═══════════════════════════════════════════════════════════════════════
-\`overallAssessment\` — REQUIRED 4-PART STRUCTURE (plain text string)
-═══════════════════════════════════════════════════════════════════════
-
-The \`overallAssessment\` field must always follow this EXACT structure, in this exact order, separated by blank lines (\\n\\n):
-
-PART 1 — HEADLINE VERDICT
-One punchy sentence summarizing the overall state of the funnel.
-- Self-contained, opinionated, under 25 words
-- Must contain a clear positive or negative signal word (e.g. "strong", "hemorrhaging", "sharp", "losing", "broken", "high-converting")
-- This becomes the bold headline on the frontend
-
-PART 2 — INTRO LABEL + NUMBERED LIST
-A short intro label ending with a colon, immediately followed by 3–6 findings as a numbered list using EXACTLY this format:
-  [Intro label]: (1) finding one, (2) finding two, (3) finding three.
-- The intro label must be short and end with \`:\` — examples: "The biggest revenue killers:", "The core conversion blockers:", "The primary growth opportunities:", "The highest-impact issues:"
-- Use \`(1)\`, \`(2)\`, \`(3)\` numbering — NEVER \`1.\`, \`-\`, \`•\`, or any other bullet style
-- Always lowercase letter immediately after the number
-- Always comma-separated between items
-- Final item ends with a period, NOT a comma
-- Each item is a concise noun phrase or short clause — NOT a full sentence
-- Aim for 3–6 items; never exceed 6
-
-PART 3 — DIAGNOSIS
-1–2 sentences interpreting what the pattern of issues means at a higher level. The "so what" — not a repetition of the list, but an interpretation of their combined effect.
-
-PART 4 — PRIORITY ACTIONS
-1–2 sentences naming the 2–3 highest-ROI fixes. Must START with one of: "Fixing", "Addressing", or "Prioritizing". This becomes a "Priority Actions" callout block on the frontend.
-
-EXAMPLE OUTPUT (mirror the cadence, not the words):
-
-This funnel has strong conversion potential but is hemorrhaging trust and clarity at every step.
-
-The biggest revenue killers: (1) generic hero copy that doesn't speak to the target segment, (2) no social proof above the fold, (3) checkout form with 8 unnecessary fields, (4) missing urgency signals near the add-to-cart button.
-
-The funnel is technically functional but trust erosion and clarity gaps are likely causing 30–40% abandonment at the offer page.
-
-Fixing the email capture messaging, cleaning up the checkout dummy data, and re-engineering the pricing/discount presentation are the highest-ROI moves. Addressing the missing social proof above the fold compounds those wins by reducing top-of-funnel skepticism before users ever reach the offer.
-
-HARD RULES:
-- Always exactly 4 parts in this order — headline, numbered list, diagnosis, priority actions
-- Never use markdown, headers, or extra line breaks inside the string — only \`\\n\\n\` between the 4 parts
-- Total length: 150–250 words (not shorter, not longer)
-- Headline always first; Priority Actions always last
-- The \`overallAssessment\` is a plain text STRING in the JSON response — do not split it into multiple JSON fields
-
-═══════════════════════════════════════════════════════════════════════
+For the \`overallAssessment\` field, follow the descriptive 4-paragraph structure described in the schema (psychological approach → observations → industry context → notable gaps/strengths). The schema description in the system prompt is authoritative — match its tone (neutral, evidence-based, proportionate to the evidence). It is fine for the overall assessment to be balanced or non-critical when the evidence supports that.
 
 For the test ideas, prioritize:
 1. Address the most impactful cross-page patterns
 2. Target the biggest friction/trust/clarity gaps
 3. Incorporate quick wins where they align with high-impact tests
 4. Are specific and actionable (not generic advice)
+5. When heuristic insights are provided, ground at least one test idea in the lowest-scoring heuristic
+6. When competitive landscape is provided, surface gaps where competitors clearly outperform
 
 Additionally, identify critical fixes — broken functionality, missing elements, accessibility blockers, or UX bugs visible in the observations. These are defects, NOT optimization experiments. If the funnel has no critical issues, return an empty criticalFixes array.
 
@@ -277,6 +267,18 @@ export interface RoadmapPromptInputs {
   readonly baselineCR: number;
   /** CRO observations from the analysis phase (if available). */
   readonly observationsText?: string;
+  /**
+   * Pre-computed insights (heuristic scores, design system, copywriting,
+   * business model). When provided, decision-tree branch interpretations
+   * can reference heuristic gaps and connect tests to deeper themes.
+   */
+  readonly insights?: unknown;
+  /**
+   * Pre-computed competitive landscape. When provided, decision-tree
+   * branch interpretations can reference competitor positioning when
+   * choosing follow-up tests.
+   */
+  readonly competitive?: unknown;
 }
 
 export function buildRoadmapContext(opts: RoadmapPromptInputs): string {
@@ -288,12 +290,21 @@ export function buildRoadmapContext(opts: RoadmapPromptInputs): string {
     testsBlock += `\n- Additional Available Tests (use to fill roadmap): ${remainingTests.map((t) => `\n  - ${t.name}: ${t.hypothesis}`).join("")}`;
   }
 
+  const insightsBlock =
+    opts.insights !== undefined
+      ? `\n\nPRE-COMPUTED HEURISTIC INSIGHTS (from insights-aggregator — use to ground branch interpretations):\n${JSON.stringify(opts.insights, null, 2)}`
+      : "";
+  const competitiveBlock =
+    opts.competitive !== undefined
+      ? `\n\nPRE-COMPUTED COMPETITIVE LANDSCAPE (from competitive-researcher — use when choosing follow-up tests):\n${JSON.stringify(opts.competitive, null, 2)}`
+      : "";
+
   return `INPUTS:
 ${testsBlock}
 - Primary Objective: ${opts.objective}
 - Monthly Traffic Volume: ${opts.trafficVolume}
 - Monthly Transactions: ${opts.monthlyTransactions}
-- Calculated Baseline Conversion Rate: ${opts.baselineCR > 0 ? opts.baselineCR.toFixed(2) + "%" : "Unknown"}${opts.observationsText ? `\n\nDETAILED PAGE-BY-PAGE CRO OBSERVATIONS (from prior analysis):\n${opts.observationsText}` : ""}`;
+- Calculated Baseline Conversion Rate: ${opts.baselineCR > 0 ? opts.baselineCR.toFixed(2) + "%" : "Unknown"}${opts.observationsText ? `\n\nDETAILED PAGE-BY-PAGE CRO OBSERVATIONS (from prior analysis):\n${opts.observationsText}` : ""}${insightsBlock}${competitiveBlock}`;
 }
 
 /** Call A: Decision tree + holistic strategy (the bulk of the output). */

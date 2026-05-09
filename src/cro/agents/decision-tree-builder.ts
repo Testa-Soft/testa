@@ -71,10 +71,18 @@ export class DecisionTreeBuilder {
     },
     allTests?: readonly { readonly name: string; readonly hypothesis: string }[],
     onProgress?: BuildProgressCallback,
+    /**
+     * Optional pre-computed insights + competitive context. When passed,
+     * branch interpretations can reference heuristic gaps + competitor
+     * positioning when choosing follow-up tests.
+     */
+    auxContext?: { readonly insights?: unknown; readonly competitive?: unknown },
   ): Promise<DecisionTreeResult> {
     console.log(
       `[CRO:decision-tree-builder] Building from ${selectedTests.length} liked tests ` +
-        `(${allTests?.length ?? 0} total), observationsText=${observationsText.length} chars`,
+        `(${allTests?.length ?? 0} total), observationsText=${observationsText.length} chars` +
+        (auxContext?.insights ? ", +insights" : "") +
+        (auxContext?.competitive ? ", +competitive" : ""),
     );
     const start = Date.now();
 
@@ -86,6 +94,8 @@ export class DecisionTreeBuilder {
       monthlyTransactions: businessContext.monthlyTransactions,
       baselineCR: businessContext.baselineCR,
       observationsText,
+      ...(auxContext?.insights !== undefined ? { insights: auxContext.insights } : {}),
+      ...(auxContext?.competitive !== undefined ? { competitive: auxContext.competitive } : {}),
     };
 
     // ── Phase 1: Structure call ──

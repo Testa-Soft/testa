@@ -10,6 +10,8 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { AnalysisResult } from "../shared/types.js";
 import type { VisualAnalystObservation } from "./visual-analyst.js";
+import type { InsightsResult } from "./insights-aggregator.js";
+import type { CompetitiveResult } from "./competitive-researcher.js";
 import { generateWithClaude } from "../shared/claude-cro.js";
 import { buildSynthesisPrompt } from "../shared/prompts.js";
 import { getPrompt } from "../console/prompt-registry.js";
@@ -20,6 +22,28 @@ import {
 } from "../analysis/service.js";
 import { addSlugsToTestIdeas } from "../shared/utils.js";
 import { MODELS } from "../../config.js";
+
+/**
+ * Optional analysis context the synthesizer can incorporate when it
+ * generates test ideas. Both fields are best-effort — when an agent
+ * hasn't completed by the time the synthesizer fires, we just skip
+ * including them rather than block synthesis.
+ */
+export interface SynthesisContext {
+  readonly insights?: InsightsResult;
+  readonly competitive?: CompetitiveResult;
+  /**
+   * Honest baseline math derived from `trafficVolume` +
+   * `monthlyTransactions`. Lets the model anchor its impact estimates
+   * to a real number instead of guessing from a range string.
+   */
+  readonly baseline?: {
+    readonly monthlyTraffic?: number;
+    readonly monthlyTransactions?: number;
+    /** baselineCR (%) = transactions / traffic × 100. Undefined when either input missing. */
+    readonly baselineConversionRatePct?: number;
+  };
+}
 
 const DEFAULT_MODEL = MODELS.claudeSonnet;
 const SYNTHESIS_PROMPT_NAME = "synthesis.system";
@@ -55,10 +79,15 @@ export class TestSynthesizer {
    *
    * @param observations - Per-page CRO observations from the visual analyst
    * @param businessContext - Business context text (objective, traffic, etc.)
+   * @param context - Optional insights/competitive/baseline-math signals.
+   *                  When provided, the synthesizer prompt is enriched so
+   *                  test ideas reference heuristic gaps, competitive
+   *                  positioning, and honest baseline metrics.
    */
   async synthesize(
     observations: readonly VisualAnalystObservation[],
     businessContext: string,
+    context?: SynthesisContext,
   ): Promise<AnalysisResult> {
     if (observations.length === 0) {
       throw new Error(
@@ -68,12 +97,17 @@ export class TestSynthesizer {
     }
 
     console.log(
-      `[CRO:test-synthesizer] Synthesizing from ${observations.length} page observations`,
+      `[CRO:test-synthesizer] Synthesizing from ${observations.length} page observations` +
+        (context?.insights ? " + insights" : "") +
+        (context?.competitive ? " + competitive" : "") +
+        (context?.baseline?.baselineConversionRatePct !== undefined
+          ? ` + baselineCR=${context.baseline.baselineConversionRatePct.toFixed(2)}%`
+          : ""),
     );
     const start = Date.now();
 
     const batchObs = toBatchFormat(observations);
-    const prompt = buildSynthesisPrompt(batchObs, businessContext);
+    const prompt = buildSynthesisPrompt(batchObs, businessContext, context);
 
     const result = await generateWithClaude(this.anthropic, {
       model: this.model,

@@ -127,6 +127,18 @@ interface AuditState {
   sectionIndex: SectionIndexEntry[];
   /** Crawl area stats computed from classified pages. */
   crawlAreaStats: readonly CrawlAreaStat[];
+  /**
+   * Honest baseline math derived from `trafficVolume` and
+   * `monthlyTransactions` ranges. Threaded into test-synthesizer and
+   * decision-tree-builder so impact estimates anchor to a real number
+   * instead of a free-form range string. Undefined fields when inputs
+   * are missing or unparseable.
+   */
+  readonly baseline: {
+    readonly monthlyTraffic?: number;
+    readonly monthlyTransactions?: number;
+    readonly baselineConversionRatePct?: number;
+  };
 }
 
 /** Declarative rule: when to start an agent, and what to do with the result. */
@@ -136,6 +148,14 @@ interface AgentTrigger {
   readonly canStart: (state: AuditState) => boolean;
   /** Can this trigger fire more than once? */
   readonly repeatable: boolean;
+  /**
+   * Other agent names this trigger should wait for before its `run` is
+   * invoked. The trigger may *fire* (canStart returns true) earlier, but
+   * `run` is held until the named agents have settled. Names refer to
+   * other triggers in the same buildTriggers() set. Cycles are not
+   * checked — keep the dep graph a DAG.
+   */
+  readonly dependsOn?: readonly string[];
   /** Create and run the agent work. Receives current state (snapshot arrays). */
   readonly run: (state: Readonly<AuditState>) => Promise<unknown>;
   /** Handle result — typically update DB and/or fire webhook. */
@@ -272,6 +292,16 @@ export class AuditOrchestrator {
     const store = new ScreenshotStore(runId);
     await store.init();
 
+    // Compute honest baseline math up front. parseRangeToNumber returns
+    // 0 when input is missing/unparseable; we map those back to
+    // undefined so the prompt builder can omit the section cleanly.
+    const auditTrafficNum = parseRangeToNumber(opts.trafficVolume ?? "");
+    const auditTransNum = parseRangeToNumber(opts.monthlyTransactions ?? "");
+    const auditBaselineCR =
+      auditTrafficNum > 0 && auditTransNum > 0
+        ? (auditTransNum / auditTrafficNum) * 100
+        : undefined;
+
     // Shared mutable state that accumulates during crawl
     const state: AuditState = {
       analysisId,
@@ -284,6 +314,13 @@ export class AuditOrchestrator {
       crawlComplete: false,
       sectionIndex: [],
       crawlAreaStats: [],
+      baseline: {
+        ...(auditTrafficNum > 0 ? { monthlyTraffic: auditTrafficNum } : {}),
+        ...(auditTransNum > 0 ? { monthlyTransactions: auditTransNum } : {}),
+        ...(auditBaselineCR !== undefined
+          ? { baselineConversionRatePct: auditBaselineCR }
+          : {}),
+      },
     };
 
     // Define triggers — declarative rules for when agents start
@@ -662,6 +699,15 @@ export class AuditOrchestrator {
       },
       allTests,
       updateJobStep,
+      // Pass through pre-computed insights + competitive from the audit
+      // phase so branch interpretations + roadmap copy can reference
+      // heuristic gaps and competitor positioning. Both may be undefined
+      // for legacy analyses; the builder's prompt omits the sections
+      // cleanly when fields are absent.
+      {
+        ...(storedInsights ? { insights: storedInsights } : {}),
+        ...(storedCompetitive ? { competitive: storedCompetitive } : {}),
+      },
     );
 
     this.completeTask(decisionTreeTaskId);
@@ -1067,18 +1113,48 @@ export class AuditOrchestrator {
         // on `failedPages.length === 0` — that left waitForAgent hanging
         // forever in production when the visual-retry budget exhausted with
         // some pages still failed.
+        //
+        // `dependsOn` makes evaluateTriggers block this run() until the
+        // declared sibling agents complete (with a hard 2-minute skip
+        // ceiling — see `runTrigger`). This grounds synthesis in
+        // heuristic gaps + competitor positioning when those finish first
+        // (typical, since insights ~30s and competitive ~50s), while
+        // bounding wall-clock when a sibling stalls.
         name: "test-synthesizer",
         canStart: (s) => s.crawlComplete && s.observations.length > 0,
         repeatable: false,
         fired: false,
-        run: (s) => {
+        dependsOn: ["insights-aggregator", "competitive-researcher"],
+        run: async (s) => {
           this.logger.info(
             `[test-synthesizer] Launching with ${s.observations.length} observations, ` +
             `${s.pages.length} pages, ${s.pendingAnalyses.length} tracked analyses`,
           );
+          // Read whatever insights / competitive landed so far. Both
+          // are written to the analysis row in onComplete handlers.
+          // The dependsOn wait above means these are normally present,
+          // unless a sibling exceeded the dep-wait deadline and was
+          // skipped — in which case we proceed without that signal.
+          const partialRaw = await analysisRepo.getById(this.db, s.analysisId);
+          const partial = partialRaw ? JSON.parse(partialRaw) : {};
+          const synthCtx = {
+            ...(partial.insights ? { insights: partial.insights } : {}),
+            ...(partial.competitive ? { competitive: partial.competitive } : {}),
+            baseline: s.baseline,
+          };
+          this.logger.info(
+            `[test-synthesizer] context: insights=${partial.insights ? "yes" : "no"}, ` +
+              `competitive=${partial.competitive ? "yes" : "no"}, ` +
+              `baselineCR=${
+                s.baseline.baselineConversionRatePct !== undefined
+                  ? `${s.baseline.baselineConversionRatePct.toFixed(2)}%`
+                  : "unknown"
+              }`,
+          );
           return testSynthesizer.synthesize(
             [...s.observations],
             s.businessContext,
+            synthCtx,
           );
         },
         onComplete: async (result, s) => {
@@ -1133,6 +1209,12 @@ export class AuditOrchestrator {
   /**
    * Evaluate all triggers against current state. Fires agents via
    * BackgroundTaskManager when preconditions are met.
+   *
+   * When a trigger declares `dependsOn`, its `run` is held until each
+   * named sibling agent settles, OR until the per-dep `DEP_WAIT_DEADLINE_MS`
+   * deadline is hit (skip with a warning so a stalled sibling doesn't
+   * indefinitely block the audit). The trigger is still ENQUEUED
+   * immediately — the wait happens inside the enqueued fn.
    */
   private evaluateTriggers(
     triggers: readonly AgentTrigger[],
@@ -1145,6 +1227,8 @@ export class AuditOrchestrator {
       trigger.fired = true;
       this.logger.info(`[trigger] ${trigger.name} activated (obs=${state.observations.length})`);
 
+      const deps = trigger.dependsOn ?? [];
+
       this.taskManager.enqueue({
         analysisId: state.analysisId,
         agentName: trigger.name,
@@ -1152,15 +1236,61 @@ export class AuditOrchestrator {
         // operator console can group them under the right stage. Without
         // this wrap the calls inherit only the auditId/jobId set by the
         // audit runner and end up in the `_unscoped` bucket.
-        fn: () =>
-          runWithLlmContext({ taskName: trigger.name }, () =>
+        fn: async () => {
+          if (deps.length > 0) {
+            await this.waitForDeps(state.analysisId, trigger.name, deps);
+          }
+          return runWithLlmContext({ taskName: trigger.name }, () =>
             trigger.run(state),
-          ),
+          );
+        },
         onComplete: (result) => trigger.onComplete(result, state),
         maxRetries: 2,
         jobId: state.jobId,
       });
     }
+  }
+
+  /**
+   * Wait for each named sibling agent to finish. Per-dep deadline so a
+   * stalled sibling never indefinitely blocks the dependent. Logs a
+   * skip notice when the deadline fires.
+   */
+  private async waitForDeps(
+    analysisId: string,
+    triggerName: string,
+    deps: readonly string[],
+  ): Promise<void> {
+    const DEP_WAIT_DEADLINE_MS = 120_000; // 2 minutes per dep
+    await Promise.all(
+      deps.map(async (dep) => {
+        const start = Date.now();
+        const result = await Promise.race([
+          this.taskManager
+            .waitForAgent(analysisId, dep)
+            .then(() => "ok" as const)
+            .catch((err) => {
+              this.logger.warning(
+                `[deps] ${triggerName}: dependency ${dep} threw — proceeding without it (${err instanceof Error ? err.message : String(err)})`,
+              );
+              return "error" as const;
+            }),
+          new Promise<"timeout">((resolve) =>
+            setTimeout(() => resolve("timeout"), DEP_WAIT_DEADLINE_MS),
+          ),
+        ]);
+        const elapsed = Date.now() - start;
+        if (result === "timeout") {
+          this.logger.warning(
+            `[deps] ${triggerName}: dep ${dep} not done after ${elapsed}ms (deadline ${DEP_WAIT_DEADLINE_MS}ms) — skipping`,
+          );
+        } else if (result === "ok") {
+          this.logger.info(
+            `[deps] ${triggerName}: dep ${dep} ready (waited ${elapsed}ms)`,
+          );
+        }
+      }),
+    );
   }
 
   // ── Private helpers ──
