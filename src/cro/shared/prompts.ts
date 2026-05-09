@@ -239,7 +239,51 @@ ${observationsSummary}${patternsSection}${quickWinsSection}${insightsSection}${c
 BUSINESS CONTEXT:
 ${businessContext}
 
-For the \`overallAssessment\` field, follow the descriptive 4-paragraph structure described in the schema (psychological approach → observations → industry context → notable gaps/strengths). The schema description in the system prompt is authoritative — match its tone (neutral, evidence-based, proportionate to the evidence). It is fine for the overall assessment to be balanced or non-critical when the evidence supports that.
+═══════════════════════════════════════════════════════════════════════
+\`overallAssessment\` — REQUIRED 4-PART STRUCTURE (plain text string)
+═══════════════════════════════════════════════════════════════════════
+
+Always exactly 4 parts in this order, separated by blank lines (\\n\\n). Total length 150–250 words.
+
+PART 1 — HEADLINE VERDICT
+One self-contained sentence under 25 words. Contains a clear positive or negative signal but stays measured. Direct, not alarming.
+Examples (mirror the cadence, not the words):
+- "This funnel has strong foundations but is losing users at three fixable points."
+- "This site converts well on desktop but is creating friction for mobile users before they reach the offer."
+- "The product positioning is sharp but the checkout flow is creating unnecessary friction at every step."
+
+PART 2 — INTRO LABEL + NUMBERED LIST
+A short intro label ending with a colon, immediately followed by 3–6 findings as: \`(1) finding, (2) finding, (3) finding.\`
+- Use \`(1)\`, \`(2)\`, \`(3)\` — never \`1.\`, \`-\`, \`•\`
+- Lowercase letter after each number, comma-separated, final item ends with a period (NOT a comma)
+- Each item: concise noun phrase that names the issue specifically AND ends with the business impact (e.g. "...limiting mid-funnel completion", "...reducing trust at the offer page")
+- Aim for 3–6 items; never exceed 6
+- The intro label is short and ends with \`:\` — examples: "The biggest revenue killers:", "The core conversion blockers:", "The primary growth opportunities:", "The highest-impact issues:"
+
+PART 3 — DIAGNOSIS
+1–2 sentences interpreting the COMBINED effect of the issues. The "so what" — not a repetition of the list, but what the pattern means at a higher level.
+
+PART 4 — PRIORITY ACTIONS
+1–2 sentences naming the 2–3 highest-ROI fixes. Start with "Fixing", "Addressing", or "Prioritizing". Each action names BOTH the specific change AND the expected outcome (e.g. "Shortening the quiz to 8–10 questions and adding a progress bar is the single highest-impact change — expect material improvement in mid-funnel completion").
+
+TONE GUIDELINES (apply throughout all 4 parts):
+- Write as a senior CRO practitioner giving candid feedback to a peer, NOT as an auditor delivering a verdict to a client
+- Name issues specifically and measurably (e.g. "18-question quiz with no progress indicators")
+- Hint at the direction of the fix within the issue description
+- Use measured language: "creating friction", "reducing trust", "limiting AOV", "creating drop-off"
+- Avoid emotionally charged words: hemorrhaging, punishing, destroying, killing, invisible, eroding, bleeding, catastrophic
+- Avoid invented quantitative claims you cannot verify (e.g. "losing 50% of users")
+- Every problem statement should feel like it has a solution implied within it
+- Use active voice
+- Sound like a helpful expert peer reviewing a colleague's funnel
+
+HARD RULES:
+- Exactly 4 parts, in order: headline → numbered list → diagnosis → priority actions
+- Never use markdown, headers, or extra line breaks inside the string — only \`\\n\\n\` between the 4 parts
+- 150–250 words total
+- The \`overallAssessment\` is a plain text STRING in the JSON response — do not split it into multiple JSON fields
+
+═══════════════════════════════════════════════════════════════════════
 
 For the test ideas, prioritize:
 1. Address the most impactful cross-page patterns
