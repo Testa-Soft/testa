@@ -1,7 +1,7 @@
 # ── Backend build stage ──
 FROM node:22-slim AS builder
 
-RUN corepack enable && corepack prepare pnpm@latest --activate
+RUN corepack enable && corepack prepare pnpm@10 --activate
 
 WORKDIR /app
 COPY package.json pnpm-lock.yaml ./
@@ -14,7 +14,7 @@ RUN pnpm build
 # ── Frontend build stage (CRO sandbox) ──
 FROM node:22-slim AS frontend-builder
 
-RUN corepack enable && corepack prepare pnpm@latest --activate
+RUN corepack enable && corepack prepare pnpm@10 --activate
 
 WORKDIR /app/frontend/cro
 COPY frontend/cro/package.json frontend/cro/pnpm-lock.yaml ./
@@ -26,7 +26,7 @@ RUN pnpm build
 # ── Frontend build stage (operator console) ──
 FROM node:22-slim AS console-builder
 
-RUN corepack enable && corepack prepare pnpm@latest --activate
+RUN corepack enable && corepack prepare pnpm@10 --activate
 
 WORKDIR /app/frontend/console
 COPY frontend/console/package.json frontend/console/pnpm-lock.yaml ./
@@ -46,7 +46,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-liberation fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/*
 
-RUN corepack enable && corepack prepare pnpm@latest --activate
+RUN corepack enable && corepack prepare pnpm@10 --activate
 
 WORKDIR /app
 
