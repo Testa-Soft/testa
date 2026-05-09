@@ -316,6 +316,14 @@ export const AuditRequestSchema = z.object({
   // Populated after the first successful run completes; lets recovery skip
   // re-running an audit that finished but lost its completion handler.
   analysisId: z.string().optional(),
+  /**
+   * When true, automatically chains a roadmap-generation pass right after
+   * the analysis completes (using ALL test ideas — no user selection
+   * step). The roadmap fires its own `audit.roadmap.complete` webhook to
+   * the same webhookUrl. Default false — preserves the legacy two-step
+   * "audit → user picks tests → roadmap" flow.
+   */
+  autoRoadmap: z.boolean().optional().default(false),
 });
 export type AuditRequest = z.infer<typeof AuditRequestSchema>;
 

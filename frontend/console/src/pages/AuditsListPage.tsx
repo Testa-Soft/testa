@@ -158,6 +158,10 @@ function NewAuditForm({ onStarted }: { onStarted: (id: string) => void }) {
         maxPages: Number.isFinite(Number(maxPages))
           ? Number(maxPages)
           : undefined,
+        // Console-initiated audits chain straight through to a roadmap
+        // (no manual "pick test ideas" step). Crobot-initiated audits
+        // still gate roadmap on a follow-up POST.
+        autoRoadmap: true,
       });
       onStarted(res.auditId);
     } catch (e2) {

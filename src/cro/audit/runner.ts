@@ -55,6 +55,12 @@ export function toV1RoadmapShape(result: RoadmapGenerationResult, baseUrl: strin
  * `failed` when the orchestrator settles. The caller must have already
  * persisted the job row with status='running' and the request payload as
  * metadata.
+ *
+ * When `request.autoRoadmap` is true, also chains a roadmap-generation
+ * pass right after the audit's analysis settles. This skips the legacy
+ * "user picks test ideas via likedSlugs" gate — all generated test ideas
+ * are passed through. The roadmap fires its own audit.roadmap.complete
+ * webhook to the same webhookUrl/secret.
  */
 export function startAudit(
   orchestrator: AuditOrchestrator,
@@ -82,12 +88,54 @@ export function startAudit(
         meta.analysisId = result.analysisId;
         await jobRepo.updateMetadata(db, auditId, meta);
       }
+
+      // Auto-chain roadmap generation when the audit was started with
+      // `autoRoadmap: true`. Uses every generated test idea (no user
+      // selection). The roadmap runs in the background as a sibling job —
+      // fire-and-forget; failures land on the roadmap job's row, not the
+      // already-completed audit row.
+      if (request.autoRoadmap) {
+        const roadmapId = generateAutoRoadmapId();
+        const roadmapRequest = {
+          auditId,
+          analysisId: result.analysisId,
+          likedSlugs: [] as string[],
+          ...(request.objective !== undefined ? { objective: request.objective } : {}),
+          ...(request.trafficVolume !== undefined ? { trafficVolume: request.trafficVolume } : {}),
+          ...(request.monthlyTransactions !== undefined
+            ? { monthlyTransactions: request.monthlyTransactions }
+            : {}),
+          ...(request.webhookUrl !== undefined ? { webhookUrl: request.webhookUrl } : {}),
+          ...(request.webhookSecret !== undefined ? { webhookSecret: request.webhookSecret } : {}),
+        };
+        try {
+          await jobRepo.create(db, roadmapId, "roadmap", roadmapRequest, auditId);
+          await jobRepo.updateStatus(db, roadmapId, "running", "Auto-roadmap after analysis");
+          await jobRepo.heartbeat(db, roadmapId);
+          console.log(
+            `[audit] Auto-chaining roadmap ${roadmapId} for audit ${auditId} (autoRoadmap=true, ${result.testIdeas.length} test ideas)`,
+          );
+          startRoadmap(orchestrator, db, appUrl, roadmapId, roadmapRequest);
+        } catch (chainErr) {
+          const msg = chainErr instanceof Error ? chainErr.message : String(chainErr);
+          console.error(`[audit] Auto-roadmap kickoff for audit ${auditId} failed:`, msg);
+          // Do not propagate — the audit itself succeeded; roadmap failure
+          // is logged on its own job row + console.
+        }
+      }
     })
     .catch(async (err) => {
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`[audit] Audit ${auditId} failed:`, msg);
       await jobRepo.fail(db, auditId, msg).catch(() => {});
     });
+}
+
+function generateAutoRoadmapId(): string {
+  return (
+    Math.random().toString(36).substring(2, 13) +
+    Math.random().toString(36).substring(2, 13)
+  );
 }
 
 /**

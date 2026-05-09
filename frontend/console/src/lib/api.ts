@@ -172,6 +172,10 @@ export interface StartAuditInput {
   trafficVolume?: string;
   monthlyTransactions?: string;
   maxPages?: number;
+  /** Auto-chain a roadmap pass after analysis. Defaults to true for the
+   *  console UI — operators want the full crawl→analysis→roadmap result
+   *  in one click without needing to call POST /api/audit/:id/roadmap. */
+  autoRoadmap?: boolean;
 }
 
 // ── API surface ───────────────────────────────────────────────────────────
