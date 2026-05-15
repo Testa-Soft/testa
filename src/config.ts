@@ -106,9 +106,17 @@ export const FALLBACK = {
  * preserves the existing Bedrock/Anthropic path. Lets us A/B the same
  * prompts + same screenshots across providers without code changes:
  * just flip the env and restart.
+ *
+ * Reads CRO_PROVIDER first (the Fly secret convention), falls back to
+ * CRO_LLM_PROVIDER (the local docker-compose convention) so both
+ * environments work without renaming. Either env var set to "gemini"
+ * flips the switch.
  */
 export const CRO_PROVIDER = (
-  process.env["CRO_LLM_PROVIDER"] === "gemini" ? "gemini" : "claude"
+  process.env["CRO_PROVIDER"] === "gemini" ||
+  process.env["CRO_LLM_PROVIDER"] === "gemini"
+    ? "gemini"
+    : "claude"
 ) as "claude" | "gemini";
 
 // ── Variation generator tunables ─────────────────────────────────────────────
