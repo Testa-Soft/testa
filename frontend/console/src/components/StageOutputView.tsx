@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { api, type AuditDetail, type CallSummary } from "../lib/api";
+import {
+  api,
+  type AuditDetail,
+  type CallSummary,
+  type RoadmapNode,
+  type RoadmapBranch,
+} from "../lib/api";
 import { ScreenshotGrid } from "./ScreenshotGrid";
 import { JsonView } from "./JsonView";
 
@@ -36,7 +42,7 @@ export function StageOutputView({
     return <CompetitiveView result={result} />;
   }
   if (stageName === "decision-tree") {
-    return <DecisionTreeView result={result} />;
+    return <DecisionTreeView audit={audit} result={result} />;
   }
   if (stageName === "visual-analysis") {
     return <VisualAnalysisView audit={audit} />;
@@ -185,18 +191,522 @@ function CompetitiveView({ result }: { result: Record<string, unknown> }) {
   );
 }
 
-function DecisionTreeView({ result }: { result: Record<string, unknown> }) {
-  const tree = result["decisionTree"] ?? result["roadmapResult"];
-  if (!tree) {
-    return <Empty msg="Decision tree output isn't on the audit row (it lands on the roadmap job)." />;
+function DecisionTreeView({
+  audit,
+  result,
+}: {
+  audit: AuditDetail;
+  result: Record<string, unknown>;
+}) {
+  // The decision tree lives on the child roadmap job, not the audit row.
+  // We inline it server-side as audit.roadmap. Fall back to the audit row
+  // for legacy data and to raw JSON as a last resort.
+  const roadmap = audit.roadmap;
+  const fallbackTree =
+    !roadmap &&
+    (result["decisionTree"] ?? result["roadmapResult"]);
+
+  if (!roadmap && !fallbackTree) {
+    return (
+      <Empty msg="No roadmap generated yet for this audit. Once the roadmap child job completes, the full decision tree will render here." />
+    );
   }
+
+  if (!roadmap && fallbackTree) {
+    return (
+      <Section title="Decision tree (raw legacy fallback)">
+        <div className="font-mono text-xs">
+          <JsonView value={fallbackTree} />
+        </div>
+      </Section>
+    );
+  }
+
+  return <RoadmapView audit={audit} />;
+}
+
+/**
+ * Standalone, full-width renderer for a completed roadmap. Used in two
+ * places: the per-stage view (DecisionTreeView, narrow column) and the
+ * AuditDetailPage's "Generated Roadmap" section at the bottom (full
+ * width). Renders nothing when audit.roadmap is null so the section
+ * can be safely included whether or not the roadmap has landed yet.
+ */
+export function RoadmapView({ audit }: { audit: AuditDetail }) {
+  const roadmap = audit.roadmap;
+  if (!roadmap) return null;
+
+  const nodes = roadmap.decisionTree?.nodes ?? [];
+  const rootId = roadmap.decisionTree?.rootNodeId;
+  const variations = roadmap.variations ?? [];
+  // Index variations by testSlug so each node can pull both its variation
+  // image and the sectionSlug it's modifying. sectionSlug is the
+  // engineering deliverable — it's the semantic identifier of the funnel
+  // surface that needs to change ("checkout-cta", "quiz-question-7").
+  const variationByTestSlug: Record<
+    string,
+    { url?: string; sectionSlug?: string }
+  > = {};
+  for (const v of variations) {
+    if (!v.testSlug) continue;
+    variationByTestSlug[v.testSlug] = {
+      url: v.variationUrl,
+      sectionSlug: v.sectionSlug,
+    };
+  }
+
   return (
-    <Section title="Decision tree (raw)">
-      <div className="font-mono text-xs">
-        <JsonView value={tree} />
+    <div className="space-y-6">
+      {/* Header — summary + impact pills */}
+      <div className="rounded-xl border border-slate-200 bg-gradient-to-br from-slate-50 to-white p-6 space-y-4">
+        {roadmap.summary && (
+          <div>
+            <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+              Executive Summary
+            </div>
+            <p className="text-base text-slate-700 leading-relaxed whitespace-pre-wrap">
+              {roadmap.summary}
+            </p>
+          </div>
+        )}
+        <div className="flex flex-wrap gap-2 pt-1">
+          {roadmap.totalRevenueImpact && (
+            <span className="text-sm px-3 py-1.5 rounded-full bg-emerald-100 text-emerald-800 font-medium">
+              💰 {roadmap.totalRevenueImpact}
+            </span>
+          )}
+          {roadmap.rpvImprovement && (
+            <span className="text-sm px-3 py-1.5 rounded-full bg-indigo-100 text-indigo-800 font-medium">
+              📊 RPV: {roadmap.rpvImprovement}
+            </span>
+          )}
+          <span className="text-sm px-3 py-1.5 rounded-full bg-slate-200 text-slate-700 font-medium">
+            {nodes.length} tests · {variations.length} mockups
+          </span>
+          {audit.roadmapJobId && (
+            <span className="text-xs px-2.5 py-1.5 rounded-full bg-slate-100 text-slate-500 font-mono self-center">
+              {audit.roadmapJobId.slice(0, 10)}…
+            </span>
+          )}
+        </div>
       </div>
-    </Section>
+
+      {/* Nodes */}
+      <ol className="space-y-5">
+        {nodes.map((node, idx) => {
+          const matched = variationByTestSlug[slugify(node.name)];
+          return (
+            <RoadmapNodeCard
+              key={node.id ?? idx}
+              node={node}
+              index={idx}
+              isRoot={node.id === rootId}
+              variationUrl={node.variationUrl ?? matched?.url}
+              sectionSlug={matched?.sectionSlug}
+            />
+          );
+        })}
+      </ol>
+    </div>
   );
+}
+
+function RoadmapNodeCard({
+  node,
+  index,
+  isRoot,
+  variationUrl,
+  sectionSlug,
+}: {
+  node: RoadmapNode;
+  index: number;
+  isRoot: boolean;
+  variationUrl: string | undefined;
+  sectionSlug: string | undefined;
+}) {
+  const [open, setOpen] = useState<"win" | "loss" | "inconclusive" | null>(
+    null,
+  );
+  return (
+    <li className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-sm hover:shadow-md transition-shadow">
+      {/* Index strip on the left (visual rhythm down the page) */}
+      <div className="flex">
+        <div className="shrink-0 w-14 bg-gradient-to-b from-slate-50 to-slate-100 border-r border-slate-200 flex flex-col items-center pt-5 gap-2">
+          <span className="text-2xl font-bold font-mono text-slate-400 leading-none">
+            {String(index + 1).padStart(2, "0")}
+          </span>
+          {isRoot && (
+            <span className="text-[9px] px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 font-bold uppercase tracking-wider">
+              Root
+            </span>
+          )}
+        </div>
+
+        <div className="flex-1 min-w-0">
+          <div className="p-5 space-y-4">
+            {/* Title + variation thumbnail */}
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0 flex-1">
+                <h3 className="text-lg font-semibold text-slate-900 leading-tight">
+                  {node.name}
+                </h3>
+                <div className="flex items-center gap-2 flex-wrap mt-2">
+                  {typeof node.impactScore === "number" && (
+                    <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">
+                      Impact {node.impactScore}/10
+                    </span>
+                  )}
+                  {sectionSlug && (
+                    <span className="text-xs px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 font-medium border border-sky-200 inline-flex items-center gap-1">
+                      <span className="text-sky-400">⌖</span>
+                      <code className="font-mono">{sectionSlug}</code>
+                    </span>
+                  )}
+                </div>
+              </div>
+              {variationUrl && (
+                <a
+                  href={variationUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="shrink-0 group"
+                  title="Open variation mockup in new tab"
+                >
+                  <img
+                    src={variationUrl}
+                    alt={`Variation mockup for ${node.name}`}
+                    className="w-32 h-20 object-cover rounded-lg border-2 border-slate-200 group-hover:border-indigo-400 transition"
+                  />
+                  <div className="text-[10px] text-slate-400 text-center mt-1 group-hover:text-indigo-500">
+                    mockup ↗
+                  </div>
+                </a>
+              )}
+            </div>
+
+            {/* Hypothesis — the headline claim */}
+            {node.hypothesis && (
+              <div className="rounded-lg bg-indigo-50/50 border-l-4 border-indigo-300 p-3">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-700 mb-1">
+                  Hypothesis
+                </div>
+                <p className="text-[15px] text-slate-800 leading-snug">
+                  {node.hypothesis}
+                </p>
+              </div>
+            )}
+
+            {/* Rationale — the supporting why */}
+            {node.rationale && (
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                  Why this test
+                </div>
+                <p className="text-sm text-slate-600 leading-relaxed">
+                  {node.rationale}
+                </p>
+              </div>
+            )}
+
+            {/* Estimates row */}
+            {(node.estimatedConversionUplift || node.estimatedRevenueImpact) && (
+              <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs border-t border-slate-100 pt-3">
+                {node.estimatedConversionUplift && (
+                  <span>
+                    <span className="text-slate-400 uppercase tracking-wide text-[10px] font-semibold">
+                      CR uplift
+                    </span>
+                    <span className="text-slate-700 font-semibold ml-1.5">
+                      {node.estimatedConversionUplift}
+                    </span>
+                  </span>
+                )}
+                {node.estimatedRevenueImpact && (
+                  <span>
+                    <span className="text-slate-400 uppercase tracking-wide text-[10px] font-semibold">
+                      Revenue
+                    </span>
+                    <span className="text-slate-700 font-semibold ml-1.5">
+                      {node.estimatedRevenueImpact}
+                    </span>
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Branches — what happens after the test resolves */}
+          {node.branches && (
+            <div className="border-t border-slate-200">
+              <div className="px-5 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 bg-slate-50">
+                Follow-up by outcome
+              </div>
+              <div className="grid grid-cols-3 divide-x divide-slate-200 border-t border-slate-200">
+                <BranchTab
+                  label="If win"
+                  emoji="✓"
+                  active={open === "win"}
+                  accent="emerald"
+                  onClick={() => setOpen(open === "win" ? null : "win")}
+                />
+                <BranchTab
+                  label="If loss"
+                  emoji="✗"
+                  active={open === "loss"}
+                  accent="rose"
+                  onClick={() => setOpen(open === "loss" ? null : "loss")}
+                />
+                <BranchTab
+                  label="If inconclusive"
+                  emoji="≈"
+                  active={open === "inconclusive"}
+                  accent="amber"
+                  onClick={() =>
+                    setOpen(open === "inconclusive" ? null : "inconclusive")
+                  }
+                />
+              </div>
+              {open && node.branches[open] && (
+                <div
+                  className={`p-5 border-t-2 ${
+                    open === "win"
+                      ? "border-emerald-300 bg-emerald-50/30"
+                      : open === "loss"
+                        ? "border-rose-300 bg-rose-50/30"
+                        : "border-amber-300 bg-amber-50/30"
+                  }`}
+                >
+                  <BranchView branch={node.branches[open]!} accent={open} />
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function BranchTab({
+  label,
+  emoji,
+  active,
+  accent,
+  onClick,
+}: {
+  label: string;
+  emoji: string;
+  active: boolean;
+  accent: "emerald" | "rose" | "amber";
+  onClick: () => void;
+}) {
+  const accentStyles =
+    accent === "emerald"
+      ? {
+          active: "bg-emerald-50 text-emerald-800 border-emerald-400",
+          dot: "bg-emerald-500",
+        }
+      : accent === "rose"
+        ? {
+            active: "bg-rose-50 text-rose-800 border-rose-400",
+            dot: "bg-rose-500",
+          }
+        : {
+            active: "bg-amber-50 text-amber-800 border-amber-400",
+            dot: "bg-amber-500",
+          };
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex items-center justify-center gap-2 text-sm font-semibold py-3 px-3 transition border-b-2 ${
+        active
+          ? accentStyles.active
+          : "text-slate-600 border-transparent bg-white hover:bg-slate-50"
+      }`}
+    >
+      <span className={`w-1.5 h-1.5 rounded-full ${accentStyles.dot}`} />
+      <span>{emoji}</span>
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function BranchView({
+  branch,
+  accent,
+}: {
+  branch: RoadmapBranch;
+  accent: "win" | "loss" | "inconclusive";
+}) {
+  const accentBorderClass =
+    accent === "win"
+      ? "border-emerald-300"
+      : accent === "loss"
+        ? "border-rose-300"
+        : "border-amber-300";
+  return (
+    <div className="space-y-5 text-sm">
+      {branch.analysis?.summary && (
+        <div>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
+            What happened
+          </div>
+          <p className="text-[14px] text-slate-700 leading-relaxed whitespace-pre-wrap">
+            {branch.analysis.summary}
+          </p>
+        </div>
+      )}
+      {branch.analysis?.insights && branch.analysis.insights.length > 0 && (
+        <div>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">
+            Insights
+          </div>
+          <ul className="space-y-3">
+            {branch.analysis.insights.map((ins, i) => (
+              <li
+                key={i}
+                className={`border-l-4 ${accentBorderClass} bg-white rounded-r-md pl-4 pr-3 py-2 shadow-sm`}
+              >
+                {ins.title && (
+                  <div className="text-sm font-semibold text-slate-800 mb-0.5">
+                    {ins.title}
+                  </div>
+                )}
+                {ins.body && (
+                  <p className="text-[13px] text-slate-600 leading-relaxed">
+                    {ins.body}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {branch.analysis?.conclusion && (
+        <div>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
+            Takeaway
+          </div>
+          <p className="text-[14px] text-slate-700 leading-relaxed whitespace-pre-wrap italic">
+            {branch.analysis.conclusion}
+          </p>
+        </div>
+      )}
+      {branch.recommendation && (
+        <div>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5 flex items-center gap-1.5">
+            <span>📣</span> How to amplify across channels
+          </div>
+          <RecommendationBlock text={branch.recommendation} />
+        </div>
+      )}
+      {branch.nextTest && (
+        <div className="rounded-lg border-2 border-dashed border-slate-300 bg-white p-4 space-y-2">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+            <span>→</span> Next test to run
+          </div>
+          {branch.nextTest.testIdea && (
+            <div className="text-base font-semibold text-slate-900 leading-tight">
+              {branch.nextTest.testIdea}
+            </div>
+          )}
+          {branch.nextTest.hypothesis && (
+            <p className="text-sm text-slate-700 leading-relaxed">
+              {branch.nextTest.hypothesis}
+            </p>
+          )}
+          {branch.nextTest.rationale && (
+            <p className="text-[13px] text-slate-500 leading-relaxed">
+              {branch.nextTest.rationale}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function slugify(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/**
+ * Render the multi-channel recommendation block. The model emits POC-style
+ * prose with `1. Section Header` lines and `**Tactic Name:**` bold spans
+ * inside paragraphs. We do tiny manual rendering — full markdown lib isn't
+ * worth adding for one field — splitting on numbered headers and
+ * highlighting the bold tactic intros.
+ */
+function RecommendationBlock({ text }: { text: string }) {
+  const blocks = text
+    .split(/\n(?=\d+\.\s+\w)/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  return (
+    <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
+      {blocks.map((block, i) => {
+        const headerMatch = block.match(/^(\d+\.)\s+(.+?)(?:\n|$)/);
+        const header = headerMatch ? headerMatch[2]!.trim() : null;
+        const body = headerMatch
+          ? block.slice(headerMatch[0]!.length).trim()
+          : block;
+        return (
+          <div key={i}>
+            {header && (
+              <div className="text-sm font-bold text-slate-800 mb-1.5 flex items-center gap-2">
+                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-indigo-100 text-indigo-700 text-[11px] font-bold">
+                  {i + 1}
+                </span>
+                {header}
+              </div>
+            )}
+            <div className="text-[13px] text-slate-700 leading-relaxed space-y-1.5 pl-7">
+              {renderRecommendationBody(body)}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * Inside each numbered section, the model emits paragraphs of the form
+ * `**Tactic Name:** body sentences.` We split on those bolded intros and
+ * highlight the tactic names. Anything that isn't a bolded tactic stays
+ * as a plain paragraph.
+ */
+function renderRecommendationBody(text: string): React.ReactNode {
+  const tacticPattern = /\*\*([^*]+):\*\*/g;
+  const parts = text.split(/\n+/).filter((p) => p.trim().length > 0);
+  return parts.map((para, idx) => {
+    const segments: React.ReactNode[] = [];
+    let lastIdx = 0;
+    let match: RegExpExecArray | null;
+    tacticPattern.lastIndex = 0;
+    while ((match = tacticPattern.exec(para)) !== null) {
+      if (match.index > lastIdx) {
+        segments.push(para.slice(lastIdx, match.index));
+      }
+      segments.push(
+        <span
+          key={`${idx}-${match.index}`}
+          className="font-semibold text-slate-900"
+        >
+          {match[1]}:
+        </span>,
+      );
+      lastIdx = match.index + match[0].length;
+    }
+    if (lastIdx < para.length) segments.push(para.slice(lastIdx));
+    return (
+      <p key={idx}>{segments.length > 0 ? segments : para}</p>
+    );
+  });
 }
 
 function Section({

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, Loader2, RefreshCw } from "lucide-react";
+import { ArrowLeft, Check, ClipboardCopy, Loader2, RefreshCw } from "lucide-react";
 import {
   api,
   type AuditDetail,
@@ -11,7 +11,7 @@ import { StatusPill } from "../components/StatusPill";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { CallList } from "../components/CallList";
 import { CallDetail } from "../components/CallDetail";
-import { StageOutputView } from "../components/StageOutputView";
+import { StageOutputView, RoadmapView } from "../components/StageOutputView";
 
 export default function AuditDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -21,6 +21,7 @@ export default function AuditDetailPage() {
   const [selectedTask, setSelectedTask] = useState<string | null>(null);
   const [selectedCall, setSelectedCall] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [copied, setCopied] = useState(false);
 
   const reload = async () => {
     if (!id) return;
@@ -107,6 +108,50 @@ export default function AuditDetailPage() {
         </div>
       )}
 
+      {/* Roadmap-ready banner — shown at the top so colleagues opening
+          a finished audit can jump straight to the deliverable. */}
+      {audit.roadmap && (
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900 flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2">
+            <span className="text-emerald-700 font-semibold">
+              Roadmap generated.
+            </span>
+            <span className="text-emerald-700/80">
+              {(audit.roadmap.decisionTree?.nodes?.length ?? 0)} test nodes
+              ready to review.
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <a
+              href="#generated-roadmap"
+              className="px-3 py-1 rounded bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+            >
+              Jump to roadmap ↓
+            </a>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard.writeText(window.location.href).then(() => {
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1500);
+                });
+              }}
+              className="px-3 py-1 rounded border border-emerald-300 bg-white text-emerald-800 text-xs font-medium hover:bg-emerald-50 inline-flex items-center gap-1"
+            >
+              {copied ? (
+                <>
+                  <Check className="w-3 h-3" /> Copied
+                </>
+              ) : (
+                <>
+                  <ClipboardCopy className="w-3 h-3" /> Copy share link
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
       {audit.jobIsStale && audit.status !== "complete" && audit.status !== "failed" && (
         <div className="rounded-md border border-orange-200 bg-orange-50 p-3 text-sm text-orange-800">
           <strong>Audit may have crashed.</strong>{" "}
@@ -171,6 +216,28 @@ export default function AuditDetailPage() {
           )}
         </section>
       </div>
+
+      {/* Full-width "Generated Roadmap" section — always shown at the
+          bottom once the roadmap child job completes. This is what
+          colleagues actually want to see; the timeline + LLM call
+          inspector above are operator tooling. */}
+      {audit.roadmap && (
+        <section
+          id="generated-roadmap"
+          className="rounded-md border border-slate-200 bg-white p-6 mt-4 scroll-mt-4"
+        >
+          <div className="flex items-baseline justify-between mb-4 gap-3 flex-wrap">
+            <h2 className="text-lg font-semibold text-slate-800">
+              Generated Roadmap
+            </h2>
+            <span className="text-xs text-slate-500">
+              Share this page with your colleagues — the URL contains the
+              audit id and renders the full tree.
+            </span>
+          </div>
+          <RoadmapView audit={audit} />
+        </section>
+      )}
     </div>
   );
 }

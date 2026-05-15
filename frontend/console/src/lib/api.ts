@@ -113,6 +113,76 @@ export interface AuditDetail {
     }[];
   } | null;
   children: { id: string; type: string; status: string; createdAt: string }[];
+  /** Latest completed roadmap child's full result blob, or null if none. */
+  roadmap: RoadmapResult | null;
+  /** Id of the child roadmap job whose result is inlined above. */
+  roadmapJobId: string | null;
+}
+
+/**
+ * Shape of a completed roadmap-generation job's result. Mirrors the
+ * decisionTreePartialSchema on the server. Optional fields exist because
+ * some legacy roadmap rows pre-date later additions.
+ */
+export interface RoadmapResult {
+  id?: string;
+  summary?: string;
+  totalRevenueImpact?: string;
+  rpvImprovement?: string;
+  decisionTree?: {
+    rootNodeId?: string;
+    nodes?: RoadmapNode[];
+  };
+  holisticStrategy?: unknown;
+  variations?: RoadmapVariation[];
+}
+
+export interface RoadmapVariation {
+  /** Slug of the test idea / decision-tree node this variation belongs to. */
+  testSlug?: string;
+  /** Semantic slug of the funnel section the variation is changing
+   *  (e.g. "checkout-cta", "quiz-question-7"). The section identifier
+   *  that downstream engineering should target when implementing. */
+  sectionSlug?: string;
+  variationUrl?: string;
+  hypothesis?: string;
+}
+
+export interface RoadmapNode {
+  id: string;
+  name: string;
+  hypothesis?: string;
+  rationale?: string;
+  impactScore?: number;
+  estimatedConversionUplift?: string;
+  estimatedRevenueImpact?: string;
+  variationUrl?: string;
+  branches?: {
+    win?: RoadmapBranch;
+    loss?: RoadmapBranch;
+    inconclusive?: RoadmapBranch;
+  };
+}
+
+export interface RoadmapBranch {
+  analysis?: {
+    summary?: string;
+    insights?: { title?: string; body?: string }[];
+    conclusion?: string;
+  };
+  /**
+   * Multi-channel exploitation plan (POC-style). Numbered sections with
+   * bolded sub-headings — Email Marketing, Paid Ads, On-Site, Post-Purchase.
+   * Renders as preformatted prose in the UI.
+   */
+  recommendation?: string;
+  nextTest?: {
+    testIdea?: string;
+    hypothesis?: string;
+    rationale?: string;
+  };
+  interpretation?: string;
+  nextNodeId?: string;
 }
 
 export interface CallSummary {
