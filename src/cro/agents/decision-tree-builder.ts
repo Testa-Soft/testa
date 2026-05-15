@@ -11,6 +11,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { z } from "zod";
 import { generateWithClaude } from "../shared/claude-cro.js";
+import type { ImagePart } from "../shared/types.js";
 import {
   buildTreeStructurePrompt,
   buildNodeBranchesPrompt,
@@ -77,10 +78,19 @@ export class DecisionTreeBuilder {
      * positioning when choosing follow-up tests.
      */
     auxContext?: { readonly insights?: unknown; readonly competitive?: unknown },
+    /**
+     * Curated multimodal screenshots (full pages + key sections). When
+     * provided, every phase that generates test-idea content (structure,
+     * per-node branches, retries) sees the actual pixels. Empty array =
+     * text-only fallback. Pre-loaded once by the caller so we don't pay
+     * the manifest-read + sharp-compression cost N times.
+     */
+    screenshots: readonly ImagePart[] = [],
   ): Promise<DecisionTreeResult> {
     console.log(
       `[CRO:decision-tree-builder] Building from ${selectedTests.length} liked tests ` +
-        `(${allTests?.length ?? 0} total), observationsText=${observationsText.length} chars` +
+        `(${allTests?.length ?? 0} total), observationsText=${observationsText.length} chars, ` +
+        `screenshots=${screenshots.length}` +
         (auxContext?.insights ? ", +insights" : "") +
         (auxContext?.competitive ? ", +competitive" : ""),
     );
@@ -107,7 +117,7 @@ export class DecisionTreeBuilder {
       model: this.model,
       system: getPrompt(ROADMAP_PROMPT_NAME),
       prompt: buildTreeStructurePrompt(promptInputs),
-      imageParts: [],
+      imageParts: screenshots,
       maxTokens: 4096,
       schema: treeStructureSchema,
       schemaHint: TREE_STRUCTURE_SCHEMA_HINT,
@@ -129,6 +139,15 @@ export class DecisionTreeBuilder {
     );
     const phase2Start = Date.now();
 
+    // Pre-compute the full tree topology (every node's name + hypothesis)
+    // so each parallel Phase 2 call can cross-reference siblings rather
+    // than writing in isolation. Without this, branches end up duplicating
+    // each other's nextTest suggestions and the tree feels fragmented.
+    const treeContext = structure.decisionTree.nodes.map((n) => ({
+      name: n.name,
+      hypothesis: n.hypothesis,
+    }));
+
     let completedNodes = 0;
     const branchResults = await Promise.all(
       structure.decisionTree.nodes.map(async (node) => {
@@ -138,15 +157,23 @@ export class DecisionTreeBuilder {
         );
 
         const branches = await generateWithClaude(this.anthropic, {
-          model: MODELS.claudeHaiku,
+          // Bumped from Haiku → Sonnet. Phase 2 is the densest creative
+          // surface in the whole pipeline (3 outcomes × interpretation +
+          // multi-channel recommendation + nextTest per node) and Haiku
+          // was producing fragmented, generic prose. Sonnet handles the
+          // longer, more cohesive expert-paragraph shape POC posture
+          // demands. ~10× the per-call cost vs Haiku, but only N nodes
+          // worth of calls per audit.
+          model: MODELS.claudeSonnet,
           system: getPrompt(ROADMAP_PROMPT_NAME),
           prompt: buildNodeBranchesPrompt(
             { name: node.name, hypothesis: node.hypothesis, rationale: node.rationale },
             businessContextText,
             observationsText,
+            treeContext,
           ),
-          imageParts: [],
-          maxTokens: 8192,
+          imageParts: screenshots,
+          maxTokens: 16384,
           schema: nodeBranchesSchema,
           schemaHint: NODE_BRANCHES_SCHEMA_HINT,
         });
@@ -224,6 +251,8 @@ export class DecisionTreeBuilder {
         businessContextText,
         observationsText,
         structure,
+        screenshots,
+        treeContext,
       );
     }
 
@@ -246,6 +275,8 @@ export class DecisionTreeBuilder {
     businessContextText: string,
     observationsText: string,
     structure: z.infer<typeof treeStructureSchema>,
+    screenshots: readonly ImagePart[],
+    treeContext: readonly { name: string; hypothesis: string }[],
   ): Promise<DecisionTreeResult> {
     // Collect unique node IDs that have branch interpretation issues
     const failingNodeIds = new Set<string>();
@@ -281,18 +312,20 @@ export class DecisionTreeBuilder {
               { name: node.name, hypothesis: node.hypothesis, rationale: node.rationale },
               businessContextText,
               observationsText,
+              treeContext,
             ) + `\n\nIMPORTANT: Your previous response was missing required content. ` +
-              `EVERY branch (win/loss/inconclusive) MUST contain BOTH:\n` +
-              `  - "analysis": object with non-empty "summary", at least one "insights" entry, and non-empty "conclusion"\n` +
+              `EVERY branch (win/loss/inconclusive) MUST contain ALL THREE:\n` +
+              `  - "analysis": object with non-empty "summary" (250+ words), at least one "insights" entry, and non-empty "conclusion"\n` +
+              `  - "recommendation": multi-channel exploitation plan, 250+ words, with the four numbered sections (Email, Paid Ads, On-Site, Post-Purchase)\n` +
               `  - "nextTest": object with non-empty "testIdea", "hypothesis", and "rationale"\n` +
-              `Do NOT use numbered "1." / "2." headers or "**Bold:**" markdown — those are not part of the schema.`;
+              `The bolded "**Tactic:**" markdown style is allowed ONLY inside \`recommendation\`. Do NOT use numbered "1." / "2." headers inside summary or insights.`;
 
             const branches = await generateWithClaude(this.anthropic, {
-              model: MODELS.claudeHaiku,
+              model: MODELS.claudeSonnet,
               system: getPrompt(ROADMAP_PROMPT_NAME),
               prompt: retryPrompt,
-              imageParts: [],
-              maxTokens: 8192,
+              imageParts: screenshots,
+              maxTokens: 16384,
               schema: nodeBranchesSchema,
               schemaHint: NODE_BRANCHES_SCHEMA_HINT,
             });

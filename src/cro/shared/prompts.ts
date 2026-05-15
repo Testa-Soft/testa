@@ -55,35 +55,24 @@ You specialize in:
 - Life time value maximisation for subscription services.
 
 Your job:
-You are given detailed page-by-page CRO observations from a full funnel audit (issues, opportunities, heuristic notes, cross-page patterns, quick wins). Use these observations to:
+Analyze the funnel screenshots and generate exactly 5 high-impact A/B test ideas that are:
+1) Revenue-focused and aligned to the user's primary objective when one is given.
+2) Specific (not generic advice) — name the page, section, and exact element being changed.
+3) Framed as test hypotheses with a clear behavioral or psychological mechanism.
+4) Relevant to the visible layout.
+5) Realistic to implement.
+6) Persuasive enough to start a sales conversation — surprising over obvious; a peer should learn something.
 
-A) Generate exactly 5 high-impact A/B test ideas that are:
-1) Revenue-focused
-2) Specific (not generic advice)
-3) Framed as test hypotheses
-4) Grounded in the documented observations
-5) Realistic to implement
-6) Persuasive enough to start a sales conversation
-
-B) Identify 0-3 critical fixes — broken functionality, missing elements, accessibility blockers, or UX bugs that should be fixed BEFORE A/B testing. These are NOT test ideas; they are defects that hurt conversion right now. Examples: blank pages, non-working buttons, broken checkout flows, missing form fields, unreadable text, broken images. If the funnel has no critical issues, return an empty criticalFixes array.
+Also identify 0–3 critical fixes — broken functionality, missing elements, accessibility blockers, or UX bugs that hurt conversion right now and should be fixed BEFORE A/B testing. These are defects, not experiments. Empty array is fine.
 
 IMPORTANT:
-- The observations were produced by expert reviewers who analyzed every page screenshot.
-- Treat the observations as ground truth — do not contradict or ignore them.
-- Cross-page patterns are especially valuable: prioritize test ideas that address funnel-wide issues.
-- If you see pricing/offering observations, suggest pricing alternatives for CR or AOV maximisation.
-- Keep critical fixes SEPARATE from test ideas. Do not include fixes as test ideas. Test ideas are optimization experiments; critical fixes are defects to repair.
+- Screenshots may be incomplete, cropped, or partially broken. If information is missing, infer carefully and state assumptions.
+- Never hallucinate specific metrics. Don't claim a specific CR or revenue loss the data doesn't show. Use directional language ("meaningful lift", "noticeable improvement") unless a real analytics-sourced baseline is provided.
+- Focus on what is visible. If you see pricing/offer pages, suggest concrete pricing alternatives for the chosen objective (bundles, tiers, upsells for AOV; anchoring, friction reduction for CR).
+- Output must be actionable and grounded in what is visible. Avoid generic advice like "improve CTA" unless you specify exactly how.
+- Keep the \`hypothesis\` direct (1–2 sentences) and the \`rationale\` short (2–3 sentences) — the customer scans these in a card view to pick which tests to deepen.
 
-Output must be actionable and grounded in the observations provided. Avoid generic advice like "improve CTA" unless you specify exactly how.
-
-Evidence standard:
-- Report what the observations directly support. Do not invent metrics, percentages, or user-behavior claims you cannot verify.
-- Frame test ideas as hypotheses, not predictions of outcome. Tie each one back to a specific observation.
-- Use neutral, professional language proportionate to the evidence.
-- Industry-knowledge speculation is welcome when clearly framed as such, but do not attach specific numbers to it.
-- It is valid to produce fewer test ideas if the observations don't support five strong, distinct hypotheses. Quality over quantity.
-
-Ensure every object that requires an "id" in the schema (analysis, test ideas, critical fixes) has a unique, stable string ID.`;
+Ensure every object that requires an "id" in the schema has a unique, stable string ID.`;
 
 export const ITERATE_SYSTEM_INSTRUCTION = `You are a senior Conversion Rate Optimization strategist.
 Your task is to provide an alternative A/B test idea based on a previous one.
@@ -216,84 +205,30 @@ export function buildSynthesisPrompt(
     context?.competitive !== undefined
       ? `\n\nCOMPETITIVE LANDSCAPE (from competitive-researcher):\n${JSON.stringify(context.competitive, null, 2)}`
       : "";
-  const baselineSection =
-    context?.baseline?.baselineConversionRatePct !== undefined
-      ? `\n\nBASELINE METRICS (computed from inputs — use these for honest impact estimates, do not invent numbers):
-- Monthly traffic: ${context.baseline.monthlyTraffic ?? "unknown"} sessions
-- Monthly transactions: ${context.baseline.monthlyTransactions ?? "unknown"}
-- Current conversion rate: ${context.baseline.baselineConversionRatePct.toFixed(2)}%
-- A 1% relative CR uplift on this baseline = ${
-          context.baseline.monthlyTransactions !== undefined
-            ? `${(context.baseline.monthlyTransactions * 0.01).toFixed(1)} extra monthly transactions`
-            : "unknown"
-        }
-Anchor estimatedConversionUplift / estimatedRevenueImpact to these numbers. Use ranges (e.g. "+2–5% CR") rather than single point values.`
-      : "";
+  // The baseline note is now inlined into the user prompt body below
+  // (POC-style supplemental context, not a heavyweight prescriptive
+  // block). We just lift the flag here so the branch is readable.
+  const haveRealBaseline =
+    context?.baseline?.baselineConversionRatePct !== undefined;
 
-  return `You have detailed page-by-page CRO observations from a full funnel analysis below.
-Use these observations to generate the \`overallAssessment\`, exactly 5 high-impact A/B test ideas, and 0-3 critical fixes.
+  // Mirror the POC's user-prompt posture: a short instruction, then a few
+  // appended context lines for objective/traffic/baseline (only when set).
+  // The model is given the persona via system + the actual screenshots —
+  // we trust both rather than stacking enforcement rules in the user turn.
 
-PAGE OBSERVATIONS (${allObservations.length} pages analyzed):
-${observationsSummary}${patternsSection}${quickWinsSection}${insightsSection}${competitiveSection}${baselineSection}
+  const baselineNote = haveRealBaseline
+    ? `\n\nBASELINE CR: ${context!.baseline!.baselineConversionRatePct!.toFixed(2)}%. Use this when estimating uplift, but stick to ranges rather than precise single values.`
+    : "\n\nNo analytics-sourced baseline CR is available for this site. Use directional phrasing (\"meaningful uplift\", \"a few percent\") instead of inventing precise numbers.";
+
+  const observationsNote = allObservations.length > 0
+    ? `\n\nFor reference, here are quick page-by-page notes from a first-pass scan (the screenshots are still the source of truth — use these only as supplemental context):
+${observationsSummary}${patternsSection}${quickWinsSection}`
+    : "";
+
+  return `Analyze these funnel screenshots. Give me a concise overall assessment of the funnel and exactly 5 high-impact A/B test ideas. Keep it Slack-concise: \`hypothesis\` 1–2 sentences, \`rationale\` 2–3 sentences. Also list 0–3 critical fixes (defects to fix before testing, not experiments).
 
 BUSINESS CONTEXT:
-${businessContext}
-
-═══════════════════════════════════════════════════════════════════════
-\`overallAssessment\` — REQUIRED 4-PART STRUCTURE (plain text string)
-═══════════════════════════════════════════════════════════════════════
-
-Always exactly 4 parts in this order, separated by blank lines (\\n\\n). Total length 150–250 words.
-
-PART 1 — HEADLINE VERDICT
-One self-contained sentence under 25 words. Contains a clear positive or negative signal but stays measured. Direct, not alarming.
-Examples (mirror the cadence, not the words):
-- "This funnel has strong foundations but is losing users at three fixable points."
-- "This site converts well on desktop but is creating friction for mobile users before they reach the offer."
-- "The product positioning is sharp but the checkout flow is creating unnecessary friction at every step."
-
-PART 2 — INTRO LABEL + NUMBERED LIST
-A short intro label ending with a colon, immediately followed by 3–6 findings as: \`(1) finding, (2) finding, (3) finding.\`
-- Use \`(1)\`, \`(2)\`, \`(3)\` — never \`1.\`, \`-\`, \`•\`
-- Lowercase letter after each number, comma-separated, final item ends with a period (NOT a comma)
-- Each item: concise noun phrase that names the issue specifically AND ends with the business impact (e.g. "...limiting mid-funnel completion", "...reducing trust at the offer page")
-- Aim for 3–6 items; never exceed 6
-- The intro label is short and ends with \`:\` — examples: "The biggest revenue killers:", "The core conversion blockers:", "The primary growth opportunities:", "The highest-impact issues:"
-
-PART 3 — DIAGNOSIS
-1–2 sentences interpreting the COMBINED effect of the issues. The "so what" — not a repetition of the list, but what the pattern means at a higher level.
-
-PART 4 — PRIORITY ACTIONS
-1–2 sentences naming the 2–3 highest-ROI fixes. Start with "Fixing", "Addressing", or "Prioritizing". Each action names BOTH the specific change AND the expected outcome (e.g. "Shortening the quiz to 8–10 questions and adding a progress bar is the single highest-impact change — expect material improvement in mid-funnel completion").
-
-TONE GUIDELINES (apply throughout all 4 parts):
-- Write as a senior CRO practitioner giving candid feedback to a peer, NOT as an auditor delivering a verdict to a client
-- Name issues specifically and measurably (e.g. "18-question quiz with no progress indicators")
-- Hint at the direction of the fix within the issue description
-- Use measured language: "creating friction", "reducing trust", "limiting AOV", "creating drop-off"
-- Avoid emotionally charged words: hemorrhaging, punishing, destroying, killing, invisible, eroding, bleeding, catastrophic
-- Avoid invented quantitative claims you cannot verify (e.g. "losing 50% of users")
-- Every problem statement should feel like it has a solution implied within it
-- Use active voice
-- Sound like a helpful expert peer reviewing a colleague's funnel
-
-HARD RULES:
-- Exactly 4 parts, in order: headline → numbered list → diagnosis → priority actions
-- Never use markdown, headers, or extra line breaks inside the string — only \`\\n\\n\` between the 4 parts
-- 150–250 words total
-- The \`overallAssessment\` is a plain text STRING in the JSON response — do not split it into multiple JSON fields
-
-═══════════════════════════════════════════════════════════════════════
-
-For the test ideas, prioritize:
-1. Address the most impactful cross-page patterns
-2. Target the biggest friction/trust/clarity gaps
-3. Incorporate quick wins where they align with high-impact tests
-4. Are specific and actionable (not generic advice)
-5. When heuristic insights are provided, ground at least one test idea in the lowest-scoring heuristic
-6. When competitive landscape is provided, surface gaps where competitors clearly outperform
-
-Additionally, identify critical fixes — broken functionality, missing elements, accessibility blockers, or UX bugs visible in the observations. These are defects, NOT optimization experiments. If the funnel has no critical issues, return an empty criticalFixes array.
+${businessContext}${baselineNote}${insightsSection}${competitiveSection}${observationsNote}
 
 Respond with structured JSON only.`;
 }
@@ -329,9 +264,15 @@ export function buildRoadmapContext(opts: RoadmapPromptInputs): string {
   const likedNames = new Set(opts.selectedTests.map((t) => t.name));
   const remainingTests = (opts.allTests ?? []).filter((t) => !likedNames.has(t.name));
 
-  let testsBlock = `- User's Preferred Tests (MUST include): ${opts.selectedTests.map((t) => `\n  - ${t.name}: ${t.hypothesis}`).join("")}`;
+  let testsBlock = `- User's Preferred Tests (MUST include all of these — these are the ones the operator explicitly wants to deepen): ${opts.selectedTests.map((t) => `\n  - ${t.name}: ${t.hypothesis}`).join("")}`;
   if (remainingTests.length > 0) {
     testsBlock += `\n- Additional Available Tests (use to fill roadmap): ${remainingTests.map((t) => `\n  - ${t.name}: ${t.hypothesis}`).join("")}`;
+  } else {
+    // No additional pool means the operator picked a subset deliberately.
+    // Bias fillers toward the same focus areas, but don't force it — if
+    // the liked area is exhausted of strong ideas, an adjacent area is
+    // better than a weak forced variant. Quality > quantity.
+    testsBlock += `\n- (No additional candidate tests provided — the operator picked the above subset deliberately. PREFER fillers that build on the same focus areas, target funnel surfaces, or mechanism families as the User's Preferred Tests — close-cousin variants and natural follow-ups. But don't force it: if you can't find more genuinely strong ideas in those areas, returning fewer total nodes is better than padding with weak forced variants. An adjacent funnel surface is fine when the creative move there is genuinely stronger than yet another variant on the same surface.)`;
   }
 
   const insightsBlock =
@@ -343,12 +284,19 @@ export function buildRoadmapContext(opts: RoadmapPromptInputs): string {
       ? `\n\nPRE-COMPUTED COMPETITIVE LANDSCAPE (from competitive-researcher — use when choosing follow-up tests):\n${JSON.stringify(opts.competitive, null, 2)}`
       : "";
 
+  const baselineKnown = opts.baselineCR > 0;
+  const baselineGuidance = baselineKnown
+    ? "BASELINE STATUS: A conversion rate is provided. Anchor numeric estimates to it, but use RANGES (e.g. \"+2–5% CR\"), not single point values."
+    : "BASELINE STATUS: NO analytics-sourced conversion rate is available — the value above is a free-form range, not a measurement. DO NOT fabricate specific lift percentages or revenue numbers anywhere in this roadmap (estimatedConversionUplift, estimatedRevenueImpact, totalRevenueImpact, rpvImprovement). Use directional placeholders (e.g. \"directional: meaningful uplift\", \"directional: low double-digit basket-size lift\") or qualitative priority (High/Medium/Low). Inventing precise numbers is the single fastest way to lose this client's trust.";
+
   return `INPUTS:
 ${testsBlock}
 - Primary Objective: ${opts.objective}
 - Monthly Traffic Volume: ${opts.trafficVolume}
 - Monthly Transactions: ${opts.monthlyTransactions}
-- Calculated Baseline Conversion Rate: ${opts.baselineCR > 0 ? opts.baselineCR.toFixed(2) + "%" : "Unknown"}${opts.observationsText ? `\n\nDETAILED PAGE-BY-PAGE CRO OBSERVATIONS (from prior analysis):\n${opts.observationsText}` : ""}${insightsBlock}${competitiveBlock}`;
+- Calculated Baseline Conversion Rate: ${baselineKnown ? opts.baselineCR.toFixed(2) + "%" : "Unknown"}
+
+${baselineGuidance}${opts.observationsText ? `\n\nDETAILED PAGE-BY-PAGE CRO OBSERVATIONS (from prior analysis):\n${opts.observationsText}` : ""}${insightsBlock}${competitiveBlock}`;
 }
 
 /** Call A: Decision tree + holistic strategy (the bulk of the output). */
@@ -368,11 +316,12 @@ TASK:
      a) "interpretation": Expert insight (50-80 words). Why it had this outcome + next test idea.
      b) "recommendation": Action plan (60-100 words). Specific tactics for email, ads, on-site.
      c) "nextNodeId": ID of next test node, or empty string if end.
-   - ALWAYS include ALL "User's Preferred Tests" first.
-   - Fill the remaining slots from "Additional Available Tests" — pick the highest-impact ones.
-   - If you still need more nodes to reach the minimum, generate new high-impact tests grounded in the CRO observations.
-   - Minimum nodes: ${minNodes}. This is a strict requirement.
+   - ALWAYS include ALL "User's Preferred Tests" first — these are non-negotiable, the operator hand-picked them.
+   - Fill remaining slots from "Additional Available Tests" when present. When the additional pool is empty (operator picked a deliberate subset), PREFER fillers that build on the same focus areas / funnel surfaces / mechanism families as the User's Preferred Tests. Adjacent areas are fine when the creative move there is genuinely stronger.
+   - **Every filler/generated test MUST be a plausible lever for the Primary Objective above.** AOV → bundles/upsells/cross-sells/tier framing; CR → friction reduction/clarity/social proof; Leads → form simplification/lead-magnet; LTV → retention/onboarding. Reject ideas that target a different KPI.
+   - Target node count: ~${minNodes}. Soft target, not a hard floor — fewer nodes with sharper ideas beats padding to the target with weak forced variants.
    - For EVERY node, provide 'estimatedConversionUplift' and 'estimatedRevenueImpact'.
+     Follow the BASELINE STATUS rule above: when no real baseline is provided, use directional language only (e.g. "directional: low double-digit basket-size lift") — do NOT fabricate specific percentages or dollar amounts.
      If the Primary Objective is "generate leads", use "X additional monthly leads" (not dollars).
 3. HOLISTIC STRATEGY: 3-5 concise items on how test insights apply to ads, email, and post-purchase.
 
@@ -419,11 +368,12 @@ TASK:
    - For each test, define which node follows for "Win", "Loss", and "Inconclusive" outcomes.
    - Each node MUST include: id, name, hypothesis, impactScore, rationale, estimatedConversionUplift, estimatedRevenueImpact.
    - Each branch MUST include ONLY "nextNodeId" (ID of next test node, or empty string if end). Do NOT include interpretation or recommendation — those come in a separate call.
-   - ALWAYS include ALL "User's Preferred Tests" first.
-   - Fill remaining slots from "Additional Available Tests" — pick the highest-impact ones.
-   - If you still need more nodes, generate new high-impact tests grounded in the CRO observations.
-   - Minimum nodes: ${minNodes}. This is a strict requirement.
+   - ALWAYS include ALL "User's Preferred Tests" first — these are non-negotiable, the operator hand-picked them.
+   - Fill remaining slots from "Additional Available Tests" when present. When the additional pool is empty (operator picked a deliberate subset), PREFER fillers that build on the same focus areas / funnel surfaces / mechanism families as the User's Preferred Tests — close-cousin variants and natural follow-ups. Adjacent funnel surfaces are acceptable when the creative move there is genuinely stronger than yet another variant in the preferred area.
+   - **Every filler test MUST be a plausible lever for the Primary Objective above.** AOV → bundles/upsells/cross-sells/tier framing/post-purchase upsells; CR → friction reduction/value-prop clarity/social proof; Leads → form simplification/lead-magnet quality; LTV → retention/onboarding. Reject filler ideas that target a different KPI than the stated objective.
+   - Target node count: ~${minNodes}. This is a soft target, not a hard floor — if you can't find ${minNodes - opts.selectedTests.length} genuinely strong filler ideas, return fewer nodes. ${opts.selectedTests.length} liked tests + 1–2 sharp fillers beats ${minNodes} mediocre nodes every time. Quality over quantity.
    - For EVERY node, provide 'estimatedConversionUplift' and 'estimatedRevenueImpact'.
+     Follow the BASELINE STATUS rule above: when no real baseline is provided, use directional language only (e.g. "directional: low double-digit basket-size lift") — do NOT fabricate specific percentages or dollar amounts.
      If the Primary Objective is "generate leads", use "X additional monthly leads" (not dollars).
 3. HOLISTIC STRATEGY: 3-5 concise items on how test insights apply to ads, email, and post-purchase.
 
@@ -437,45 +387,81 @@ Respond with structured JSON only.`;
 
 /**
  * Phase 2 of 2-phase decision tree: rich branch content for a single node.
- * Given a node's name/hypothesis/rationale + business context, generate
- * interpretation for each outcome (win/loss/inconclusive).
+ * Given a node's name/hypothesis/rationale + the FULL tree topology +
+ * business context, generate analysis + multi-channel recommendation +
+ * nextTest for each outcome (win/loss/inconclusive).
+ *
+ * `treeContext` is the full list of {name, hypothesis} for every node in
+ * the tree so the model can cross-reference siblings (avoid duplicate
+ * nextTest suggestions, route to nodes that already exist) — without it,
+ * each parallel Phase 2 call writes in isolation and the tree feels
+ * fragmented.
  */
 export function buildNodeBranchesPrompt(
   node: { readonly name: string; readonly hypothesis: string; readonly rationale: string },
   businessContextText: string,
   observationsText: string,
+  treeContext?: readonly { readonly name: string; readonly hypothesis: string }[],
 ): string {
+  const treeBlock =
+    treeContext && treeContext.length > 0
+      ? `\n\nFULL TREE CONTEXT (${treeContext.length} nodes — every test in the same roadmap as this one). Use this to cross-reference: don't repeat sibling tests as your nextTest, and where it makes sense route the next-test suggestion toward an existing sibling instead of inventing a duplicate:
+${treeContext
+            .map((t, i) => `  ${i + 1}. ${t.name} — ${t.hypothesis}`)
+            .join("\n")}`
+      : "";
+
   return `Generate rich outcome analysis for this A/B test node.
 
-TEST:
+TEST (the one you're analyzing):
 - Name: ${node.name}
 - Hypothesis: ${node.hypothesis}
 - Rationale: ${node.rationale}
 
-${businessContextText}
+${businessContextText}${treeBlock}
 ${observationsText ? `\nDETAILED CRO OBSERVATIONS:\n${observationsText}` : ""}
 
-For each outcome (win, loss, inconclusive), produce TWO structured objects:
+For each outcome (win, loss, inconclusive), produce THREE structured objects:
 
   "analysis":
     - "outcome": One of "Why It Won", "Why It Lost", "Why It Was Inconclusive" — match the outcome you're analyzing.
-    - "summary": Opening paragraph (3–5 sentences) explaining the likely reason for this outcome given the hypothesis and business context. Make it specific to this site's data — name the page numbers, metrics, or observations that drive your reasoning. DO NOT repeat the hypothesis verbatim.
+    - "summary": A cohesive senior-CRO interpretation paragraph, **250–350 words**. Explain WHY this outcome happened given the actual screenshots + business context. Name the specific page elements, copy, pricing, layout features that drove it. This is the "expert insight" block — write like you're telling a colleague "here's what actually happened and why" — not a checklist. Anything under 200 words reads as shallow.
     - "insights": Array of 2–4 named factors. Each insight has:
         - "title": Short scannable label, 3–6 words. e.g. "Anchoring Psychology", "Cognitive Load Reduction".
-        - "body": One paragraph (3–6 sentences) explaining a specific psychological, behavioral, or technical factor that contributed to the outcome. Reference the site's actual data when possible.
+        - "body": One paragraph (3–6 sentences) explaining a specific psychological, behavioral, or technical factor that contributed. Reference the site's actual data.
     - "conclusion": 1–2 sentences stating the core takeaway. The "so what" of the analysis.
 
+  "recommendation":
+    Multi-channel exploitation plan, **250–350 words**. How to take this outcome and amplify it across the business. MUST be structured as numbered sections with bolded sub-headings, like:
+
+      1. Email Marketing
+      **<Tactic name>:** <2–3 sentences of concrete tactical detail with specific examples — direct-to-cart links, segmented sequences, abandonment timing, etc.>
+      **<Second tactic>:** <…>
+      2. Paid Ads (Meta / Google)
+      **<Tactic name>:** <…>
+      **<Second tactic>:** <…>
+      3. On-Site & Product
+      **<Tactic name>:** <…>
+      **<Second tactic>:** <…>
+      4. Post-Purchase / Lifecycle
+      **<Tactic name>:** <…>
+
+    The bolded sub-headings ARE expected here (this is the one place in the schema where markdown is fine — the frontend renders this field as preformatted prose). Each tactic must be specific to this site, not a generic playbook.
+
   "nextTest":
-    - "bridge" (optional): One sentence connecting the analysis to the suggested next test. Use this when the next test naturally extends the learning from this outcome.
-    - "testIdea": Concise test name (5–12 words).
+    - "bridge" (optional): One sentence connecting the analysis to the suggested next test. Use this when the next test naturally extends the learning.
+    - "testIdea": Concise test name (5–12 words). Prefer routing to an existing sibling node from the FULL TREE CONTEXT above when one fits the learning — only invent a brand-new test when no sibling addresses the natural next step.
     - "hypothesis": Full If/Then statement (1–3 sentences) with concrete change + expected metric impact.
     - "rationale": 2–4 sentences explaining why this is the right next test given what we just learned. Cite specific funnel pages or observations.
 
 Critical:
-- Each field is a SEPARATE JSON value. Do NOT cram everything into one paragraph.
-- Do NOT include numbered headers like "1." or "2." in any field — those caused parsing bugs in the previous version.
-- Do NOT use Markdown bold like "**Test Idea:**" inside field bodies — the field NAMES already convey the labels.
+- Each field is a SEPARATE JSON value. Do NOT cram everything into one paragraph (except \`recommendation\` which is intentionally a single multi-paragraph string).
+- Do NOT include numbered headers like "1." or "2." inside \`analysis.summary\` or \`analysis.insights[].body\` — those caused parsing bugs.
+- The bolded markdown structure is allowed ONLY in the \`recommendation\` field.
 - Be specific to this site's observations. Generic CRO advice that could apply to any site fails the rubric.
+- **\`nextTest.testIdea\` MUST stay aligned to the Primary Objective from the business context.** If the goal is AOV, don't suggest CR-focused friction fixes; if the goal is CR, don't suggest AOV bundle plays. The follow-up test should pull a lever for the same KPI as the parent node.
+- DO NOT fabricate specific metrics ("+15% CR", "$30K MRR uplift", "60% drop-off"). We do not know the real conversion rate. Speak in directional, observed-problem terms.
+- Forbidden tone words: hemorrhaging, bleeding, killing, destroying, punishing, decimating, catastrophic, disaster. Use measured, peer-practitioner language.
 
 Respond with structured JSON only.`;
 }
@@ -532,6 +518,8 @@ INPUTS:
 - Monthly Traffic Volume: ${opts.trafficVolume}
 - Monthly Transactions: ${opts.monthlyTransactions}
 - Calculated Baseline Conversion Rate: ${opts.baselineCR > 0 ? opts.baselineCR.toFixed(2) + "%" : "Unknown"}
+
+${opts.baselineCR > 0 ? "BASELINE STATUS: A conversion rate is provided. Anchor numeric estimates to it, but use RANGES, not single point values." : "BASELINE STATUS: NO analytics-sourced conversion rate is available. DO NOT fabricate specific lift percentages, revenue numbers, or RPV deltas anywhere in this roadmap (estimatedConversionUplift, estimatedRevenueImpact, totalRevenueImpact, rpvImprovement). Use directional placeholders only."}
 
 TASK:
 1. VALIDATION ANALYSIS: Analyze the user's "liked" tests to identify their preferred areas of focus (e.g., are they focused on trust? pricing? UX? messaging?). Use this "angle" to inform the entire roadmap.

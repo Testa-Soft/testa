@@ -90,16 +90,21 @@ export function startAudit(
       }
 
       // Auto-chain roadmap generation when the audit was started with
-      // `autoRoadmap: true`. Uses every generated test idea (no user
-      // selection). The roadmap runs in the background as a sibling job —
-      // fire-and-forget; failures land on the roadmap job's row, not the
-      // already-completed audit row.
+      // `autoRoadmap: true`. Randomly picks 3–4 of the generated test
+      // ideas as "liked" instead of using all of them — mirrors realistic
+      // operator behavior (a colleague would pick a handful of ideas to
+      // deepen, not every one), keeps roadmap node counts in a sane range
+      // (3–4 liked + a couple LLM-generated fillers), and avoids the
+      // "shotgun the whole list" output shape. The roadmap runs in the
+      // background as a sibling job — fire-and-forget; failures land on
+      // the roadmap job's row, not the already-completed audit row.
       if (request.autoRoadmap) {
         const roadmapId = generateAutoRoadmapId();
+        const likedSlugs = pickRandomLikedSlugs(result.testIdeas);
         const roadmapRequest = {
           auditId,
           analysisId: result.analysisId,
-          likedSlugs: [] as string[],
+          likedSlugs,
           ...(request.objective !== undefined ? { objective: request.objective } : {}),
           ...(request.trafficVolume !== undefined ? { trafficVolume: request.trafficVolume } : {}),
           ...(request.monthlyTransactions !== undefined
@@ -113,7 +118,9 @@ export function startAudit(
           await jobRepo.updateStatus(db, roadmapId, "running", "Auto-roadmap after analysis");
           await jobRepo.heartbeat(db, roadmapId);
           console.log(
-            `[audit] Auto-chaining roadmap ${roadmapId} for audit ${auditId} (autoRoadmap=true, ${result.testIdeas.length} test ideas)`,
+            `[audit] Auto-chaining roadmap ${roadmapId} for audit ${auditId} ` +
+              `(autoRoadmap=true, ${likedSlugs.length}/${result.testIdeas.length} ` +
+              `test ideas auto-liked: ${likedSlugs.join(", ")})`,
           );
           startRoadmap(orchestrator, db, appUrl, roadmapId, roadmapRequest);
         } catch (chainErr) {
@@ -136,6 +143,39 @@ function generateAutoRoadmapId(): string {
     Math.random().toString(36).substring(2, 13) +
     Math.random().toString(36).substring(2, 13)
   );
+}
+
+/**
+ * Auto-pick 3 or 4 test ideas as "liked" for the auto-roadmap flow.
+ * Simulates an operator skimming the synth output and giving a thumbs-up
+ * to a realistic subset. Preserves test ideas' identity slugs so the
+ * roadmap pipeline's slug-filtering still works.
+ *
+ * - Picks 3 when ≤ 4 ideas exist (to leave room for non-trivial selection).
+ * - Picks 3 or 4 (50/50) when 5+ ideas exist.
+ * - Falls back to all available if any of the above exceeds the pool size.
+ */
+function pickRandomLikedSlugs(
+  testIdeas: readonly { id?: string; slug?: string; name?: string }[],
+): string[] {
+  if (testIdeas.length === 0) return [];
+
+  const slugs = testIdeas
+    .map((t) => t.slug ?? t.id ?? "")
+    .filter((s) => s.length > 0);
+  if (slugs.length === 0) return [];
+
+  const targetCount = slugs.length >= 5
+    ? (Math.random() < 0.5 ? 3 : 4)
+    : Math.min(3, slugs.length);
+
+  // Fisher–Yates shuffle then slice — uniform random subset.
+  const shuffled = [...slugs];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
+  }
+  return shuffled.slice(0, targetCount);
 }
 
 /**

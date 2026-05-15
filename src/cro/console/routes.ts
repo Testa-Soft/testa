@@ -364,6 +364,32 @@ export function createConsoleRoutes(
       // Sub-jobs (e.g. roadmap jobs that descend from this audit).
       const children = await jobRepo.getByParentId(db, id);
 
+      // Inline the latest completed roadmap child's result so the console
+      // can render the full decision tree + variations without a second
+      // API call. Operators want one-glance "show me what got generated".
+      // Picks the most recently created roadmap child that has a result;
+      // null if no roadmap has finished yet for this audit.
+      let roadmap: unknown = null;
+      let roadmapJobId: string | null = null;
+      const sortedRoadmapChildren = children
+        .filter((c) => c.type === "roadmap" && c.status === "complete" && c.result)
+        .sort(
+          (a, b) =>
+            new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+        );
+      const latestRoadmap = sortedRoadmapChildren[0];
+      if (latestRoadmap?.result) {
+        try {
+          roadmap = JSON.parse(latestRoadmap.result);
+          roadmapJobId = latestRoadmap.id;
+        } catch (err) {
+          console.warn(
+            "[console] failed to parse roadmap child result:",
+            err instanceof Error ? err.message : String(err),
+          );
+        }
+      }
+
       // ── True status derivation ───────────────────────────────────────────
       // The orchestrator pings jobRepo.heartbeat() periodically while an
       // audit runs. If the heartbeat is fresh, anything still flagged
@@ -472,6 +498,8 @@ export function createConsoleRoutes(
           status: child.status,
           createdAt: child.created_at,
         })),
+        roadmap,
+        roadmapJobId,
       });
     } catch (err) {
       return serverError(c, err);

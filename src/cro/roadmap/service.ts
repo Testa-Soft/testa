@@ -283,9 +283,17 @@ const branchContentSchema = z.object({
     hypothesis: z.string(),
     rationale: z.string(),
   }),
+  /**
+   * Multi-channel exploitation plan — restored from the POC roadmap
+   * shape. Tells the operator how to take the test outcome (win or loss)
+   * and apply it across email / paid / on-site / post-purchase. This is
+   * the most operationally useful per-branch field — what colleagues
+   * actually take to marketing & engineering. Optional during the
+   * rollout so older audits without it still validate.
+   */
+  recommendation: z.string().optional(),
   // Legacy field — emitted by old audits, ignored by the new frontend path.
   interpretation: z.string().optional(),
-  // recommendation: z.string(),  // disabled — re-enable when recommendation feature is needed
 }).passthrough();
 
 /** Phase 2: Branch content for a single node (3 outcomes, no nextNodeId). */
@@ -331,21 +339,22 @@ export const NODE_BRANCHES_SCHEMA_HINT = `{
   "win": {
     "analysis": {
       "outcome": "Why It Won",
-      "summary": "Opening paragraph (2–4 sentences) explaining the likely reason for this outcome given the hypothesis and business context.",
+      "summary": "Cohesive expert paragraph (250–350 words). Explain WHY this hypothesis won given the actual screenshots + business context. Name the specific page elements, copy, and on-page evidence that drove the outcome. Avoid generic CRO platitudes.",
       "insights": [
-        { "title": "Short label (3–6 words)", "body": "One paragraph explaining a specific psychological / behavioral / technical factor." }
+        { "title": "Short psych/UX factor (3–6 words)", "body": "One paragraph explaining a specific behavioral / pricing / trust / friction mechanism that contributed. Reference the actual site." }
       ],
-      "conclusion": "1–2 sentence wrap-up stating the core takeaway."
+      "conclusion": "1–2 sentence takeaway. The 'so what' of the analysis."
     },
+    "recommendation": "Multi-channel exploitation plan (250–350 words). How to take this test outcome and amplify it across the business. MUST be structured as numbered sections with bolded sub-headings: (1) Email Marketing — 2 specific tactics with concrete examples; (2) Paid Ads (Meta / Google) — 2 specific tactics; (3) On-Site & Product — 2 specific tactics; (4) Post-Purchase / Lifecycle — 1–2 tactics. Each tactic gets 2–3 sentences of technical detail.",
     "nextTest": {
       "bridge": "Optional one-sentence bridge connecting the analysis to the suggested next test.",
-      "testIdea": "Concise test name.",
-      "hypothesis": "If/Then statement.",
-      "rationale": "Brief justification (2–3 sentences) for why this is the right next test."
+      "testIdea": "Concise test name (5–12 words).",
+      "hypothesis": "If/Then statement (1–3 sentences) with concrete change + expected metric impact.",
+      "rationale": "2–4 sentences explaining why this is the right next test given what we just learned."
     }
   },
-  "loss": { "analysis": { "outcome": "Why It Lost", ... }, "nextTest": { ... } },
-  "inconclusive": { "analysis": { "outcome": "Why It Was Inconclusive", ... }, "nextTest": { ... } }
+  "loss": { "analysis": { "outcome": "Why It Lost", ... }, "recommendation": "...", "nextTest": { ... } },
+  "inconclusive": { "analysis": { "outcome": "Why It Was Inconclusive", ... }, "recommendation": "...", "nextTest": { ... } }
 }`;
 
 // ── Schema hints (exported for reuse by agents) ──

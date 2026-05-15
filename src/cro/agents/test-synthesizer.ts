@@ -8,7 +8,7 @@
  */
 
 import type Anthropic from "@anthropic-ai/sdk";
-import type { AnalysisResult } from "../shared/types.js";
+import type { AnalysisResult, ImagePart } from "../shared/types.js";
 import type { VisualAnalystObservation } from "./visual-analyst.js";
 import type { InsightsResult } from "./insights-aggregator.js";
 import type { CompetitiveResult } from "./competitive-researcher.js";
@@ -83,11 +83,17 @@ export class TestSynthesizer {
    *                  When provided, the synthesizer prompt is enriched so
    *                  test ideas reference heuristic gaps, competitive
    *                  positioning, and honest baseline metrics.
+   * @param imageParts - Optional multimodal screenshots. When provided, the
+   *                  synthesis call sends pixels alongside the text prompt
+   *                  so Sonnet can reason about the actual pages instead
+   *                  of just the visual analyst's text summary. This is
+   *                  the load-bearing difference vs. the old Gemini POC.
    */
   async synthesize(
     observations: readonly VisualAnalystObservation[],
     businessContext: string,
     context?: SynthesisContext,
+    imageParts?: readonly ImagePart[],
   ): Promise<AnalysisResult> {
     if (observations.length === 0) {
       throw new Error(
@@ -96,13 +102,15 @@ export class TestSynthesizer {
       );
     }
 
+    const images = imageParts ?? [];
     console.log(
       `[CRO:test-synthesizer] Synthesizing from ${observations.length} page observations` +
         (context?.insights ? " + insights" : "") +
         (context?.competitive ? " + competitive" : "") +
         (context?.baseline?.baselineConversionRatePct !== undefined
           ? ` + baselineCR=${context.baseline.baselineConversionRatePct.toFixed(2)}%`
-          : ""),
+          : "") +
+        (images.length > 0 ? ` + ${images.length} screenshots (multimodal)` : ""),
     );
     const start = Date.now();
 
@@ -113,7 +121,7 @@ export class TestSynthesizer {
       model: this.model,
       system: getPrompt(SYNTHESIS_PROMPT_NAME),
       prompt,
-      imageParts: [],
+      imageParts: images,
       maxTokens: 8192,
       schema: analysisZodSchema,
       schemaHint: ANALYSIS_SCHEMA_HINT,

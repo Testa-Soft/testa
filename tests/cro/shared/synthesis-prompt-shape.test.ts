@@ -3,10 +3,19 @@ import { buildSynthesisPrompt } from "../../../src/cro/shared/prompts.js";
 import { ANALYSIS_SCHEMA_HINT } from "../../../src/cro/analysis/service.js";
 
 /**
- * The frontend's overallAssessment parser depends on a very specific text
- * markup (see testa-marketing-web). These tests pin the spec into the
- * backend prompts so a future edit can't quietly drop the structure
- * without the test breaking.
+ * Two synthesis paths produce overallAssessment for the marketing-web
+ * frontend:
+ *
+ *   - The orchestrator path (`buildSynthesisPrompt`) was stripped to a
+ *     POC-style minimal prompt in 2026-05. The 4-part structure is no
+ *     longer prescribed; the model emits it organically from training
+ *     priors. We assert only what the prompt MUST still ask for (5 ideas,
+ *     critical fixes, structured JSON) — locking the prose prescription
+ *     here proved fragile and undid the creativity strip.
+ *
+ *   - The single-call analysis service path (`ANALYSIS_SCHEMA_HINT`) is
+ *     consumed by an older endpoint that downstream parsers may still
+ *     rely on. The 4-part literal contract is pinned there.
  */
 
 const STUB_OBSERVATIONS = [
@@ -31,58 +40,44 @@ const STUB_OBSERVATIONS = [
   },
 ];
 
-describe("buildSynthesisPrompt — overallAssessment 4-part structure", () => {
+describe("buildSynthesisPrompt — POC-style minimal contract", () => {
   const prompt = buildSynthesisPrompt(STUB_OBSERVATIONS, "Test business context");
 
-  it("declares the 4-part structure as required", () => {
-    expect(prompt).toMatch(/4-PART STRUCTURE/);
-  });
-
-  it("names each of the four parts in order", () => {
-    const headlineIdx = prompt.indexOf("PART 1");
-    const listIdx = prompt.indexOf("PART 2");
-    const diagnosisIdx = prompt.indexOf("PART 3");
-    const priorityIdx = prompt.indexOf("PART 4");
-
-    expect(headlineIdx).toBeGreaterThan(-1);
-    expect(listIdx).toBeGreaterThan(headlineIdx);
-    expect(diagnosisIdx).toBeGreaterThan(listIdx);
-    expect(priorityIdx).toBeGreaterThan(diagnosisIdx);
-  });
-
-  it("requires the (1) (2) (3) numbering style and forbids alternatives", () => {
-    expect(prompt).toContain("(1)");
-    expect(prompt).toContain("(2)");
-    expect(prompt).toContain("(3)");
-    expect(prompt).toMatch(/NEVER\s+`1\.`/);
-  });
-
-  it("requires the priority-actions trigger words", () => {
-    expect(prompt).toMatch(/Fixing.*Addressing.*Prioritizing/s);
-  });
-
-  it("specifies the word-count budget", () => {
-    expect(prompt).toMatch(/150[–\-]250 words/);
-  });
-
-  it("includes a fully-formed example output to anchor the LLM cadence", () => {
-    expect(prompt).toMatch(/EXAMPLE OUTPUT/i);
-    // The example contains an intro label ending with a colon and a (1)... list
-    expect(prompt).toMatch(/:\s*\(1\)/);
-  });
-
-  it("keeps the test-ideas + critical-fixes instructions intact", () => {
+  it("asks for exactly 5 high-impact A/B test ideas", () => {
     expect(prompt).toMatch(/exactly 5 high-impact A\/B test ideas/);
+  });
+
+  it("asks for 0–3 critical fixes separated from test ideas", () => {
     expect(prompt).toMatch(/critical fixes/);
-    expect(prompt).toMatch(/Respond with structured JSON only/);
+  });
+
+  it("forces structured JSON only on the response", () => {
+    expect(prompt).toMatch(/structured JSON only/);
+  });
+
+  it("threads through the business context block", () => {
+    expect(prompt).toMatch(/Test business context/);
+  });
+
+  it("threads through the per-page observations as supplemental context", () => {
+    // The observations should be present but framed as supplemental — the
+    // screenshots remain the source of truth.
+    expect(prompt).toMatch(/weak hero copy/);
+    expect(prompt).toMatch(/add social proof/);
+  });
+
+  it("inlines a baseline-status guard when no analytics CR is provided", () => {
+    // Without a baselineConversionRatePct, the prompt should explicitly
+    // tell the model not to fabricate precise numbers.
+    expect(prompt).toMatch(/No analytics-sourced baseline/);
   });
 });
 
-describe("ANALYSIS_SCHEMA_HINT — single-call path mirrors the same spec", () => {
+describe("ANALYSIS_SCHEMA_HINT — single-call path keeps the 4-part spec", () => {
   it("describes the 4-part shape on the overallAssessment field", () => {
     expect(ANALYSIS_SCHEMA_HINT).toMatch(/4 parts/i);
     expect(ANALYSIS_SCHEMA_HINT).toMatch(/headline verdict/i);
-    expect(ANALYSIS_SCHEMA_HINT).toMatch(/\(1\) \(2\) \(3\)/);
+    expect(ANALYSIS_SCHEMA_HINT).toMatch(/\(1\)[^(]*\(2\)[^(]*\(3\)/);
     expect(ANALYSIS_SCHEMA_HINT).toMatch(/Fixing.*Addressing.*Prioritizing/);
     expect(ANALYSIS_SCHEMA_HINT).toMatch(/150[–\-]250 words/);
   });

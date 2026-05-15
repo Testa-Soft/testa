@@ -50,6 +50,7 @@ import { TASK_NAMES } from "./shared/types.js";
 import { generateWithClaude } from "./shared/claude-cro.js";
 import { batchObservationSchema, OBSERVATION_SCHEMA_HINT, type BatchObservation } from "./shared/batch-analysis.js";
 import { buildObservationPrompt } from "./shared/prompts.js";
+import { loadImagePartsForSynthesis, loadImagePartsForRunId } from "./shared/screenshot-loader.js";
 import { getPrompt } from "./console/prompt-registry.js";
 import { runWithLlmContext } from "../observability/llm-context.js";
 
@@ -125,6 +126,13 @@ interface AuditState {
   crawlComplete: boolean;
   /** Populated after manifest is written (post-crawl, before triggers). */
   sectionIndex: SectionIndexEntry[];
+  /**
+   * Captured manifest, set right after writeManifest. The test-synthesizer
+   * + decision-tree triggers need this to load screenshots and attach them
+   * to the multimodal Sonnet call — the load-bearing fix vs. the old POC.
+   * Null until manifest is written.
+   */
+  manifest: FunnelCrawlOutput | null;
   /** Crawl area stats computed from classified pages. */
   crawlAreaStats: readonly CrawlAreaStat[];
   /**
@@ -313,6 +321,7 @@ export class AuditOrchestrator {
       pendingAnalyses: [],
       crawlComplete: false,
       sectionIndex: [],
+      manifest: null,
       crawlAreaStats: [],
       baseline: {
         ...(auditTrafficNum > 0 ? { monthlyTraffic: auditTrafficNum } : {}),
@@ -491,6 +500,9 @@ export class AuditOrchestrator {
 
       // Populate section index on state for triggers to reference
       state.sectionIndex = Object.values(manifest.sectionIndex);
+      // Stash the manifest so post-crawl triggers can load screenshots
+      // for the multimodal synthesis call.
+      state.manifest = manifest;
     } finally {
       await browser.close().catch(() => {});
     }
@@ -636,8 +648,19 @@ export class AuditOrchestrator {
       ? allTests.filter((t) => likedSet.has(t.slug!) || likedSet.has(t.id))
       : allTests;
 
+    // When the user explicitly liked some ideas (or autoRoadmap auto-picked
+    // a subset), the unpicked ideas should be IGNORED — not used as a
+    // filler pool. Operator intent is "deepen these areas, skip the rest."
+    // The tree builder will generate new fillers around the liked tests'
+    // patterns when more nodes are needed (see buildRoadmapContext).
+    // Legacy path (no likes at all) keeps the old "use everything" behavior.
+    const treePool = likedSet.size > 0 ? selectedTests : allTests;
+
     this.logger.info(
-      `Selected ${selectedTests.length}/${allTests.length} tests for roadmap`,
+      `Selected ${selectedTests.length}/${allTests.length} tests for roadmap` +
+        (likedSet.size > 0
+          ? ` (treePool restricted to liked-only — ${allTests.length - selectedTests.length} unpicked ideas dropped)`
+          : ""),
     );
 
     // Build observations text
@@ -688,6 +711,26 @@ export class AuditOrchestrator {
     const decisionTreeBuilder = new DecisionTreeBuilder(this.anthropic);
     updateJobStep?.("Building decision tree");
 
+    // Load the same curated screenshot set the synthesizer used, so the
+    // decision-tree's structure + per-node branch calls (both of which
+    // generate new test ideas) reason about the actual pages instead of
+    // a digested text summary. Best-effort: an empty array falls back
+    // cleanly to text-only.
+    let roadmapScreenshots: readonly ImagePart[] = [];
+    if (storedRunId) {
+      try {
+        roadmapScreenshots = await loadImagePartsForRunId(storedRunId);
+      } catch (err) {
+        this.logger.warning(
+          `[roadmap] screenshot load failed — proceeding text-only: ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+    this.logger.info(
+      `[roadmap] decision-tree screenshots=${roadmapScreenshots.length}, runId=${storedRunId ?? "none"}`,
+    );
+
     const decisionTreeResult = await decisionTreeBuilder.build(
       selectedTests,
       observationsText,
@@ -697,7 +740,7 @@ export class AuditOrchestrator {
         monthlyTransactions: opts.monthlyTransactions ?? "Unknown",
         baselineCR,
       },
-      allTests,
+      treePool,
       updateJobStep,
       // Pass through pre-computed insights + competitive from the audit
       // phase so branch interpretations + roadmap copy can reference
@@ -708,6 +751,7 @@ export class AuditOrchestrator {
         ...(storedInsights ? { insights: storedInsights } : {}),
         ...(storedCompetitive ? { competitive: storedCompetitive } : {}),
       },
+      roadmapScreenshots,
     );
 
     this.completeTask(decisionTreeTaskId);
@@ -1079,8 +1123,13 @@ export class AuditOrchestrator {
 
     return [
       {
+        // Holds until the crawl is complete so competitive grounding uses
+        // the full observation set, not the first 3 pages. Matches the
+        // POC's "wait for all screenshots before any analysis" pattern —
+        // the user-facing wall-clock is unchanged because synthesis still
+        // gates the webhook via the dependsOn chain.
         name: "competitive-researcher",
-        canStart: (s) => s.observations.length >= 3 || s.crawlComplete,
+        canStart: (s) => s.crawlComplete && s.observations.length > 0,
         repeatable: false,
         fired: false,
         run: (s) => competitiveResearcher.research(
@@ -1124,37 +1173,47 @@ export class AuditOrchestrator {
         canStart: (s) => s.crawlComplete && s.observations.length > 0,
         repeatable: false,
         fired: false,
-        dependsOn: ["insights-aggregator", "competitive-researcher"],
+        // No dep on insights/competitive: synth runs PARALLEL to them so
+        // the creative reasoning isn't shaped by their already-digested
+        // narrative. The POC ran one big multimodal call with broad
+        // latitude; mimicking that architecture here trades back the
+        // wow factor.
         run: async (s) => {
           this.logger.info(
             `[test-synthesizer] Launching with ${s.observations.length} observations, ` +
             `${s.pages.length} pages, ${s.pendingAnalyses.length} tracked analyses`,
           );
-          // Read whatever insights / competitive landed so far. Both
-          // are written to the analysis row in onComplete handlers.
-          // The dependsOn wait above means these are normally present,
-          // unless a sibling exceeded the dep-wait deadline and was
-          // skipped — in which case we proceed without that signal.
-          const partialRaw = await analysisRepo.getById(this.db, s.analysisId);
-          const partial = partialRaw ? JSON.parse(partialRaw) : {};
           const synthCtx = {
-            ...(partial.insights ? { insights: partial.insights } : {}),
-            ...(partial.competitive ? { competitive: partial.competitive } : {}),
             baseline: s.baseline,
           };
+          // Load screenshots so Sonnet can reason about pixels, not just
+          // Haiku's text observations. This is the load-bearing fix vs.
+          // the old multimodal-Gemini POC. Best effort: if loading fails
+          // or no manifest is available, fall back to text-only — better
+          // than crashing the audit.
+          let synthImages: readonly ImagePart[] = [];
+          if (s.manifest) {
+            try {
+              synthImages = await loadImagePartsForSynthesis(s.manifest);
+            } catch (err) {
+              this.logger.warning(
+                `[test-synthesizer] screenshot load failed — proceeding text-only: ` +
+                  `${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
+          }
           this.logger.info(
-            `[test-synthesizer] context: insights=${partial.insights ? "yes" : "no"}, ` +
-              `competitive=${partial.competitive ? "yes" : "no"}, ` +
-              `baselineCR=${
-                s.baseline.baselineConversionRatePct !== undefined
-                  ? `${s.baseline.baselineConversionRatePct.toFixed(2)}%`
-                  : "unknown"
-              }`,
+            `[test-synthesizer] context: baselineCR=${
+              s.baseline.baselineConversionRatePct !== undefined
+                ? `${s.baseline.baselineConversionRatePct.toFixed(2)}%`
+                : "unknown"
+            }, screenshots=${synthImages.length}`,
           );
           return testSynthesizer.synthesize(
             [...s.observations],
             s.businessContext,
             synthCtx,
+            synthImages,
           );
         },
         onComplete: async (result, s) => {

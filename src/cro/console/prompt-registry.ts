@@ -40,9 +40,10 @@ const log = createLogger("prompt-registry");
 const EVIDENCE_STANDARD = `
 
 Evidence standard:
-- Report what the observations directly support. Do not invent metrics, percentages, or user-behavior claims you cannot verify.
+- Report what the observations and screenshots directly support. Do not invent metrics, percentages, or user-behavior claims you cannot verify.
+- We do NOT know the real conversion rate of this site unless a baseline is explicitly provided. Speak in directional, observed-problem terms — never in fabricated revenue-loss terms ("losing 30% of users", "+15% CR", "$30K MRR uplift").
 - Frame improvement suggestions as hypotheses, not predictions of outcome.
-- Use neutral, professional language proportionate to the evidence.
+- Use measured, peer-practitioner language proportionate to the evidence. Forbidden words: hemorrhaging, bleeding, killing, destroying, punishing, decimating, catastrophic, dying, broken, terrible, awful, horrendous, disaster. Allowed framing: "creating friction", "reducing trust", "limiting basket size", "may be suppressing conversion".
 - Industry-knowledge speculation is welcome when clearly framed as such, but do not attach specific numbers to it.
 - Empty findings are valid output — do not pad.`;
 
