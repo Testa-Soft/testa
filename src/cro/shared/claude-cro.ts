@@ -14,7 +14,7 @@ import type { z } from "zod";
 import { extractJson } from "../../ai/claude-client.js";
 import { callWithRetry } from "./call-with-retry.js";
 import { withLlmCall } from "../../observability/llm-instrument.js";
-import { MODELS } from "../../config.js";
+import { MODELS, CRO_PROVIDER } from "../../config.js";
 import type { ImagePart } from "./types.js";
 import {
   isFallbackEnabled,
@@ -153,6 +153,26 @@ export async function generateWithClaude<T>(
   client: Anthropic,
   opts: GenerateWithClaudeOptions<T>,
 ): Promise<T> {
+  // Top-level provider override — CRO_LLM_PROVIDER=gemini routes the
+  // entire CRO pipeline through Gemini-via-Vertex without ever calling
+  // Claude. Same prompts, same schemas, same image payload — just a
+  // different model behind the same contract. Lets us A/B the two
+  // providers end-to-end on identical inputs by flipping one env var.
+  if (CRO_PROVIDER === "gemini") {
+    console.log(
+      `[CRO:provider-override] CRO_LLM_PROVIDER=gemini — routing this call to Gemini-via-Vertex ` +
+        `(prompt=${opts.prompt.length}c, images=${opts.imageParts.length})`,
+    );
+    return await generateWithGeminiVertex<T>({
+      system: opts.system,
+      prompt: opts.prompt,
+      imageParts: opts.imageParts,
+      schema: opts.schema,
+      ...(opts.schemaHint !== undefined ? { schemaHint: opts.schemaHint } : {}),
+      ...(opts.normalize !== undefined ? { normalize: opts.normalize } : {}),
+    });
+  }
+
   const model = opts.model ?? DEFAULT_CRO_MODEL;
 
   const imageBlocks = toImageBlocks(opts.imageParts);

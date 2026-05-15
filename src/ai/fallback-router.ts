@@ -74,8 +74,19 @@ export function shouldFallbackForError(err: unknown): boolean {
 
 /**
  * Run a generate-with-Gemini call mirroring `generateWithClaude`'s
- * contract: vision-aware structured generation with schema validation.
- * Returns the parsed/validated `T` on success.
+ * contract: vision-aware structured generation with schema validation
+ * AND a text-only repair pass when the primary response misses fields.
+ *
+ * Recovery cascade:
+ *  1. Primary multimodal Gemini call → parse + Zod validate
+ *  2. If schema fails: text-only Gemini "repair" call (broken JSON +
+ *     Zod errors + schemaHint) — same fix path as the Claude flow
+ *  3. If repair fails: throw
+ *
+ * Without step 2, Gemini Pro silently dropping optional-ish fields
+ * (e.g. visual-analyst's `summary`) would fail every call site that
+ * uses a strict schema. The repair pass is cheap (no images) and
+ * recovers ~all of those cases.
  */
 export async function generateWithGeminiVertex<T>(
   opts: GenerateWithGeminiOptions<T>,
@@ -91,15 +102,16 @@ export async function generateWithGeminiVertex<T>(
   }));
 
   const schemaInstruction = opts.schemaHint
-    ? `\n\nYou MUST respond with a single JSON object using EXACTLY this structure (no wrapper keys, no renaming):\n${opts.schemaHint}`
+    ? `\n\nYou MUST respond with a single JSON object using EXACTLY this structure (no wrapper keys, no renaming). EVERY field listed below is REQUIRED — do not omit any:\n${opts.schemaHint}`
     : "";
 
   const promptText = `${opts.prompt}${schemaInstruction}\n\nRespond ONLY with valid JSON matching the required schema. No markdown, no code blocks, no explanation.`;
 
+  // ── Step 1: primary multimodal call ──
   const response = await callWithRetry(
     () =>
       withLlmCall(
-        { provider: "gemini", model, op: "fallback.generate" },
+        { provider: "gemini", model, op: "cro.generate" },
         () =>
           client.models.generateContent({
             model,
@@ -115,7 +127,7 @@ export async function generateWithGeminiVertex<T>(
           }),
       ),
     {
-      label: `gemini-vertex:${model}:fallback.generate`,
+      label: `gemini-vertex:${model}:cro.generate`,
       timeoutMs: FALLBACK_TIMEOUT_MS,
       maxAttempts: FALLBACK_MAX_ATTEMPTS,
       backoffMs: FALLBACK_BACKOFF_MS,
@@ -130,18 +142,90 @@ export async function generateWithGeminiVertex<T>(
     .join("\n");
 
   if (!responseText.trim()) {
-    throw new Error("Gemini fallback returned empty response");
+    throw new Error("Gemini returned empty response");
   }
 
-  const result = tryParseAndValidate(
+  const primary = tryParseAndValidate(
     responseText,
     opts.schema,
-    "gemini-vertex-fallback",
+    "gemini-vertex",
     opts.normalize,
   );
-  if ("data" in result) return result.data;
+  if ("data" in primary) return primary.data;
+
+  console.warn(
+    `[gemini-vertex:${model}] Step 1 FAILED schema validation — ${primary.error}. Attempting repair...`,
+  );
+
+  // ── Step 2: text-only repair pass ──
+  // No images, no system prompt drift — just hand Gemini the broken JSON
+  // + the Zod errors + the canonical schema and ask for a fix. Mirrors
+  // the Claude repair logic in claude-cro.ts.
+  if (!opts.schemaHint) {
+    throw new Error(
+      `Gemini schema validation failed and no schemaHint provided for repair: ${primary.error}`,
+    );
+  }
+
+  const repairPrompt = `The following JSON response has validation errors. Fix it to match the required schema EXACTLY.
+
+VALIDATION ERRORS:
+${primary.error}
+
+REQUIRED SCHEMA (every listed field is REQUIRED — do not omit):
+${opts.schemaHint}
+
+BROKEN JSON:
+${primary.rawJson ?? responseText}
+
+Return ONLY the fixed JSON. No explanation, no markdown, no code blocks.`;
+
+  const repairResponse = await callWithRetry(
+    () =>
+      withLlmCall(
+        { provider: "gemini", model, op: "cro.repair" },
+        () =>
+          client.models.generateContent({
+            model,
+            contents: [{ role: "user", parts: [{ text: repairPrompt }] }],
+            config: {
+              systemInstruction:
+                "You are a JSON repair assistant. Fix the JSON to match the required schema exactly. Return ONLY valid JSON.",
+            },
+          }),
+      ),
+    {
+      label: `gemini-vertex:${model}:cro.repair`,
+      timeoutMs: FALLBACK_TIMEOUT_MS,
+      maxAttempts: FALLBACK_MAX_ATTEMPTS,
+      backoffMs: FALLBACK_BACKOFF_MS,
+      logger: fallbackLogger,
+    },
+  );
+
+  const repairText = (repairResponse.candidates?.[0]?.content?.parts ?? [])
+    .map((p) => p.text ?? "")
+    .filter(Boolean)
+    .join("\n");
+
+  if (!repairText.trim()) {
+    throw new Error(
+      `Gemini repair returned empty response; primary error: ${primary.error}`,
+    );
+  }
+
+  const repaired = tryParseAndValidate(
+    repairText,
+    opts.schema,
+    "gemini-vertex-repair",
+    opts.normalize,
+  );
+  if ("data" in repaired) {
+    console.log(`[gemini-vertex:${model}] Step 2 SUCCESS — repair fixed schema`);
+    return repaired.data;
+  }
 
   throw new Error(
-    `Gemini fallback schema validation failed: ${result.error}`,
+    `Gemini schema validation failed after repair: primary=[${primary.error}] repair=[${repaired.error}]`,
   );
 }

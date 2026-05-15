@@ -96,6 +96,21 @@ export const FALLBACK = {
     "gemini-2.5-flash",
 } as const;
 
+// ── CRO provider override ────────────────────────────────────────────────────
+
+/**
+ * Top-level provider switch for every CRO analytical call (synthesizer,
+ * insights, competitive, decision-tree, retries). When set to `gemini`,
+ * `generateWithClaude` short-circuits and routes directly to
+ * Gemini-via-Vertex — no Claude attempt, no fallback. Default `claude`
+ * preserves the existing Bedrock/Anthropic path. Lets us A/B the same
+ * prompts + same screenshots across providers without code changes:
+ * just flip the env and restart.
+ */
+export const CRO_PROVIDER = (
+  process.env["CRO_LLM_PROVIDER"] === "gemini" ? "gemini" : "claude"
+) as "claude" | "gemini";
+
 // ── Variation generator tunables ─────────────────────────────────────────────
 
 export const VARIATION = {

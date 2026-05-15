@@ -39,6 +39,15 @@ services:
       # Cross-provider fallback. Default off — flip to "true" during an
       # incident to enable Gemini-via-Vertex when Claude exhausts retries.
       - LLM_FALLBACK_ENABLED=${LLM_FALLBACK_ENABLED:-false}
+      # Top-level CRO provider switch. "claude" (default) keeps the
+      # Anthropic path; "gemini" routes every CRO generateWithClaude
+      # call through Gemini-via-Vertex with no Claude attempt. Use for
+      # A/B comparing the two providers on identical prompts+images.
+      - CRO_LLM_PROVIDER=${CRO_LLM_PROVIDER:-claude}
+      # Override the Gemini model used when CRO_LLM_PROVIDER=gemini (or
+      # when fallback fires). Default gemini-2.5-flash is light — bump
+      # to gemini-2.5-pro / gemini-3-* for richer multimodal reasoning.
+      - MODEL_GEMINI_FALLBACK=${MODEL_GEMINI_FALLBACK:-}
       - CRO_API_KEY=${CRO_API_KEY}
       - CRO_DB_PATH=/app/data/cro.db
       - DATABASE_URL=${DATABASE_URL}
