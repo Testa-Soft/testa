@@ -97,12 +97,13 @@ describe("generateVariation", () => {
     expect(genFn).toHaveBeenCalledTimes(2);
   });
 
-  it("retries on 429 and throws after max attempts", async () => {
+  it("retries on 429 and throws after max attempts (6)", async () => {
+    // MAX_ATTEMPTS was bumped from 3 → 6 to ride out Vertex Express RPM
+    // resets without giving up. Test asserts the new budget — every call
+    // rejects, then the generator throws after attempt 6.
     const genFn = vi
       .fn()
-      .mockRejectedValueOnce(new Error("429 Too Many Requests"))
-      .mockRejectedValueOnce(new Error("429 Too Many Requests"))
-      .mockRejectedValueOnce(new Error("429 Too Many Requests"));
+      .mockRejectedValue(new Error("429 Too Many Requests"));
 
     const client = makeMockClient(genFn);
 
@@ -110,7 +111,7 @@ describe("generateVariation", () => {
       generateVariation(client, MODEL, FAKE_BASE64, FAKE_MIME, "Rate limit"),
     ).rejects.toThrow("429");
 
-    expect(genFn).toHaveBeenCalledTimes(3);
+    expect(genFn).toHaveBeenCalledTimes(6);
   });
 
   it("does not retry on non-retryable errors", async () => {

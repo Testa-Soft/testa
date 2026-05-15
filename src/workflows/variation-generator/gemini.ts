@@ -5,8 +5,18 @@ import { VARIATION } from "../../config.js";
 
 export const DEFAULT_VARIATION_MODEL = "gemini-3.1-flash-image-preview";
 
-const MAX_ATTEMPTS = 3;
+// Aggressive retry budget for variation generation. Vertex Express RPM
+// resets every minute, so 60s backoffs let us ride out quota throttling
+// without giving up. With MAX_ATTEMPTS=6 + the [10,20,40,60,60]s schedule,
+// a single variation can recover from up to ~3.5 minutes of continuous
+// quota exhaustion before exhausting — comfortably long enough to outlast
+// a per-minute quota window.
+const MAX_ATTEMPTS = 6;
 const TIMEOUT_MS = 5 * 60 * 1000;
+const BASE_BACKOFFS_MS = [10_000, 20_000, 40_000, 60_000, 60_000] as const;
+/** Jitter ±20% on each retry to avoid thundering-herd when many variations
+ *  all hit a quota window simultaneously. */
+const JITTER_RATIO = 0.2;
 
 const retryConfig = { baseDelayMs: 2_000 };
 export function _setBaseDelayMs(ms: number): void {
@@ -24,9 +34,22 @@ function isVariationRetryable(err: unknown): boolean {
     msg.includes("503") ||
     msg.includes("429") ||
     msg.includes("UNAVAILABLE") ||
+    msg.includes("RESOURCE_EXHAUSTED") ||
     msg.includes("fetch failed") ||
     /timed out/i.test(msg)
   );
+}
+
+/** Add ±JITTER_RATIO uniform jitter to each backoff. Tests with
+ *  `_setBaseDelayMs(0)` skip jitter entirely. */
+function jitteredBackoffs(): readonly number[] {
+  if (retryConfig.baseDelayMs === 0) {
+    return BASE_BACKOFFS_MS.map(() => 0);
+  }
+  return BASE_BACKOFFS_MS.map((base) => {
+    const jitter = base * JITTER_RATIO * (Math.random() * 2 - 1);
+    return Math.max(0, Math.round(base + jitter));
+  });
 }
 
 const consoleLogger = {
@@ -52,10 +75,13 @@ export async function generateVariation(
   hypothesis: string,
   businessContext?: string,
 ): Promise<VariationResult> {
-  const backoffMs = [
-    retryConfig.baseDelayMs,
-    retryConfig.baseDelayMs * 2,
-  ];
+  // Per-call jittered backoff so concurrent failed variations don't all
+  // wake up at the exact same retry tick (thundering-herd → quota
+  // re-exhaustion). When tests zero out baseDelayMs, jitter is also 0.
+  const backoffMs =
+    retryConfig.baseDelayMs === 0
+      ? [0, 0, 0, 0, 0]
+      : jitteredBackoffs();
 
   return callWithRetry(
     async () => {
