@@ -7,6 +7,9 @@ interface ManifestPage {
   url?: string;
   title?: string;
   pageType?: string;
+  // Manifest writes relative paths under these keys:
+  fullPageScreenshot?: string;
+  // Legacy / alternate field names kept for forward-compat:
   fullScreenshotUrl?: string;
   full?: string;
   sections?: ManifestSection[];
@@ -16,12 +19,24 @@ interface ManifestSection {
   seq?: number;
   slug?: string;
   label?: string;
+  // Manifest writes relative paths under this key:
+  screenshotPath?: string;
+  // Legacy / alternate field names:
   screenshotUrl?: string;
   url?: string;
 }
 
 interface Manifest {
   pages?: ManifestPage[];
+}
+
+/** Convert a manifest-relative path to an absolute URL served by the API. */
+function toAbsoluteUrl(base: string, relativePath: string): string {
+  // Already absolute (starts with / or http) — pass through.
+  if (relativePath.startsWith("/") || relativePath.startsWith("http")) {
+    return relativePath;
+  }
+  return `/screenshots/${base}/${relativePath}`;
 }
 
 export function ScreenshotGrid({ auditId }: { auditId: string }) {
@@ -66,7 +81,11 @@ export function ScreenshotGrid({ auditId }: { auditId: string }) {
     <>
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {manifest.pages.map((p) => {
-          const fullUrl = p.fullScreenshotUrl ?? p.full ?? null;
+          const rawFullPath =
+            p.fullPageScreenshot ?? p.fullScreenshotUrl ?? p.full ?? null;
+          const fullUrl = rawFullPath
+            ? toAbsoluteUrl(auditId, rawFullPath)
+            : null;
           return (
             <div
               key={`${p.seq}-${p.slug}`}
@@ -94,7 +113,7 @@ export function ScreenshotGrid({ auditId }: { auditId: string }) {
                   <img
                     src={fullUrl}
                     alt={p.title ?? p.slug ?? "page"}
-                    className="w-full h-48 object-cover object-top hover:opacity-90 transition-opacity"
+                    className="w-full h-48 object-cover object-top hover:opacity-90 transition-opacity cursor-pointer"
                     loading="lazy"
                   />
                 </button>
@@ -102,18 +121,22 @@ export function ScreenshotGrid({ auditId }: { auditId: string }) {
               {p.sections && p.sections.length > 0 && (
                 <div className="p-2 grid grid-cols-3 gap-1">
                   {p.sections.map((s) => {
-                    const url = s.screenshotUrl ?? s.url ?? null;
-                    if (!url) return null;
+                    const rawSectionPath =
+                      s.screenshotPath ?? s.screenshotUrl ?? s.url ?? null;
+                    const sectionUrl = rawSectionPath
+                      ? toAbsoluteUrl(auditId, rawSectionPath)
+                      : null;
+                    if (!sectionUrl) return null;
                     return (
                       <button
                         key={`${s.seq}-${s.slug}`}
                         type="button"
-                        onClick={() => setLightbox(url)}
+                        onClick={() => setLightbox(sectionUrl)}
                         title={s.label ?? s.slug}
                         className="rounded overflow-hidden border border-slate-200 hover:border-indigo-300"
                       >
                         <img
-                          src={url}
+                          src={sectionUrl}
                           alt={s.label ?? s.slug ?? "section"}
                           className="w-full h-20 object-cover object-top"
                           loading="lazy"

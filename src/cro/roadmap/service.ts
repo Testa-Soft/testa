@@ -152,6 +152,7 @@ export const decisionTreePartialSchema = z.object({
         rationale: z.string(),
         estimatedConversionUplift: z.string(),
         estimatedRevenueImpact: z.string(),
+        targetPage: z.string().optional(),
         branches: z.object({
           win: branchSchema,
           loss: branchSchema,
@@ -233,6 +234,7 @@ export const treeStructureSchema = z.object({
         rationale: z.string(),
         estimatedConversionUplift: z.string(),
         estimatedRevenueImpact: z.string(),
+        targetPage: z.string().optional(),
         branches: z.object({
           win: z.object({ nextNodeId: z.string() }),
           loss: z.object({ nextNodeId: z.string() }),
@@ -338,8 +340,8 @@ export const TREE_STRUCTURE_SCHEMA_HINT = `{
 export const NODE_BRANCHES_SCHEMA_HINT = `{
   "win": {
     "analysis": {
-      "outcome": "Why It Won",
-      "summary": "Cohesive expert paragraph (250–350 words). Explain WHY this hypothesis won given the actual screenshots + business context. Name the specific page elements, copy, and on-page evidence that drove the outcome. Avoid generic CRO platitudes.",
+      "outcome": "Why It Would Win",
+      "summary": "Cohesive expert paragraph (250–350 words). Predict WHY this hypothesis is likely to win given the actual screenshots + business context. Name the specific page elements, copy, and on-page evidence that support this prediction. Avoid generic CRO platitudes.",
       "insights": [
         { "title": "Short psych/UX factor (3–6 words)", "body": "One paragraph explaining a specific behavioral / pricing / trust / friction mechanism that contributed. Reference the actual site." }
       ],
@@ -353,8 +355,8 @@ export const NODE_BRANCHES_SCHEMA_HINT = `{
       "rationale": "2–4 sentences explaining why this is the right next test given what we just learned."
     }
   },
-  "loss": { "analysis": { "outcome": "Why It Lost", ... }, "recommendation": "...", "nextTest": { ... } },
-  "inconclusive": { "analysis": { "outcome": "Why It Was Inconclusive", ... }, "recommendation": "...", "nextTest": { ... } }
+  "loss": { "analysis": { "outcome": "Why It Would Lose", ... }, "recommendation": "...", "nextTest": { ... } },
+  "inconclusive": { "analysis": { "outcome": "Why It Would Be Inconclusive", ... }, "recommendation": "...", "nextTest": { ... } }
 }`;
 
 // ── Schema hints (exported for reuse by agents) ──

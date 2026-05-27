@@ -593,14 +593,6 @@ function BranchView({
           </p>
         </div>
       )}
-      {branch.recommendation && (
-        <div>
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5 flex items-center gap-1.5">
-            <span>📣</span> How to amplify across channels
-          </div>
-          <RecommendationBlock text={branch.recommendation} />
-        </div>
-      )}
       {branch.nextTest && (
         <div className="rounded-lg border-2 border-dashed border-slate-300 bg-white p-4 space-y-2">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
@@ -634,80 +626,6 @@ function slugify(s: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-/**
- * Render the multi-channel recommendation block. The model emits POC-style
- * prose with `1. Section Header` lines and `**Tactic Name:**` bold spans
- * inside paragraphs. We do tiny manual rendering — full markdown lib isn't
- * worth adding for one field — splitting on numbered headers and
- * highlighting the bold tactic intros.
- */
-function RecommendationBlock({ text }: { text: string }) {
-  const blocks = text
-    .split(/\n(?=\d+\.\s+\w)/)
-    .map((b) => b.trim())
-    .filter(Boolean);
-  return (
-    <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
-      {blocks.map((block, i) => {
-        const headerMatch = block.match(/^(\d+\.)\s+(.+?)(?:\n|$)/);
-        const header = headerMatch ? headerMatch[2]!.trim() : null;
-        const body = headerMatch
-          ? block.slice(headerMatch[0]!.length).trim()
-          : block;
-        return (
-          <div key={i}>
-            {header && (
-              <div className="text-sm font-bold text-slate-800 mb-1.5 flex items-center gap-2">
-                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-indigo-100 text-indigo-700 text-[11px] font-bold">
-                  {i + 1}
-                </span>
-                {header}
-              </div>
-            )}
-            <div className="text-[13px] text-slate-700 leading-relaxed space-y-1.5 pl-7">
-              {renderRecommendationBody(body)}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-/**
- * Inside each numbered section, the model emits paragraphs of the form
- * `**Tactic Name:** body sentences.` We split on those bolded intros and
- * highlight the tactic names. Anything that isn't a bolded tactic stays
- * as a plain paragraph.
- */
-function renderRecommendationBody(text: string): React.ReactNode {
-  const tacticPattern = /\*\*([^*]+):\*\*/g;
-  const parts = text.split(/\n+/).filter((p) => p.trim().length > 0);
-  return parts.map((para, idx) => {
-    const segments: React.ReactNode[] = [];
-    let lastIdx = 0;
-    let match: RegExpExecArray | null;
-    tacticPattern.lastIndex = 0;
-    while ((match = tacticPattern.exec(para)) !== null) {
-      if (match.index > lastIdx) {
-        segments.push(para.slice(lastIdx, match.index));
-      }
-      segments.push(
-        <span
-          key={`${idx}-${match.index}`}
-          className="font-semibold text-slate-900"
-        >
-          {match[1]}:
-        </span>,
-      );
-      lastIdx = match.index + match[0].length;
-    }
-    if (lastIdx < para.length) segments.push(para.slice(lastIdx));
-    return (
-      <p key={idx}>{segments.length > 0 ? segments : para}</p>
-    );
-  });
-}
 
 function Section({
   title,
@@ -846,7 +764,7 @@ function CrawlView({ audit }: { audit: AuditDetail }) {
         {manifest.pageCount} page{manifest.pageCount === 1 ? "" : "s"} captured.
         Click any thumbnail to enlarge.
       </p>
-      <ScreenshotGrid auditId={audit.id} />
+      <ScreenshotGrid auditId={audit.runId} />
     </div>
   );
 }

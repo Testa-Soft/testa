@@ -183,6 +183,19 @@ export class CrawlSession {
   }
 
   /**
+   * Patch the last captured page record in-place (immutable spread).
+   *
+   * Used to attach the post-interaction active-state screenshot fields after
+   * a Tier 1 action succeeded without navigating away from the page.
+   * No-op if the pages list is empty.
+   */
+  patchLastPage(patch: Partial<RawPageRecord>): void {
+    const last = this.collectedPages[this.collectedPages.length - 1];
+    if (!last) return;
+    this.collectedPages[this.collectedPages.length - 1] = { ...last, ...patch };
+  }
+
+  /**
    * Remove a previously captured page by its sequence number, freeing
    * one slot in the page budget. The content hash remains tracked in
    * `screenshotStatesPerUrl` so the same content won't be re-captured.

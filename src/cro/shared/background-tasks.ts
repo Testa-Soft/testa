@@ -255,11 +255,29 @@ export class BackgroundTaskManager {
     const db = this.db;
     const id = state.dbTaskId;
     const agentName = state.agentName;
-    taskRepo.complete(db, id).catch((err) => {
-      this.logger.error(
-        `[bg-tasks] DB task complete failed for ${agentName}: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    });
+    const logger = this.logger;
+    // Retry up to 3 times with a short delay — a transient DB error must not
+    // leave the task permanently stuck in "running" in the DB.
+    (async () => {
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          await taskRepo.complete(db, id);
+          return;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (attempt < 3) {
+            logger.warning(
+              `[bg-tasks] DB task complete failed for ${agentName} (attempt ${attempt}/3): ${msg} — retrying in 2s`,
+            );
+            await new Promise((r) => setTimeout(r, 2_000));
+          } else {
+            logger.error(
+              `[bg-tasks] DB task complete failed for ${agentName} after 3 attempts: ${msg}`,
+            );
+          }
+        }
+      }
+    })();
   }
 
   private failDbTask(state: MutableTaskState, error: string): void {
@@ -267,11 +285,29 @@ export class BackgroundTaskManager {
     const db = this.db;
     const id = state.dbTaskId;
     const agentName = state.agentName;
-    taskRepo.fail(db, id, error).catch((err) => {
-      this.logger.error(
-        `[bg-tasks] DB task fail failed for ${agentName}: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    });
+    const logger = this.logger;
+    // Same retry policy as completeDbTask — can't let "failed" tasks stay
+    // as "running" in the DB due to a transient write error.
+    (async () => {
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          await taskRepo.fail(db, id, error);
+          return;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (attempt < 3) {
+            logger.warning(
+              `[bg-tasks] DB task fail failed for ${agentName} (attempt ${attempt}/3): ${msg} — retrying in 2s`,
+            );
+            await new Promise((r) => setTimeout(r, 2_000));
+          } else {
+            logger.error(
+              `[bg-tasks] DB task fail failed for ${agentName} after 3 attempts: ${msg}`,
+            );
+          }
+        }
+      }
+    })();
   }
 }
 

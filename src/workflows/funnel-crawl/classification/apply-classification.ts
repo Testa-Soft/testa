@@ -243,6 +243,67 @@ export function applyClassification(
     indexEntries.push(entry);
   }
 
+  // When the page has no detected sections (e.g. dynamically-rendered results
+  // pages, canvas-heavy layouts, or pages that don't meet the size thresholds
+  // in the section detector), add a synthetic full-page fallback entry so the
+  // page is represented in the section index.
+  //
+  // The synthetic entry uses the full-page screenshot as its image. This
+  // means a test idea targeted at "the results page" can be matched to this
+  // entry by the section matcher, and the variation generator will render the
+  // mockup over the full-page screenshot — correct behaviour when no specific
+  // section was captured.
+  if (indexEntries.length === 0) {
+    const titleHook =
+      toSemanticSegment(rawPage.title, HOOK_MAX_LEN) ??
+      toSemanticSegment(`seq-${rawPage.seq}`, HOOK_MAX_LEN) ??
+      "full-page";
+
+    let syntheticSlug = allocator.allocate({
+      pageRole,
+      sectionRole: "content",
+      hook: titleHook,
+    });
+    if (syntheticSlug === null) {
+      syntheticSlug = allocator.allocate({
+        pageRole,
+        sectionRole: "content",
+        hook: `seq-${rawPage.seq}`,
+      });
+    }
+    if (syntheticSlug === null) {
+      // Last-resort: bypass allocator — guaranteed unique by page seq
+      syntheticSlug = `${pageRole}/content__seq-${rawPage.seq}`;
+    }
+
+    const syntheticEntry: SectionIndexEntry = {
+      semanticSlug: syntheticSlug,
+      runId: "",
+      pageSeq: rawPage.seq,
+      pageRole,
+      pageUrl: rawPage.url,
+      sectionSeq: 1,
+      sectionRole: "content",
+      hook: titleHook,
+      label: rawPage.title,
+      ...(rawPage.title ? { headingText: rawPage.title } : {}),
+      // Zero bounds — this is a full-page fallback, not a cropped section.
+      // The variation generator uses screenshotAbsolutePath only; bounds are
+      // unused during image generation.
+      bounds: { x: 0, y: 0, width: 0, height: 0 },
+      screenshotPath: rawPage.fullPageScreenshot,
+      screenshotAbsolutePath: rawPage.fullPageScreenshotAbsolutePath,
+      sizeBytes: rawPage.fullPageSizeBytes,
+      classifiedBy: "fallback",
+    };
+
+    indexEntries.push(syntheticEntry);
+    // Note: we do NOT push to enrichedSections — the page record keeps
+    // sections:[] (accurate: no DOM sections were detected). The synthetic
+    // entry lives only in the sectionIndex and is invisible to the page
+    // section count in the manifest.
+  }
+
   // Decide the page-level classifiedBy marker.
   //   - no llmPage                               → "fallback"
   //   - llmPage + every section from LLM         → "haiku"
