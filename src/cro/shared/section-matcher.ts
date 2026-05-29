@@ -25,6 +25,18 @@ export interface MatchableTest {
    * matching page(s) first.
    */
   readonly targetPage?: string;
+  /**
+   * sectionRole of the section this test targets (e.g. "hero", "cta_banner",
+   * "form"). When present alongside targetPage, enables deterministic lookup
+   * without lexical scoring.
+   */
+  readonly targetSectionRole?: string;
+  /**
+   * hook of the specific section (e.g. "hair_match_promise"). Optional
+   * disambiguator used when multiple sections share the same sectionRole on
+   * the target page.
+   */
+  readonly targetSectionHook?: string;
 }
 
 export interface SectionMatch {
@@ -35,29 +47,24 @@ export interface SectionMatch {
 }
 
 /**
- * Match test ideas to section screenshots using lexical ranking.
+ * Match test ideas to section screenshots.
  *
- * Each test idea generates a query from its name + hypothesis. The top-1
- * section match is returned if its score is > 0. Test ideas without a
- * positive match are silently skipped (no variation will be generated).
+ * Fallback chain (Priority 1 → 4):
  *
- * Fallback chain (Priority 1 → 3):
+ *   1. **Deterministic** (targetPage + targetSectionRole + optional hook):
+ *      Filter by page, then by sectionRole, optionally by hook. Takes the
+ *      first match by sectionSeq with sentinel score 999. No LLM scoring.
  *
- *   1. **Explicit targetPage** (if idea.targetPage is set): filter sections
- *      whose pageRole === targetPage OR whose pageUrl path contains
- *      "/${targetPage}". If a positive match is found within those sections,
- *      use it immediately. Empty string "" targets the landing/home page
- *      (pageSeq === 1 fallback, first page in the crawl).
+ *   2. **Explicit targetPage + lexical** (targetPage set, role missing/unmatched):
+ *      Filter to the target page's sections, then rank lexically.
  *
- *   2. **Page-affinity heuristic**: if the test *name* contains a token that
- *      matches a pageRole present in the section index (e.g. "results" in
- *      "results-page-visual-credibility" matches pageRole:"results"), try
- *      ranking within that page's sections. If score > 0, use it.
+ *   3. **Page-affinity heuristic**: if the test *name* contains a token that
+ *      matches a pageRole in the index, rank within that page's sections.
  *
- *   3. **Global search**: rank all sections. Use if score > 0.
- *      Ties broken by pageSeq ascending (earlier funnel pages preferred).
+ *   4. **Global lexical search**: rank all sections. Ties broken by pageSeq
+ *      ascending (earlier funnel pages preferred).
  *
- *   4. **Silently skip**: no variation generated when global score == 0.
+ *   Silently skip if no positive match is found.
  */
 export function matchTestsToSections(
   testIdeas: readonly MatchableTest[],
@@ -75,31 +82,74 @@ export function matchTestsToSections(
     const query = `${idea.name} ${idea.hypothesis}`;
     const nameTokens = new Set(tokenize(idea.name));
 
-    // ── Priority 1: explicit targetPage annotation ────────────────────────
-    // The LLM outputs this field during tree structure generation, giving us
-    // an authoritative page pointer that doesn't rely on name heuristics.
+    // ── Shared helper: resolve page-candidate sections from targetPage ─────
+    // Used by both Priority 1 and Priority 2.
+    const resolvePageCandidates = (tp: string): SectionIndexEntry[] => {
+      if (tp === "") {
+        // Empty string = landing/home page → first page (lowest pageSeq).
+        const minSeq = Math.min(...sections.map((s) => s.pageSeq));
+        return sections.filter((s) => s.pageSeq === minSeq);
+      }
+      return sections.filter(
+        (s) =>
+          s.pageRole.toLowerCase() === tp ||
+          s.pageUrl.toLowerCase().includes(`/${tp}`),
+      );
+    };
+
+    // ── Priority 1: deterministic lookup ─────────────────────────────────
+    // The LLM emits targetPage + targetSectionRole (+ optional hook), all
+    // copied verbatim from the section observations. No scoring needed.
+    if (idea.targetPage !== undefined && idea.targetSectionRole !== undefined) {
+      const tp = idea.targetPage.trim().toLowerCase();
+      const role = idea.targetSectionRole.trim().toLowerCase();
+      const pageCandidates = resolvePageCandidates(tp);
+
+      if (pageCandidates.length > 0) {
+        // Filter by sectionRole.
+        let roleCandidates = pageCandidates.filter(
+          (s) => s.sectionRole.toLowerCase() === role,
+        );
+
+        // Optionally narrow by hook.
+        if (idea.targetSectionHook && roleCandidates.length > 1) {
+          const hook = idea.targetSectionHook.trim().toLowerCase();
+          const hookNarrowed = roleCandidates.filter(
+            (s) => s.hook.toLowerCase() === hook,
+          );
+          // Only apply hook filter if it doesn't eliminate all candidates.
+          if (hookNarrowed.length > 0) {
+            roleCandidates = hookNarrowed;
+          }
+        }
+
+        if (roleCandidates.length > 0) {
+          // Sort by sectionSeq ascending — take the first on the page.
+          const best = [...roleCandidates].sort(
+            (a, b) => a.sectionSeq - b.sectionSeq,
+          )[0]!;
+          matches.push({
+            testSlug: idea.slug ?? idea.id,
+            hypothesis: idea.hypothesis,
+            sectionEntry: best,
+            score: 999, // sentinel — deterministic match, not scored
+          });
+          continue;
+        }
+        // Role not found on the target page — fall through to Priority 2
+        // (lexical within page) before giving up on the page constraint.
+      }
+    }
+
+    // ── Priority 2: explicit targetPage + lexical section ranking ─────────
+    // targetPage is set but either targetSectionRole was missing or no
+    // section matched the role. Rank lexically within the page's sections.
     if (idea.targetPage !== undefined) {
       const tp = idea.targetPage.trim().toLowerCase();
+      const pageCandidates = resolvePageCandidates(tp);
 
-      let candidateSections: SectionIndexEntry[];
-
-      if (tp === "") {
-        // Empty string = landing/home page. Use the first page in the crawl
-        // (lowest pageSeq). If sections from pageSeq=1 exist, use those;
-        // otherwise fall through to heuristic path.
-        const minSeq = Math.min(...sections.map((s) => s.pageSeq));
-        candidateSections = sections.filter((s) => s.pageSeq === minSeq);
-      } else {
-        // Match against pageRole (exact) or URL path segment (contains).
-        candidateSections = sections.filter(
-          (s) =>
-            s.pageRole.toLowerCase() === tp ||
-            s.pageUrl.toLowerCase().includes(`/${tp}`),
-        );
-      }
-
-      if (candidateSections.length > 0) {
-        const pageResults = rankLexical(query, candidateSections, 1);
+      if (pageCandidates.length > 0) {
+        const pageResults = rankLexical(query, pageCandidates, 1);
         if (pageResults.length > 0 && pageResults[0]!.score > 0) {
           matches.push({
             testSlug: idea.slug ?? idea.id,
@@ -109,17 +159,14 @@ export function matchTestsToSections(
           });
           continue;
         }
-        // targetPage sections scored 0 (sparse/synthetic entry) — fall
-        // through to heuristic page-affinity then global search.
+        // Page sections scored 0 — fall through to heuristic / global.
       }
     }
 
-    // ── Priority 2: page-affinity heuristic ──────────────────────────────
+    // ── Priority 3: page-affinity heuristic ──────────────────────────────
     // Check the name (not the full hypothesis) because name tokens are more
     // reliable signals: "results-page-visual-credibility" → "results",
     // "checkout-offer-clarity" → "checkout", etc.
-    // Hypothesis text often includes phrases like "click-through to the
-    // product page" that would falsely anchor to the product page.
     const targetPageRole = [...pageRolesInIndex].find((role) =>
       tokenize(role).some((t) => nameTokens.has(t)),
     );
@@ -139,15 +186,12 @@ export function matchTestsToSections(
           });
           continue;
         }
-        // No positive match within the target page (e.g. synthetic entry
-        // scored 0 for some reason) — fall through to global search.
       }
     }
 
-    // ── Priority 3: global search ─────────────────────────────────────────
-    // No targetPage, no name-affinity match, or previous searches scored 0.
-    // rankLexical already breaks score ties by pageSeq ascending so earlier
-    // funnel pages are preferred when two sections score equally.
+    // ── Priority 4: global lexical search ────────────────────────────────
+    // Last resort. rankLexical breaks score ties by pageSeq ascending so
+    // earlier funnel pages are preferred when two sections score equally.
     const results = rankLexical(query, sections, 1);
     if (results.length > 0 && results[0]!.score > 0) {
       matches.push({

@@ -151,6 +151,18 @@ export interface DecisionTreeNode {
    * to restrict screenshot selection to the correct page.
    */
   readonly targetPage?: string;
+  /**
+   * sectionRole of the section this test targets (e.g. "hero", "cta_banner",
+   * "form"). Together with targetPage, enables deterministic section lookup
+   * without lexical scoring.
+   */
+  readonly targetSectionRole?: string;
+  /**
+   * hook of the specific section this test targets (e.g. "hair_match_promise").
+   * Optional — only needed when multiple sections share the same sectionRole
+   * on the target page.
+   */
+  readonly targetSectionHook?: string;
   readonly branches: {
     readonly win: DecisionTreeBranch;
     readonly loss: DecisionTreeBranch;

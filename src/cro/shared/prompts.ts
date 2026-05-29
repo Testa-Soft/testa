@@ -325,7 +325,7 @@ All numeric impact fields must be written as "value range + metric abbreviation"
 No "approx.", no "approximately", no "revenue lift", no prose qualifiers of any kind.
 - \`totalRevenueImpact\`: range + metric unit. Examples: "+7-15% CR", "+$8K-$20K/mo", "+300-600 leads/mo". When no real baseline exists use a short directional range: "low single-digit % CR", "low-$X/mo range".
 - \`rpvImprovement\`: value range only — no "RPV" label (the UI adds it). Examples: "+$0.70-$1.50", "+$0.20-$0.80". When no baseline: "low-$X range".
-- \`estimatedConversionUplift\` per node: percent range only. Examples: "+3-8%", "+1-4%". When no baseline: "low single-digit %".
+- \`estimatedConversionUplift\` per node: express the uplift in terms of the Primary Objective metric — NOT always CR. Match the unit to the goal: CR objective → "+3-8%"; AOV objective → "+€5-15 AOV"; leads objective → "+50-100 leads/mo"; RPV/LTV/retention → match that metric. Value range + unit only, no prose.
 - \`estimatedRevenueImpact\` per node: value + unit only. Examples: "+$1K-$3K/mo", "+150 leads/mo". When no baseline: "low-$X/mo range".
 Never write sentences in these fields. Number + unit only.`;
 
@@ -356,7 +356,11 @@ TASK:
 2. DECISION TREE ROADMAP: Generate a strategic decision tree.
    - Start with the HIGHEST IMPACT test (the root node).
    - For each test, define branches for "Win", "Loss", and "Inconclusive" outcomes.
-   - Each node MUST include a "targetPage" field: the URL path segment of the page this test runs on. Use the last segment of the page URL from the observations (e.g. "results" for /results, "checkout" for /checkout). Use empty string "" for the landing/home page (root URL). This tells the system which page screenshot to use for variation mockups.
+   - impactScore: integer 1–10 (not 1–100). 10 = highest possible impact.
+   - Each node MUST include these screenshot-targeting fields (used to select the exact section screenshot for mockup generation):
+     * targetPage: URL path segment of the page this test runs on. Use the last segment of the page URL from the observations (e.g. "results" for /results, "checkout" for /checkout). Use empty string "" for the landing/home page (root URL).
+     * targetSectionRole: The sectionRole of the section this test changes. Copy it verbatim from the section data in the observations (e.g. "hero", "cta_banner", "form", "testimonials", "features"). Always include this field.
+     * targetSectionHook: The hook of the specific section, copied verbatim from the observations (e.g. "hair_match_promise", "checkout_form"). Only include when multiple sections share the same sectionRole on the target page — omit otherwise.
    - Each branch MUST include:
      a) "interpretation": Expert insight (50-80 words). Why it had this outcome + next test idea.
      b) "recommendation": Action plan (60-100 words). Specific tactics for email, ads, on-site.
@@ -428,8 +432,11 @@ TASK:
 2. DECISION TREE STRUCTURE: Generate the tree topology.
    - Start with the HIGHEST IMPACT test (the root node).
    - For each test, define which node follows for "Win", "Loss", and "Inconclusive" outcomes.
-   - Each node MUST include: id, name, hypothesis, impactScore, rationale, estimatedConversionUplift, estimatedRevenueImpact, targetPage.
-   - targetPage: URL path segment of the page this test runs on. Use the last segment of the page URL from the observations (e.g. "results" for /results, "checkout" for /checkout, "email" for /email). Use empty string "" for the landing/home page (root URL). This tells the system which page screenshot to use for variation mockups.
+   - Each node MUST include: id, name, hypothesis, impactScore, rationale, estimatedConversionUplift, estimatedRevenueImpact, targetPage, targetSectionRole.
+   - impactScore: integer 1–10 (not 1–100). 10 = highest possible impact.
+   - targetPage: URL path segment of the page this test runs on. Use the last segment of the page URL from the observations (e.g. "results" for /results, "checkout" for /checkout, "email" for /email). Use empty string "" for the landing/home page (root URL).
+   - targetSectionRole: The sectionRole of the section this test changes. Copy it verbatim from the section data in the observations (e.g. "hero", "cta_banner", "form", "testimonials", "features"). Always include this field.
+   - targetSectionHook: The hook of the specific section, copied verbatim from the observations (e.g. "hair_match_promise", "checkout_form"). Only include when multiple sections share the same sectionRole on the target page — omit otherwise.
    - Each branch MUST include ONLY "nextNodeId" (ID of next test node, or empty string if end). Do NOT include interpretation or recommendation — those come in a separate call.
    - ALWAYS include ALL "User's Preferred Tests" first — these are non-negotiable, the operator hand-picked them.
    - Fill remaining slots from "Additional Available Tests" when present. When the additional pool is empty (operator picked a deliberate subset), apply the FILLER AMBITION STANDARD:
@@ -585,7 +592,7 @@ INPUTS:
 
 ${opts.baselineCR > 0 ? "BASELINE STATUS: A conversion rate is provided. Anchor numeric estimates to it, but use RANGES, not single point values." : "BASELINE STATUS: NO analytics-sourced conversion rate is available. Do not fabricate specific lift percentages or revenue numbers. Use short directional ranges only."}
 
-IMPACT FIELD FORMAT — strict: All impact fields (estimatedConversionUplift, estimatedRevenueImpact, totalRevenueImpact, rpvImprovement) must be "value range + metric unit" only — no "approx.", no prose, no qualifiers. Examples: "+7-15% CR", "+$0.70-$1.50", "+$1K-$3K/mo", "+3-8%".
+IMPACT FIELD FORMAT — strict: All impact fields must be "value range + metric unit" only — no "approx.", no prose, no qualifiers. For \`estimatedConversionUplift\`, match the unit to the Primary Objective (CR → "+3-8%"; AOV → "+€5-15 AOV"; leads → "+50-100 leads/mo"; other → match that metric). Examples: "+7-15% CR", "+€5-15 AOV", "+$0.70-$1.50", "+$1K-$3K/mo".
 
 TASK:
 1. VALIDATION ANALYSIS: Analyze the user's "liked" tests to identify their preferred areas of focus (e.g., are they focused on trust? pricing? UX? messaging?). Use this "angle" to inform the entire roadmap.
@@ -623,6 +630,7 @@ TASK:
    - The tree should include the user's "liked" tests plus 3-5 additional high-impact tests you generate to ensure a comprehensive roadmap.
    - Total nodes: 6-8. This is a strict requirement. Focus on extreme depth and quality for each node.
    - For EVERY node, calculate 'estimatedConversionUplift' and 'estimatedRevenueImpact' using the baseline metrics provided.
+     CRITICAL: 'estimatedConversionUplift' MUST reflect the Primary Objective metric — not always CR. AOV objective → AOV value ("+€5-15 AOV"); leads objective → lead volume ("+50-100 leads/mo"); CR objective → percent ("+3-8%"); any other objective → match that metric's unit.
      CRITICAL: If the Primary Objective is "generate leads", the 'estimatedRevenueImpact' field MUST be formatted as "X additional monthly leads" (e.g., "+450 additional monthly leads"). DO NOT use dollar amounts for lead generation objectives.
 6. HOLISTIC STRATEGY: Suggest how insights from these tests can be used in ads (creative/copy), abandoned cart emails, or post-purchase upsells.
 7. COMPETITIVE POSITIONING: Use Google Search to identify 2-3 direct competitors for the business shown in the screenshots.

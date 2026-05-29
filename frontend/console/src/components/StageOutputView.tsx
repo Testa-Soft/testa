@@ -414,7 +414,7 @@ function RoadmapNodeCard({
                 {node.estimatedConversionUplift && (
                   <span>
                     <span className="text-slate-400 uppercase tracking-wide text-[10px] font-semibold">
-                      CR uplift
+                      Uplift
                     </span>
                     <span className="text-slate-700 font-semibold ml-1.5">
                       {node.estimatedConversionUplift}

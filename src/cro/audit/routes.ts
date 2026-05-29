@@ -146,7 +146,9 @@ export function createAuditRoutes(
       testEmail: meta.testEmail,
       viewportWidth: meta.viewportWidth,
       viewportHeight: meta.viewportHeight,
-      autoRoadmap: false,
+      // Inherit autoRoadmap from the original audit — if it ran with
+      // auto-roadmap, the re-analysis should too.
+      autoRoadmap: meta.autoRoadmap ?? false,
     };
 
     const newAuditId = generateId();

@@ -110,7 +110,7 @@ export default function AuditDetailPage() {
               setReanalysing(true);
               try {
                 const res = await api.regenerateAudit(id);
-                navigate(`/console/audits/${res.auditId}`);
+                navigate(`/audits/${res.auditId}`);
               } catch (err) {
                 alert(
                   `Re-analyse failed: ${err instanceof Error ? err.message : String(err)}`,

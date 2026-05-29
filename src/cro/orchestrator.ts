@@ -832,6 +832,8 @@ export class AuditOrchestrator {
       hypothesis: node.hypothesis,
       slug: generateSlug(node.name),
       ...(node.targetPage !== undefined ? { targetPage: node.targetPage } : {}),
+      ...(node.targetSectionRole !== undefined ? { targetSectionRole: node.targetSectionRole } : {}),
+      ...(node.targetSectionHook !== undefined ? { targetSectionHook: node.targetSectionHook } : {}),
     }));
     const matches = storedRunId && storedSectionIndex.length > 0
       ? matchTestsToSections(matchableNodes, storedSectionIndex)
