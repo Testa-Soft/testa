@@ -17,9 +17,10 @@ import { chromium } from "playwright";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { GoogleGenAI } from "@google/genai";
 import { promises as fs } from "node:fs";
+import path from "node:path";
 import type { ClaudeClient } from "../ai/claude-client.js";
 import { CrawlSession, type CrawlSessionOptions } from "../workflows/funnel-crawl/crawler/crawl-session.js";
-import { ScreenshotStore, resolveRunId } from "../workflows/funnel-crawl/storage/screenshot-store.js";
+import { ScreenshotStore, resolveRunId, SCREENSHOT_ROOT } from "../workflows/funnel-crawl/storage/screenshot-store.js";
 import { runHeuristicCrawl } from "../workflows/funnel-crawl/crawler/heuristic-crawl-loop.js";
 import { TranscriptCollector } from "../workflows/funnel-crawl/crawler/transcript.js";
 import { setTestEmail } from "../workflows/funnel-crawl/crawler/field-matcher.js";
@@ -28,7 +29,7 @@ import { classifyPage, isClassifyFallback } from "../workflows/funnel-crawl/clas
 import { applyClassification } from "../workflows/funnel-crawl/classification/apply-classification.js";
 import { SemanticSlugAllocator } from "../workflows/funnel-crawl/classification/semantic-slug.js";
 import { writeManifest } from "../workflows/funnel-crawl/storage/manifest-writer.js";
-import type { RawPageRecord, PageRecord, SectionIndexEntry, ClassificationStats, FunnelCrawlOutput } from "../workflows/funnel-crawl/schemas.js";
+import { FunnelCrawlOutputSchema, type RawPageRecord, type PageRecord, type SectionIndexEntry, type ClassificationStats, type FunnelCrawlOutput } from "../workflows/funnel-crawl/schemas.js";
 import type { CrawlerLogger } from "../workflows/funnel-crawl/types.js";
 
 import { compressForAnalysisToTiles } from "./shared/image-compress.js";
@@ -74,6 +75,13 @@ export interface AuditOptions {
   readonly screenshotsWebhookUrl?: string;
   /** If provided, task records will be created under this job ID. */
   readonly jobId?: string;
+  /**
+   * When true, skip the browser crawl and re-run all AI steps on the
+   * existing screenshots stored at `runId`. Requires `runId` to be set
+   * and a manifest.json to exist at `SCREENSHOT_ROOT/{runId}/manifest.json`.
+   * Skips the 5–10 min browser crawl — useful for iterating on prompts.
+   */
+  readonly skipCrawl?: boolean;
 }
 
 export interface AuditAnalysisResult {
@@ -358,6 +366,66 @@ export class AuditOrchestrator {
     // Launch browser and crawl
     const crawlTaskId = this.createAndStartTask(opts.jobId, TASK_NAMES.CRAWL);
     const visualTaskId = this.createAndStartTask(opts.jobId, TASK_NAMES.VISUAL_ANALYSIS);
+
+    if (opts.skipCrawl) {
+      // ── Skip-crawl path: load existing manifest from disk ────────────────
+      // Re-run all AI steps on the screenshots already captured by the
+      // original crawl. Skips browser launch entirely — saves 5–10 min.
+      const manifestPath = path.join(SCREENSHOT_ROOT, runId, "manifest.json");
+      let rawManifest: string;
+      try {
+        rawManifest = await fs.readFile(manifestPath, "utf8");
+      } catch {
+        throw new Error(
+          `Re-analyse: no manifest found for runId="${runId}". ` +
+            `The original crawl screenshots may have been cleaned up.`,
+        );
+      }
+      const existingManifest = FunnelCrawlOutputSchema.parse(
+        JSON.parse(rawManifest),
+      );
+
+      // Populate state from manifest — mirrors the normal crawl path.
+      state.sectionIndex = Object.values(existingManifest.sectionIndex);
+      state.manifest = existingManifest;
+      for (const p of existingManifest.pages) {
+        state.pages.push(p as unknown as RawPageRecord);
+      }
+
+      // Seed crawl area stats from the existing manifest pages. Observations
+      // haven't run yet here (they're queued below), so findingsCount starts
+      // at 0; the authoritative recompute happens after the observations gate,
+      // just before `crawlComplete` flips. This seed only exists so any
+      // mid-flight reader sees page/section structure instead of undefined.
+      state.crawlAreaStats = computeCrawlAreaStats(
+        existingManifest.pages as unknown as PageRecord[],
+        [],
+      );
+
+      // Queue visual analysis for all pages (mirrors onPageCaptured callback).
+      const skipAnalysisPromises = existingManifest.pages.map((p) =>
+        this.analyzePageVisually(
+          visualAnalyst,
+          p as unknown as RawPageRecord,
+        ).then((obs) => {
+          if (obs) {
+            state.observations.push(obs);
+            this.evaluateTriggers(triggers, state);
+          } else {
+            state.failedPages.push(p as unknown as RawPageRecord);
+          }
+        }),
+      );
+      state.pendingAnalyses.push(...skipAnalysisPromises);
+
+      // Mark crawl as instantly complete — no browser was launched.
+      this.completeTask(crawlTaskId);
+      this.logger.info(
+        `Skip-crawl: loaded manifest for runId="${runId}" — ` +
+          `${existingManifest.pageCount} pages, ${existingManifest.sectionCount} sections`,
+      );
+    } else {
+    // ── Normal path: launch browser and crawl ────────────────────────────
     this.logger.info(`Launching browser for ${opts.startUrl}`);
     const browser = await chromium.launch({ headless: true });
 
@@ -395,7 +463,7 @@ export class AuditOrchestrator {
         },
         claude: this.claude,
         maxIterations: 80,
-        maxDurationMs: 5 * 60 * 1000,
+        maxDurationMs: 10 * 60 * 1000,
         enoughPages: 12,
         transcript,
       });
@@ -506,6 +574,7 @@ export class AuditOrchestrator {
     } finally {
       await browser.close().catch(() => {});
     }
+    } // end normal crawl path
 
     // Wait for ALL in-flight visual analyses to complete before triggering
     // post-crawl agents. This prevents the race condition where the
@@ -531,6 +600,22 @@ export class AuditOrchestrator {
       throw new Error(
         `Visual analysis failed for all ${state.pages.length} pages after exhausting ` +
           `retry budget. Cannot produce meaningful audit results.`,
+      );
+    }
+
+    // Recompute crawl-area stats now that visual analysis has settled.
+    // The earlier computation ran before observations were complete — on the
+    // normal path it overlapped the multi-minute crawl (so counts were only
+    // understated), but on the skip-crawl path it ran against zero observations
+    // and findingsCount was always 0. Recompute against the final observation
+    // set so the persisted analysis + webhook carry real per-area counts.
+    // Safe to run before crawlComplete flips: every post-crawl trigger
+    // (competitive/insights/test-synthesizer) gates on `crawlComplete`, so
+    // none can read crawlAreaStats until after this line.
+    if (state.manifest) {
+      state.crawlAreaStats = computeCrawlAreaStats(
+        state.manifest.pages,
+        state.observations,
       );
     }
 
@@ -576,7 +661,7 @@ export class AuditOrchestrator {
           criticalFixes: analysisResult.criticalFixes ?? [],
           crawlAreaStats: state.crawlAreaStats,
           overallAssessment: analysisResult.overallAssessment,
-          pageCount: manifest.pageCount,
+          pageCount: state.manifest?.pageCount ?? 0,
           durationMs,
         });
         this.completeTask(webhookTaskId);
@@ -596,7 +681,7 @@ export class AuditOrchestrator {
       // These may not be available yet — background agents may still be running
       insights: stored.insights,
       competitive: stored.competitive,
-      pageCount: manifest.pageCount,
+      pageCount: state.manifest?.pageCount ?? 0,
       observationCount: state.observations.length,
       durationMs,
     };
@@ -764,6 +849,9 @@ export class AuditOrchestrator {
       name: node.name,
       hypothesis: node.hypothesis,
       slug: generateSlug(node.name),
+      ...(node.targetPage !== undefined ? { targetPage: node.targetPage } : {}),
+      ...(node.targetSectionRole !== undefined ? { targetSectionRole: node.targetSectionRole } : {}),
+      ...(node.targetSectionHook !== undefined ? { targetSectionHook: node.targetSectionHook } : {}),
     }));
     const matches = storedRunId && storedSectionIndex.length > 0
       ? matchTestsToSections(matchableNodes, storedSectionIndex)

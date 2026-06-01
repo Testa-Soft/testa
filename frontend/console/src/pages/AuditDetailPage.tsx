@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, Check, ClipboardCopy, Loader2, RefreshCw } from "lucide-react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { ArrowLeft, Check, ClipboardCopy, Loader2, RefreshCw, RotateCcw } from "lucide-react";
 import {
   api,
   type AuditDetail,
@@ -15,6 +15,7 @@ import { StageOutputView, RoadmapView } from "../components/StageOutputView";
 
 export default function AuditDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const [audit, setAudit] = useState<AuditDetail | null>(null);
   const [calls, setCalls] = useState<CallSummary[] | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -22,6 +23,7 @@ export default function AuditDetailPage() {
   const [selectedCall, setSelectedCall] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [reanalysing, setReanalysing] = useState(false);
 
   const reload = async () => {
     if (!id) return;
@@ -47,15 +49,21 @@ export default function AuditDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  // Auto-poll while audit is running
+  // Auto-poll while audit is running — and for one extra window after it
+  // completes so background tasks (competitive-researcher, insights) that
+  // finish slightly after the job flips to "complete" get their final status.
   useEffect(() => {
-    if (!audit || (audit.status !== "running" && audit.status !== "pending")) {
-      return;
-    }
+    if (!audit) return;
+    const isActive =
+      audit.status === "running" || audit.status === "pending";
+    const hasRunningTasks = audit.tasks.some(
+      (t) => t.effectiveStatus === "running" || t.effectiveStatus === "stuck",
+    );
+    if (!isActive && !hasRunningTasks) return;
     const handle = setInterval(reload, 5000);
     return () => clearInterval(handle);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [audit?.status]);
+  }, [audit?.status, audit?.tasks.map((t) => t.effectiveStatus).join(",")]);
 
   const callsForSelectedTask = useMemo(() => {
     if (!calls || !selectedTask) return [];
@@ -93,6 +101,33 @@ export default function AuditDetailPage() {
             audit {audit.id} · created {new Date(audit.createdAt).toLocaleString()}
           </div>
         </div>
+        {audit.status === "complete" && audit.runId && (
+          <button
+            type="button"
+            disabled={reanalysing}
+            onClick={async () => {
+              if (!id) return;
+              setReanalysing(true);
+              try {
+                const res = await api.regenerateAudit(id);
+                navigate(`/audits/${res.auditId}`);
+              } catch (err) {
+                alert(
+                  `Re-analyse failed: ${err instanceof Error ? err.message : String(err)}`,
+                );
+                setReanalysing(false);
+              }
+            }}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {reanalysing ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <RotateCcw className="w-3.5 h-3.5" />
+            )}
+            Re-analyse
+          </button>
+        )}
         <button
           type="button"
           onClick={reload}

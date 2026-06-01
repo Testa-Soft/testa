@@ -161,6 +161,9 @@ export async function runHeuristicCrawl(
 
   while (iteration < maxIterations) {
     iteration++;
+    // Reset per-iteration active-state flag so we capture at most once per
+    // page per iteration (only when the page stays on the same step after action).
+    let activeStateCapturedThisPage = false;
 
     // Wall-clock budget — exit gracefully with whatever was captured.
     // Defends against slow funnels (disabled buttons, iframe traps,
@@ -300,8 +303,20 @@ export async function runHeuristicCrawl(
 
     // Also detect payment overlays (Stripe iframes, etc.) — these are terminal
     const paymentOverlay = await detectOverlay(page);
+    // Only halt as terminal when there is real payment DOM evidence — not just
+    // a /checkout URL match. A plan-selection page at /checkout (e.g. Bioma's
+    // supply picker) scores as "checkout" via the URL signal alone (+0.25) but
+    // has no billing/card fields yet; the actual payment form is one click
+    // further. Stripe/iframe-embedded checkouts (no DOM fields) are caught by
+    // the separate paymentOverlay check below.
+    const hasPaymentDomEvidence = classification.signals.some(
+      (s) =>
+        s.startsWith("payment fields") ||
+        s.startsWith("pay button") ||
+        s === "checkout heading",
+    );
     const isTerminal =
-      classification.pageType === "checkout" ||
+      (classification.pageType === "checkout" && hasPaymentDomEvidence) ||
       paymentOverlay?.type === "payment_iframe";
 
     // ─── LAYER 1: QUIZ THINNING ───
@@ -491,6 +506,48 @@ export async function runHeuristicCrawl(
             await dismissPopups(page);
             consecutiveStuck = 0;
             continue; // Progress! Next iteration captures the new state
+          }
+
+          // ─── POST-INTERACTION ACTIVE STATE CAPTURE ───
+          // Page didn't navigate: the action (e.g. quiz answer click) may have
+          // activated a previously-greyed CTA. Capture the current visual state
+          // so the CRO analysis AI can see BOTH states — pre-selection (full.jpg)
+          // and post-selection (full-active.jpg) — and correctly identify that the
+          // grey button is an intentional interaction affordance, not a defect.
+          if (!activeStateCapturedThisPage && captureResult.captured) {
+            const lastPage = session.getPages().at(-1);
+            if (lastPage) {
+              try {
+                const activeBuffer = await page.screenshot({
+                  type: "jpeg",
+                  quality: 80,
+                  fullPage: true,
+                });
+                // Derive the page slug from the stored relative path.
+                // fullPageScreenshot = "pages/3-plan-selection/full.jpg"
+                // split("/")[1]      = "3-plan-selection"
+                // replace /^\d+-/    = "plan-selection"
+                const pageDir = lastPage.fullPageScreenshot.split("/")[1] ?? "";
+                const slugPart = pageDir.replace(/^\d+-/, "");
+                const activeRef = await store.writeActiveState(
+                  lastPage.seq,
+                  slugPart,
+                  activeBuffer,
+                );
+                session.patchLastPage({
+                  activeStateScreenshot: activeRef.relativePath,
+                  activeStateScreenshotAbsolutePath: activeRef.absolutePath,
+                });
+                activeStateCapturedThisPage = true;
+                logger.info(
+                  `[iter ${iteration}] Active state captured for page ${lastPage.seq}: ${activeRef.relativePath}`,
+                );
+              } catch (err) {
+                logger.warning(
+                  `[iter ${iteration}] Active state capture failed: ${err instanceof Error ? err.message : String(err)}`,
+                );
+              }
+            }
           }
 
           // Fill+click with no page change: submit button may still be disabled

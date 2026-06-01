@@ -106,6 +106,21 @@ export class ScreenshotStore {
     return this.writeFile(relativePath, buffer);
   }
 
+  /**
+   * Write a post-interaction screenshot captured after the user made a
+   * selection (e.g. quiz answer clicked) that activated a previously-greyed CTA.
+   * Stored as `pages/{seq}-{slug}/full-active.jpg` alongside `full.jpg`.
+   */
+  async writeActiveState(
+    pageSeq: number,
+    pageSlug: string,
+    buffer: Buffer,
+  ): Promise<ScreenshotRef> {
+    const pageDir = seqSlug(pageSeq, pageSlug);
+    const relativePath = path.join("pages", pageDir, "full-active.jpg");
+    return this.writeFile(relativePath, buffer);
+  }
+
   async writeSection(
     pageSeq: number,
     pageSlug: string,

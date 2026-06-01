@@ -31,9 +31,12 @@ const DEFAULT_MODEL = MODELS.claudeSonnet;
 const ROADMAP_PROMPT_NAME = "roadmap.system";
 const MAX_TOKENS = 4096;
 const MAX_SEARCHES = 5;
-const TIMEOUT_MS = 90_000;
+// web_search_20250305 performs up to MAX_SEARCHES live searches server-side
+// before returning — empirically 2–4 min per call. 90s was too short and
+// caused back-to-back zombie gate slots. 5 min gives each attempt headroom.
+const TIMEOUT_MS = 5 * 60_000;
 const MAX_ATTEMPTS = 2;
-const BACKOFF_MS = [10_000];
+const BACKOFF_MS = [15_000];
 
 const claudeLogger = {
   info: (m: string) => console.log(m),

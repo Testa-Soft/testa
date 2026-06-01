@@ -98,7 +98,7 @@ export interface BranchAnalysisInsight {
  * (e.g. "Pages 22 and 23. The hypothesis…"), causing whole sections to vanish.
  */
 export interface BranchAnalysis {
-  /** Outcome heading — e.g. "Why It Won" / "Why It Lost" / "Why It Was Inconclusive". */
+  /** Outcome heading — e.g. "Why It Would Win" / "Why It Would Lose" / "Why It Would Be Inconclusive". */
   readonly outcome: string;
   /** Opening paragraph: the "why" of the outcome. */
   readonly summary: string;
@@ -144,6 +144,25 @@ export interface DecisionTreeNode {
   readonly estimatedConversionUplift: string;
   readonly estimatedRevenueImpact: string;
   readonly variationUrl?: string;
+  /**
+   * URL path segment identifying which funnel page this test runs on.
+   * Populated by the LLM during tree structure generation (e.g. "results",
+   * "checkout", "" for the landing/home page). Used by the section matcher
+   * to restrict screenshot selection to the correct page.
+   */
+  readonly targetPage?: string;
+  /**
+   * sectionRole of the section this test targets (e.g. "hero", "cta_banner",
+   * "form"). Together with targetPage, enables deterministic section lookup
+   * without lexical scoring.
+   */
+  readonly targetSectionRole?: string;
+  /**
+   * hook of the specific section this test targets (e.g. "hair_match_promise").
+   * Optional — only needed when multiple sections share the same sectionRole
+   * on the target page.
+   */
+  readonly targetSectionHook?: string;
   readonly branches: {
     readonly win: DecisionTreeBranch;
     readonly loss: DecisionTreeBranch;
@@ -324,6 +343,11 @@ export const AuditRequestSchema = z.object({
    * "audit → user picks tests → roadmap" flow.
    */
   autoRoadmap: z.boolean().optional().default(false),
+  /**
+   * When true, skip the browser crawl and re-run analysis on existing
+   * screenshots. Requires `runId` to match an existing crawl on disk.
+   */
+  skipCrawl: z.boolean().optional(),
 });
 export type AuditRequest = z.infer<typeof AuditRequestSchema>;
 
