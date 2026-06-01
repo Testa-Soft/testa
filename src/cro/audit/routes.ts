@@ -146,6 +146,13 @@ export function createAuditRoutes(
       testEmail: meta.testEmail,
       viewportWidth: meta.viewportWidth,
       viewportHeight: meta.viewportHeight,
+      // Inherit webhook wiring from the original audit so downstream consumers
+      // (crobot) receive the re-analysis results just like a fresh audit.
+      // Without these, the re-run would complete silently and only the polling
+      // console would ever see the new analysisId.
+      webhookUrl: meta.webhookUrl,
+      webhookSecret: meta.webhookSecret,
+      screenshotsWebhookUrl: meta.screenshotsWebhookUrl,
       // Inherit autoRoadmap from the original audit — if it ran with
       // auto-roadmap, the re-analysis should too.
       autoRoadmap: meta.autoRoadmap ?? false,

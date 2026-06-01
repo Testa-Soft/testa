@@ -392,9 +392,11 @@ export class AuditOrchestrator {
         state.pages.push(p as unknown as RawPageRecord);
       }
 
-      // Compute crawl area stats from the existing manifest pages.
-      // Observations haven't run yet here, so we pass [] for observations
-      // and let the normal path update them via the trigger mechanism.
+      // Seed crawl area stats from the existing manifest pages. Observations
+      // haven't run yet here (they're queued below), so findingsCount starts
+      // at 0; the authoritative recompute happens after the observations gate,
+      // just before `crawlComplete` flips. This seed only exists so any
+      // mid-flight reader sees page/section structure instead of undefined.
       state.crawlAreaStats = computeCrawlAreaStats(
         existingManifest.pages as unknown as PageRecord[],
         [],
@@ -598,6 +600,22 @@ export class AuditOrchestrator {
       throw new Error(
         `Visual analysis failed for all ${state.pages.length} pages after exhausting ` +
           `retry budget. Cannot produce meaningful audit results.`,
+      );
+    }
+
+    // Recompute crawl-area stats now that visual analysis has settled.
+    // The earlier computation ran before observations were complete — on the
+    // normal path it overlapped the multi-minute crawl (so counts were only
+    // understated), but on the skip-crawl path it ran against zero observations
+    // and findingsCount was always 0. Recompute against the final observation
+    // set so the persisted analysis + webhook carry real per-area counts.
+    // Safe to run before crawlComplete flips: every post-crawl trigger
+    // (competitive/insights/test-synthesizer) gates on `crawlComplete`, so
+    // none can read crawlAreaStats until after this line.
+    if (state.manifest) {
+      state.crawlAreaStats = computeCrawlAreaStats(
+        state.manifest.pages,
+        state.observations,
       );
     }
 
