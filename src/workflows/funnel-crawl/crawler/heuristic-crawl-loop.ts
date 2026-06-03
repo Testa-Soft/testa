@@ -15,8 +15,9 @@ import {
   preparePageForCrawling,
 } from "./actions.js";
 import { detectOverlay } from "./detect-overlay.js";
-import { classifyPage } from "./page-classifier.js";
-import { getRecipe, scoreLink, type PlannedAction } from "./action-recipes.js";
+import { classifyPage, detectAuthPage } from "./page-classifier.js";
+import { isAllowedNavigation } from "./url-policy.js";
+import { getRecipe, scoreBranch, scoreCta, branchTier, type PlannedAction } from "./action-recipes.js";
 import { capturePage, type CaptureResult } from "./capture-page.js";
 import { askLlm } from "./llm-fallback.js";
 import { escalateToAgent, type Tier2Attempt } from "./agent-escalation.js";
@@ -37,6 +38,27 @@ const MAX_ITERATIONS_WITHOUT_CAPTURE = 10;
 
 /** Max times the same URL can be visited before we consider it a loop. */
 const MAX_URL_VISITS = 3;
+
+/**
+ * Global cap on SECONDARY branches (any non-CTA navigation link — content
+ * links, header/footer/nav) followed across the whole crawl. Primary
+ * main-content CTAs are uncapped; this bounds the "explore everything else"
+ * pool so the crawl can't spider into SEO link-farms. "As few new directions
+ * as possible."
+ */
+const MAX_SECONDARY_BRANCHES = 6;
+
+/** Max branches pushed from a single page (any tier). */
+const PER_PAGE_BRANCH_CAP = 4;
+
+/**
+ * Once the conversion funnel is entered (a dedicated email/signup capture or
+ * a payment terminal), capture at most this many more pages before stopping.
+ * This is a backstop against post-funnel content wandering — the primary
+ * mechanism is halting secondary-branch collection on funnel entry — so it is
+ * set generously to avoid truncating a legitimate checkout tail.
+ */
+const FUNNEL_TAIL_PAGES = 15;
 
 /** Start thinning quiz captures after this many consecutive quiz pages. */
 const QUIZ_PRUNE_AFTER = 3;
@@ -144,6 +166,13 @@ export async function runHeuristicCrawl(
   const branchStack: BranchEntry[] = [];
   // Persistent set: every selector ever pushed — prevents re-pushing popped branches
   const everStackedSelectors = new Set<string>();
+  // Crawl-level budget for SECONDARY (non-CTA) branches — bounds content/SEO
+  // exploration. Mutable; decremented as secondary branches are stacked.
+  const branchCaps = { secondaryRemaining: MAX_SECONDARY_BRANCHES };
+  // Funnel focus: once we reach an email-capture/signup step, we stop chasing
+  // secondary directions and let the funnel walk to its end (+ FUNNEL_TAIL_PAGES).
+  let funnelEntered = false;
+  let pagesAtFunnelEntry = 0;
   // URLs where we found terminal pages — skip immediately on revisit
   const terminalUrls = new Set<string>();
   // Per-URL visit counter — breaks cross-URL loops (e.g. checkout→payment→plan→checkout)
@@ -199,6 +228,20 @@ export async function runHeuristicCrawl(
       break;
     }
 
+    // Funnel-tail stop: once the conversion funnel was entered, capture a
+    // bounded tail (the rest of the quiz/checkout) then stop — don't wander
+    // back into content/SEO pages. (Ratepunk has no card-payment terminal, so
+    // the terminal-based early-exit above never fires; this is what stops it.)
+    if (
+      funnelEntered &&
+      session.getPages().length - pagesAtFunnelEntry >= FUNNEL_TAIL_PAGES
+    ) {
+      logger.info(
+        `Funnel entered + ${FUNNEL_TAIL_PAGES} more pages captured — ending crawl`,
+      );
+      break;
+    }
+
     if (session.hasReachedPageCap()) {
       // ─── LAYER 2: BUDGET RECOVERY PRUNING ───
       // If page cap is hit but no terminals found, prune redundant quiz
@@ -248,6 +291,23 @@ export async function runHeuristicCrawl(
 
     const url = page.url();
     logger.info(`[iter ${iteration}] URL: ${url}`);
+
+    // ─── OFF-ORIGIN GUARD ───
+    // The crawl drifted off the start site (e.g. a "Download" link to the
+    // Chrome Web Store, or a third-party "Sign in with Google"). Don't
+    // capture or explore it — mark saturated and pop back. This is the
+    // backstop that catches drift from ANY source (branch pop, LLM click,
+    // redirect); collectBranches also filters off-origin links up front.
+    if (!isAllowedNavigation(url, startUrl)) {
+      logger.info(`[iter ${iteration}] Off-origin (${url}) — not exploring; popping branch`);
+      terminalUrls.add(url);
+      if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
+        logger.info("No more branches — ending crawl");
+        break;
+      }
+      consecutiveStuck = 0;
+      continue;
+    }
 
     // ─── TERMINAL URL FAST-PATH ───
     // If we already found and captured a terminal at this URL, skip it.
@@ -319,6 +379,13 @@ export async function runHeuristicCrawl(
       (classification.pageType === "checkout" && hasPaymentDomEvidence) ||
       paymentOverlay?.type === "payment_iframe";
 
+    // ─── AUTH PAGE DETECTION ───
+    // Login/signup pages are conversion dead-ends (captcha / existing-account
+    // gates). We capture them as funnel states but never fill/submit them, and
+    // pop the branch to keep chasing the purchase path. Checkout always wins,
+    // so this is only consulted for non-terminal pages.
+    const authType = isTerminal ? null : detectAuthPage(snapshot, url);
+
     // ─── LAYER 1: QUIZ THINNING ───
     // Track consecutive quiz pages. After a threshold, skip captures for
     // redundant quiz pages — the quiz still advances (actions execute below),
@@ -358,11 +425,13 @@ export async function runHeuristicCrawl(
           session,
           logger,
           config,
-          pageType: isTerminal ? "checkout" : classification.pageType,
+          pageType: isTerminal ? "checkout" : (authType ?? classification.pageType),
           isTerminal,
           reasoning: isTerminal && paymentOverlay?.type === "payment_iframe"
             ? `Payment iframe detected: ${paymentOverlay.text}`
-            : `Heuristic: ${classification.signals.join(", ")}`,
+            : authType
+              ? `${authType} page — captured, not submitting (deferred conversion dead-end)`
+              : `Heuristic: ${classification.signals.join(", ")}`,
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -384,6 +453,25 @@ export async function runHeuristicCrawl(
       );
     }
 
+    // ─── FUNNEL-ENTRY DETECTION ───
+    // "Funnel entered" = we reached a real PAYMENT/CHECKOUT terminal. Only
+    // then do we focus on the funnel tail and stop collecting secondary
+    // directions. Payment/checkout is the goal — keep hunting for it.
+    //
+    // Deliberately NOT triggered by:
+    //  - signup pages — signup is a FALLBACK terminal, captured but
+    //    deprioritized; reaching it must not stop the hunt for checkout.
+    //  - email forms — newsletter boxes / footer signups / Shopify coupon
+    //    popups all have email forms but are not the conversion path.
+    // General over-exploration is bounded by the secondary-branch cap instead.
+    if (!funnelEntered && captureResult.captured && isTerminal) {
+      funnelEntered = true;
+      pagesAtFunnelEntry = session.getPages().length;
+      logger.info(
+        `[iter ${iteration}] Funnel entered (checkout/payment) — focusing on funnel tail; halting secondary branch exploration`,
+      );
+    }
+
     // ─── TERMINAL CHECK ───
     if (isTerminal) {
       terminalUrls.add(url);
@@ -393,6 +481,25 @@ export async function runHeuristicCrawl(
       // Try next branch
       if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
         logger.info("No more branches to explore");
+        break;
+      }
+      consecutiveStuck = 0;
+      continue;
+    }
+
+    // ─── AUTH PAGE: capture-but-don't-submit ───
+    // We've captured the login/signup screenshot above. Never fill or submit
+    // it — that just trips captchas/email-verification and burns the crawl.
+    // Mark the URL saturated and pop the branch so the conversion path wins.
+    // This is treated as PROGRESS (a captured state), not a stuck pop, so it
+    // never counts toward the "running in circles" end-crawl check.
+    if (authType) {
+      terminalUrls.add(url);
+      logger.info(
+        `[iter ${iteration}] ${authType} page — captured, not submitting; popping branch to keep chasing the conversion path`,
+      );
+      if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
+        logger.info("No more branches — ending crawl");
         break;
       }
       consecutiveStuck = 0;
@@ -446,7 +553,7 @@ export async function runHeuristicCrawl(
     } else if (actions.length > 0) {
       // ─── Push alternate branches to stack (not quiz — quiz options are answers, not branches) ───
       if (classification.pageType !== "quiz") {
-        collectBranches(snapshot, url, actions, branchStack, everStackedSelectors, session, logger);
+        collectBranches(snapshot, url, startUrl, actions, branchStack, everStackedSelectors, session, logger, funnelEntered, branchCaps);
       }
 
       // ─── SAME-RECIPE LOOP DETECTION ───
@@ -942,10 +1049,13 @@ function stripHash(url: string): string {
 }
 
 /**
- * Collect alternate branches from the current page and push them
- * onto the exploration stack for later traversal.
- * Uses negative-filter scoring (scoreLink) so normal navigation links
- * like "Klientai" are discovered, while noise (FAQ, blog, social) is excluded.
+ * Collect alternate branches from the current page and push them onto the
+ * exploration stack for later traversal, prioritized CONVERSION-FIRST and
+ * REGION-AWARE (see scoreBranch): main-content CTAs rank above other main
+ * links, which rank above header/footer/nav, which rank above login/signup;
+ * noise (FAQ, blog, social) and non-navigational widgets (accordions) are
+ * excluded. Header/footer CTAs are promoted to the main tier only when they
+ * are a clear BUY-NOW CTA or repeat a main-content CTA.
  *
  * `everStacked` is a persistent set (lives for the entire crawl) that
  * prevents the same selector from being pushed more than once — fixing
@@ -954,14 +1064,30 @@ function stripHash(url: string): string {
 function collectBranches(
   snapshot: PageSnapshot,
   currentUrl: string,
+  startUrl: string,
   currentActions: readonly PlannedAction[],
   stack: BranchEntry[],
   everStacked: Set<string>,
   session: CrawlSession,
   logger: CrawlerLogger,
+  funnelEntered: boolean,
+  caps: { secondaryRemaining: number },
 ): void {
   const currentSelectors = new Set(currentActions.map((a) => a.selector));
   const currentUrlBase = stripHash(currentUrl);
+
+  // Texts of main-content CTAs — used to promote header/footer CTAs that
+  // repeat a main CTA into the main tier (the "repeated in main" exception).
+  const norm = (s: string): string => s.trim().toLowerCase();
+  const mainCtaTexts = new Set(
+    snapshot.elements
+      .filter(
+        (el) =>
+          (el.region === undefined || el.region === "main") &&
+          scoreCta(el.text) > 0,
+      )
+      .map((el) => norm(el.text)),
+  );
 
   // Score all clickable elements
   const candidates: BranchEntry[] = [];
@@ -974,7 +1100,19 @@ function collectBranches(
     // Skip same-page hash links (e.g. #about, #contact on a single-page site)
     if (el.href && stripHash(el.href) === currentUrlBase && el.href.includes("#")) continue;
 
-    const score = scoreLink(el.text, el.href);
+    // Skip off-origin links (an <a> whose href leaves the start site). A
+    // button/element without href navigates in-page, so it stays on-origin.
+    if (el.href && !isAllowedNavigation(el.href, startUrl)) continue;
+
+    const score = scoreBranch({
+      text: el.text,
+      href: el.href,
+      region: el.region,
+      repeatedInMain:
+        el.region !== undefined &&
+        el.region !== "main" &&
+        mainCtaTexts.has(norm(el.text)),
+    });
     if (score <= 0) continue;
 
     // Don't re-explore visited URLs
@@ -988,13 +1126,22 @@ function collectBranches(
     });
   }
 
-  // Also add links as branches
+  // Also add links (anchors) as branches. Links carry no region in the
+  // snapshot and are navigational by nature → treated as SECONDARY by
+  // default; a BUY-NOW link or one repeating a main CTA is still promoted.
   for (const link of snapshot.links) {
     if (session.hasVisitedUrl(link.href)) continue;
     if (everStacked.has(link.selector)) continue;
     // Skip same-page hash links
     if (stripHash(link.href) === currentUrlBase && link.href.includes("#")) continue;
-    const score = scoreLink(link.text, link.href);
+    // Skip off-origin links
+    if (!isAllowedNavigation(link.href, startUrl)) continue;
+    const score = scoreBranch({
+      text: link.text,
+      href: link.href,
+      region: "nav",
+      repeatedInMain: mainCtaTexts.has(norm(link.text)),
+    });
     if (score <= 0) continue;
     candidates.push({
       url: link.href,
@@ -1004,13 +1151,34 @@ function collectBranches(
     });
   }
 
-  // Sort by score descending, push in reverse (so highest pops first)
+  // Sort by score descending, then select within tier/budget rules:
+  //  - PRIMARY (main-content CTAs) are always kept (the conversion path).
+  //  - SECONDARY (everything else) only while the global cap has room, and
+  //    NOT AT ALL once the funnel has been entered.
+  //  - AUTH is deferred and also dropped once focused on the funnel.
+  // Per-page total is bounded by PER_PAGE_BRANCH_CAP. "As few directions as
+  // possible" — follow the CTA path, don't spider content/SEO links.
   candidates.sort((a, b) => b.score - a.score);
-  const toAdd = candidates.slice(0, 5); // Cap at 5 branches
+  const toAdd: BranchEntry[] = [];
+  for (const c of candidates) {
+    if (toAdd.length >= PER_PAGE_BRANCH_CAP) break;
+    const tier = branchTier(c.score);
+    if (tier === "primary") {
+      toAdd.push(c);
+      continue;
+    }
+    // Non-primary (secondary/auth): skip entirely once funnel-focused.
+    if (funnelEntered) continue;
+    if (tier === "secondary") {
+      if (caps.secondaryRemaining <= 0) continue;
+      caps.secondaryRemaining--;
+    }
+    toAdd.push(c);
+  }
 
   if (toAdd.length > 0) {
     logger.info(
-      `Pushed ${toAdd.length} branches: ${toAdd.map((b) => `"${b.label}" (${b.score})`).join(", ")}`,
+      `Pushed ${toAdd.length} branches: ${toAdd.map((b) => `"${b.label}" (${b.score})`).join(", ")}${funnelEntered ? " [funnel-focused: CTAs only]" : ` [secondary budget left: ${caps.secondaryRemaining}]`}`,
     );
     // Push in reverse so highest-score pops first
     for (let i = toAdd.length - 1; i >= 0; i--) {

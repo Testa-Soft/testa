@@ -381,6 +381,82 @@ function scoreLanding(
   }
 }
 
+// ─── Login / signup (auth) page detection ───
+
+/** Checkout-ish paths where checkout always wins over auth (guest+account
+ *  checkouts often render a "create account" option with a password field). */
+const CHECKOUT_PATH_RE = /\/(checkout|payment|cart|order)\b/i;
+const SIGNUP_URL_RE =
+  /\/(signup|sign-up|register|registration|create-account|join)\b/i;
+const LOGIN_URL_RE = /\/(login|log-in|signin|sign-in|account\/login)\b/i;
+
+const SIGNUP_TEXT_RE =
+  /\b(sign\s*up|register|create\s*(an?\s*|your\s*)?account|join\s+(now|free|today))\b/i;
+const LOGIN_TEXT_RE = /\b(log\s*in|sign\s*in|welcome\s*back)\b/i;
+
+/**
+ * Detect whether a page is a dedicated login or signup/registration page.
+ *
+ * These are conversion *dead-ends* for an automated crawler: signup forms
+ * almost always gate on a captcha or email verification we can't pass, and
+ * login requires existing credentials. The crawl captures such a page as a
+ * funnel state but never fills/submits it, and explores it LAST so the
+ * purchase path is found first.
+ *
+ * Returns "login" | "signup" | null. A page is auth iff:
+ *   - the URL pathname matches a login/signup path (the strong, primary
+ *     signal — covers the overwhelming majority of real auth pages), OR
+ *   - it has a password field AND an auth-related HEADING.
+ *
+ * The heading requirement is deliberate and load-bearing: many marketing /
+ * landing / funnel pages embed a HIDDEN login form in the nav (a stray
+ * `input[type=password]`), so a password field alone is NOT sufficient — a
+ * dedicated auth page also titles itself "Sign in" / "Create account" in its
+ * headings, whereas a content page's headings are marketing copy. Without
+ * this guard, the detector false-positives on landing pages and truncates
+ * the whole crawl (regression observed on perfectbody.me `/myplan`).
+ *
+ * Checkout-ish URLs always win (return null) so a guest+account checkout
+ * isn't mistaken for a signup page.
+ *
+ * Pure function — exported for unit testing.
+ */
+export function detectAuthPage(
+  snapshot: PageSnapshot,
+  url?: string,
+): "login" | "signup" | null {
+  // URL signal (strongest, primary)
+  if (url) {
+    try {
+      const pathname = new URL(url).pathname;
+      if (CHECKOUT_PATH_RE.test(pathname)) return null; // checkout wins
+      if (SIGNUP_URL_RE.test(pathname)) return "signup";
+      if (LOGIN_URL_RE.test(pathname)) return "login";
+    } catch {
+      // malformed URL — fall through to DOM signal
+    }
+  }
+
+  // DOM signal (conservative): a password field is necessary but NOT
+  // sufficient — landing pages embed hidden login widgets. Require an
+  // auth-related heading too.
+  const allFields = (snapshot.forms ?? []).flatMap((f) => f.fields ?? []);
+  const hasPasswordField =
+    allFields.some((f) => f.type === "password") ||
+    (snapshot.elements ?? []).some(
+      (el) => el.tag === "input" && el.type === "password",
+    );
+  if (!hasPasswordField) return null;
+
+  const headingText = (snapshot.headings ?? []).join(" ");
+  if (SIGNUP_TEXT_RE.test(headingText)) return "signup";
+  if (LOGIN_TEXT_RE.test(headingText)) return "login";
+
+  // Password field but no auth heading — almost certainly a hidden nav login
+  // form on a content page, not a dedicated auth page. Do NOT bail.
+  return null;
+}
+
 // ─── Quiz subtype detection ───
 
 function detectQuizSubType(

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { classifyPage } from "../../../../src/workflows/funnel-crawl/crawler/page-classifier.js";
+import { classifyPage, detectAuthPage } from "../../../../src/workflows/funnel-crawl/crawler/page-classifier.js";
 import type { PageSnapshot } from "../../../../src/workflows/funnel-crawl/types.js";
 
 function makeSnapshot(overrides: Partial<PageSnapshot> = {}): PageSnapshot {
@@ -312,5 +312,105 @@ describe("classifyPage", () => {
       const result = classifyPage(makeSnapshot());
       expect(result.pageType).toBe("unknown");
     });
+  });
+});
+
+describe("detectAuthPage", () => {
+  const passwordField = {
+    tag: "input",
+    type: "password",
+    name: "password",
+    placeholder: "Password",
+    required: true,
+    selector: "#password",
+  };
+
+  it("detects signup from URL pathname", () => {
+    expect(detectAuthPage(makeSnapshot(), "https://x.com/signup")).toBe("signup");
+    expect(detectAuthPage(makeSnapshot(), "https://x.com/create-account")).toBe("signup");
+    expect(detectAuthPage(makeSnapshot(), "https://x.com/register")).toBe("signup");
+  });
+
+  it("detects login from URL pathname", () => {
+    expect(detectAuthPage(makeSnapshot(), "https://x.com/login")).toBe("login");
+    expect(detectAuthPage(makeSnapshot(), "https://x.com/sign-in")).toBe("login");
+    expect(detectAuthPage(makeSnapshot(), "https://x.com/account/login")).toBe("login");
+  });
+
+  it("detects signup from a password field + signup text", () => {
+    const result = detectAuthPage(
+      makeSnapshot({
+        headings: ["Create your account"],
+        forms: [{ selector: "form", fields: [passwordField], submitSelector: "#submit" }],
+        elements: [
+          { tag: "button", type: null, text: "Sign up", href: null, name: null, placeholder: null, required: false, selector: "#submit", aboveFold: true },
+        ],
+      }),
+      "https://x.com/onboarding",
+    );
+    expect(result).toBe("signup");
+  });
+
+  it("detects login from a password field + login text", () => {
+    const result = detectAuthPage(
+      makeSnapshot({
+        headings: ["Welcome back"],
+        forms: [{ selector: "form", fields: [passwordField], submitSelector: "#submit" }],
+        elements: [
+          { tag: "button", type: null, text: "Log in", href: null, name: null, placeholder: null, required: false, selector: "#submit", aboveFold: true },
+        ],
+      }),
+      "https://x.com/account",
+    );
+    expect(result).toBe("login");
+  });
+
+  it("returns null for an email-capture funnel step (no password field)", () => {
+    const result = detectAuthPage(
+      makeSnapshot({
+        headings: ["Enter your email to see your results"],
+        forms: [{
+          selector: "form",
+          fields: [{ tag: "input", type: "email", name: "email", placeholder: "Email", required: true, selector: "#email" }],
+          submitSelector: "#submit",
+        }],
+        elements: [
+          { tag: "button", type: null, text: "Get my results", href: null, name: null, placeholder: null, required: false, selector: "#submit", aboveFold: true },
+        ],
+      }),
+      "https://x.com/quiz/email",
+    );
+    expect(result).toBeNull();
+  });
+
+  it("returns null for a content page with a hidden nav login form (no auth heading)", () => {
+    // Regression: landing/funnel pages embed a hidden login widget. A bare
+    // password field must NOT be treated as a dedicated auth page, or the
+    // whole crawl truncates (observed on perfectbody.me /myplan).
+    const result = detectAuthPage(
+      makeSnapshot({
+        headings: ["Easy and Effective Weight Management App", "Your plan is ready"],
+        forms: [{ selector: "#nav-login", fields: [passwordField], submitSelector: "#login-submit" }],
+        elements: [
+          { tag: "button", type: null, text: "Get my plan", href: null, name: null, placeholder: null, required: false, selector: "#cta", aboveFold: true },
+        ],
+      }),
+      "https://perfectbody.me/myplan",
+    );
+    expect(result).toBeNull();
+  });
+
+  it("lets checkout win over account creation (guest+account checkout)", () => {
+    const result = detectAuthPage(
+      makeSnapshot({
+        headings: ["Checkout", "Create an account"],
+        forms: [{ selector: "form", fields: [passwordField], submitSelector: "#submit" }],
+        elements: [
+          { tag: "button", type: null, text: "Create account", href: null, name: null, placeholder: null, required: false, selector: "#submit", aboveFold: true },
+        ],
+      }),
+      "https://x.com/checkout",
+    );
+    expect(result).toBeNull();
   });
 });

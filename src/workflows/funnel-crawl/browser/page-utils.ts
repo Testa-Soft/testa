@@ -9,24 +9,19 @@ import type {
 
 // ─── Constants ───
 
+// Cookie/consent-SCOPED close selectors only. Deliberately NOT generic
+// ([class*="close"], [class*="modal"] [class*="close"], etc.) — those also
+// close CONVERSION dialogs (e.g. an email-capture / "Get Flight Deals" modal
+// that opens after a CTA click), which we must capture, not dismiss. Cookie
+// banners are cleared here; everything else is left for the crawl to handle.
 const POPUP_CLOSE_SELECTORS: readonly string[] = [
-  '[aria-label="close"]',
-  '[aria-label="Close"]',
-  "button.close",
-  "#close",
-  '[class*="dismiss"]',
-  '[class*="close-button"]',
-  '[class*="closeButton"]',
   '[class*="cookie"] button',
-  '[class*="banner"] button',
   '[class*="consent"] button',
+  '[class*="privacy"] button',
   '[id*="cookie"] button',
   '[id*="consent"] button',
-  'button[id*="accept"]',
-  'button[id*="reject"]',
-  '[class*="modal"] [class*="close"]',
-  '[class*="overlay"] [class*="close"]',
-  '[class*="privacy"] button',
+  'button[id*="cookie"]',
+  'button[id*="consent"]',
 ];
 
 const ACCEPT_LABELS: readonly string[] = [
@@ -131,14 +126,16 @@ export async function dismissPopups(page: Page): Promise<void> {
     .catch(() => {});
   await page.waitForTimeout(300);
 
-  // Strategy 4: Press Escape to dismiss modal dialogs
-  await page.keyboard.press("Escape").catch(() => {});
-  await page.waitForTimeout(300);
-
-  // Strategy 5: Force-remove known overlay containers
+  // Strategy 4: Force-remove known COOKIE-CONSENT SDK containers only.
+  // NOTE: we intentionally do NOT press Escape, nor force-remove generic
+  // [class*="modal"]/[class*="overlay"]/[class*="login"] containers — those
+  // also close conversion dialogs (email capture, checkout modals, the
+  // "Get Flight Deals" dialog) that the crawl must capture. Login/signup
+  // pages are handled by detectAuthPage (capture-not-submit), not by nuking
+  // their markup here.
   await page
     .evaluate(() => {
-      const overlaySelectors = [
+      const cookieSdkSelectors = [
         "#onetrust-consent-sdk",
         "#onetrust-banner-sdk",
         "#CybotCookiebotDialog",
@@ -146,25 +143,10 @@ export async function dismissPopups(page: Page): Promise<void> {
         '[class*="cookie-banner"]',
         '[id*="gdpr"]',
         ".cc-window",
-        '[class*="modal"][class*="login"]',
-        '[class*="modal"][class*="auth"]',
-        '[class*="modal"][class*="register"]',
       ];
-      for (const sel of overlaySelectors) {
+      for (const sel of cookieSdkSelectors) {
         document.querySelectorAll(sel).forEach((el) => el.remove());
       }
-
-      document
-        .querySelectorAll('[class*="overlay"], [class*="backdrop"]')
-        .forEach((el) => {
-          const style = window.getComputedStyle(el as Element);
-          if (
-            (style.position === "fixed" || style.position === "absolute") &&
-            parseInt(style.zIndex || "0", 10) > 100
-          ) {
-            el.remove();
-          }
-        });
     })
     .catch(() => {});
 }
@@ -182,14 +164,19 @@ export async function extractPageSnapshot(page: Page): Promise<PageSnapshot> {
 
     const buildSelector = (el: Element): string => {
       const htmlEl = el as HTMLElement;
-      if (htmlEl.id) {
+      // Read id via getAttribute, NOT the .id property: a form/element with a
+      // child control named "id" clobbers the property (it returns the element,
+      // not a string), which crashed buildSelector with "id.replace is not a
+      // function" on Shopify product pages. getAttribute always returns a string.
+      const idAttr = htmlEl.getAttribute("id");
+      if (idAttr) {
         // Simple IDs: use fast #id form
-        if (/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(htmlEl.id)) {
-          return `#${htmlEl.id}`;
+        if (/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(idAttr)) {
+          return `#${idAttr}`;
         }
         // IDs with special chars (spaces, ?, %, etc.): use attribute selector
         // to avoid CSS ident escaping that downstream Node.js code can't parse
-        return `[id="${htmlEl.id.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`;
+        return `[id="${idAttr.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`;
       }
 
       const dataTestId =
@@ -241,6 +228,22 @@ export async function extractPageSnapshot(page: Page): Promise<PageSnapshot> {
     const isAboveFold = (el: Element): boolean => {
       const rect = el.getBoundingClientRect();
       return rect.top < window.innerHeight;
+    };
+
+    // Page region: the closest structural ancestor decides. Header/footer/nav
+    // are "site chrome" (secondary navigation); everything else is "main"
+    // page content. Used to prioritize main-content CTAs over chrome links.
+    const regionOf = (el: Element): "header" | "footer" | "nav" | "main" => {
+      let cur: Element | null = el;
+      while (cur && cur !== document.body) {
+        const tag = cur.tagName ? cur.tagName.toLowerCase() : "";
+        const role = cur.getAttribute ? cur.getAttribute("role") : null;
+        if (tag === "header" || role === "banner") return "header";
+        if (tag === "footer" || role === "contentinfo") return "footer";
+        if (tag === "nav" || role === "navigation") return "nav";
+        cur = cur.parentElement;
+      }
+      return "main";
     };
 
     const isVisible = (node: Element): boolean => {
@@ -298,6 +301,7 @@ export async function extractPageSnapshot(page: Page): Promise<PageSnapshot> {
       required: boolean;
       selector: string;
       aboveFold: boolean;
+      region: "header" | "footer" | "nav" | "main";
       _priority: number;
     }
     const candidates: RawCandidate[] = [];
@@ -343,6 +347,7 @@ export async function extractPageSnapshot(page: Page): Promise<PageSnapshot> {
         required,
         selector: buildSelector(node),
         aboveFold,
+        region: regionOf(node),
         _priority: (isCTA ? -2000 : 0) + (aboveFold ? 0 : 1000) + (text ? 0 : 500),
       });
     };
