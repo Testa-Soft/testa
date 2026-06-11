@@ -1,6 +1,10 @@
 node_modules/
 dist/
 .env
+# Secrets — service-account keys, never commit
+secrets/
+*.sa.json
+gen-lang-client-*.json
 *.tsbuildinfo
 coverage/
 storage/screenshots/*

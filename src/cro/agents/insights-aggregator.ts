@@ -78,6 +78,7 @@ export class InsightsAggregator {
 
     const result = await generateWithClaude(this.anthropic, {
       model: this.model,
+      geminiModel: MODELS.geminiRoadmap,
       system: getPrompt(INSIGHTS_PROMPT_NAME),
       prompt: buildInsightsPrompt(promptInputs),
       imageParts: [],

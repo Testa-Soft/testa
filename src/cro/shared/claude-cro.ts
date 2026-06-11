@@ -39,6 +39,13 @@ const DEFAULT_CRO_MODEL = MODELS.claudeSonnet;
 
 export interface GenerateWithClaudeOptions<T> {
   readonly model?: string;
+  /**
+   * Per-call Gemini model, used only when CRO_PROVIDER=gemini routes this
+   * call to Vertex. Lets idea-gen and roadmap pin different Gemini models
+   * (the POC recipe). Ignored on the Claude path. Defaults to
+   * `FALLBACK.geminiModel` when unset.
+   */
+  readonly geminiModel?: string;
   readonly system: string;
   readonly prompt: string;
   readonly imageParts: readonly ImagePart[];
@@ -170,6 +177,7 @@ export async function generateWithClaude<T>(
       schema: opts.schema,
       ...(opts.schemaHint !== undefined ? { schemaHint: opts.schemaHint } : {}),
       ...(opts.normalize !== undefined ? { normalize: opts.normalize } : {}),
+      ...(opts.geminiModel !== undefined ? { model: opts.geminiModel } : {}),
     });
   }
 

@@ -26,8 +26,26 @@ export const MODELS = {
   /** Heavy Claude for CRO analysis / roadmap generation. */
   claudeSonnet:
     process.env["MODEL_CLAUDE_SONNET"] ?? "claude-sonnet-4-5-20250929",
-  /** Gemini default — visual analysis, structured-output fallback. */
-  geminiFlash: process.env["MODEL_GEMINI_FLASH"] ?? "gemini-2.5-flash",
+  /**
+   * Gemini idea-generation model. Only consumed when CRO_PROVIDER=gemini.
+   * Defaults to `gemini-3.5-flash` (the strongest model in the Vertex
+   * Express catalog). Point at `gemini-3.1-pro` here once Pro is
+   * provisioned via the service-account path.
+   */
+  geminiIdeaGen: process.env["MODEL_GEMINI_IDEAGEN"] ?? "gemini-3.5-flash",
+  /**
+   * Gemini roadmap model. Only consumed when CRO_PROVIDER=gemini. Defaults
+   * to `gemini-3.5-flash`. Bump to `gemini-3.1-pro` here once provisioned.
+   */
+  geminiRoadmap: process.env["MODEL_GEMINI_ROADMAP"] ?? "gemini-3.5-flash",
+  /**
+   * Backup Gemini model. `generateWithGeminiVertex` retries the whole call
+   * with this model when the primary (idea-gen / roadmap / default) fails
+   * — covers a model being throttled, overloaded, or retired. Kept on a
+   * known-good 3.x snapshot, deliberately NOT the same as the primary.
+   */
+  geminiBackup:
+    process.env["MODEL_GEMINI_BACKUP"] ?? "gemini-3-flash-preview",
   /**
    * Funnel-crawl agent loop model. Falls back to claudeHaiku when
    * `FUNNEL_CRAWL_MODEL` isn't set. Kept as a separate knob so we can
@@ -89,11 +107,16 @@ export const FALLBACK = {
    * an incident when Bedrock + retries aren't enough headroom.
    */
   enabled: process.env["LLM_FALLBACK_ENABLED"] === "true",
-  /** Gemini analytical model used by the fallback path. */
+  /**
+   * Default Gemini analytical model — used by the cross-provider fallback
+   * path AND as the per-call default for any CRO step that doesn't pass an
+   * explicit `geminiModel` (analysis / iterate / outcome). The POC ran
+   * those steps on `gemini-3.1-flash-lite-preview`, so that's the default.
+   */
   geminiModel:
     process.env["MODEL_GEMINI_FALLBACK"] ??
     process.env["MODEL_GEMINI_FLASH"] ??
-    "gemini-2.5-flash",
+    "gemini-3.5-flash",
 } as const;
 
 // ── CRO provider override ────────────────────────────────────────────────────

@@ -17,10 +17,10 @@ const TINY_PNG_B64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 async function probeTextModel(client: GoogleGenAI): Promise<void> {
-  console.log("[1/2] auth check: gemini-2.5-flash text-only call");
+  console.log("[1/2] auth check: gemini-3.5-flash text-only call");
   const start = Date.now();
   const resp = await client.models.generateContent({
-    model: "gemini-2.5-flash",
+    model: "gemini-3.5-flash",
     contents: [
       { role: "user", parts: [{ text: "Reply with the single word OK." }] },
     ],

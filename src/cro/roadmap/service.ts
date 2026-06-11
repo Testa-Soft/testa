@@ -500,6 +500,7 @@ export function createRoadmapService(
     const startTime = Date.now();
 
     const result = await generateWithClaude(anthropic, {
+      geminiModel: MODELS.geminiRoadmap,
       system: ROADMAP_SYSTEM,
       prompt,
       imageParts: opts.imageParts,
