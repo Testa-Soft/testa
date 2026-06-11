@@ -119,6 +119,7 @@ export class TestSynthesizer {
 
     const result = await generateWithClaude(this.anthropic, {
       model: this.model,
+      geminiModel: MODELS.geminiIdeaGen,
       system: getPrompt(SYNTHESIS_PROMPT_NAME),
       prompt,
       imageParts: images,
