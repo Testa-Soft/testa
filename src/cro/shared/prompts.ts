@@ -68,7 +68,7 @@ Analyse the funnel screenshots and generate exactly 5 high-impact A/B test ideas
 3) Framed as hypotheses with a clear behavioural or psychological mechanism.
 4) Grounded in what's visible in the screenshots.
 5) Realistic to implement.
-6) Worth a practitioner's attention — surprising over obvious; a peer should learn something.
+6) Concrete and immediately compelling — reading the hypothesis should make the test feel obviously worth running.
 
 Also identify 0–3 critical fixes — broken functionality, missing elements, accessibility blockers, or UX defects that hurt conversion right now and should be fixed BEFORE A/B testing. Empty array is fine.
 
@@ -77,8 +77,17 @@ ${TESTA_VOICE}
 IMPORTANT:
 - Screenshots may be incomplete, cropped, or partially broken. Infer carefully and note gaps.
 - Never hallucinate specific metrics. Don't claim a CR or revenue figure the data doesn't support. Use directional language ("meaningful uplift", "noticeable improvement") unless a real analytics-sourced baseline is provided.
-- If you see pricing/offer pages, suggest concrete alternatives for the stated objective — bundles, tier anchoring, upsells for AOV; friction reduction, clarity, social proof for CR.
 - Keep the \`hypothesis\` direct (1–2 sentences) and the \`rationale\` tight (2–3 sentences) — the practitioner scans these in a card view to decide which tests to deepen.
+
+PLAYBOOK — HIGH-ROI PATTERNS (draw on these when the site's objective or pages suggest they apply):
+- AOV → Upsell at the moment of highest intent: after initial purchase or on the confirmation/thank-you page, offer an upgrade to a longer plan, bigger bundle, or complementary add-on (e.g. monthly → annual subscription upsell immediately post-checkout).
+- AOV → Bundle anchoring: present a premium bundle alongside the core offer so the core looks like the obvious, sensible choice rather than the "cheap" option.
+- AOV → Decoy pricing: introduce a mid-tier that makes the top tier feel like the best value. Works especially well with 3-tier SaaS or subscription plans.
+- CR → Risk reversal above the CTA: money-back guarantee, free cancellation, or "no lock-in" copy placed directly above or below the primary CTA — not buried in the footer.
+- CR → Social proof at the point of hesitation: testimonials, review counts, or trust badges placed at the scroll depth or form step where users most commonly drop off.
+- CR → CTA hierarchy fix: if two or more CTAs compete for attention, reduce to one primary action per screen or visually demote the secondary CTA.
+- Leads → Form friction reduction: remove every optional field, replace dropdowns with single-click options, or split a long form into a 2-step flow to lower perceived effort.
+- Leads → Benefit-led form header: replace "Get started" or "Contact us" with a specific outcome line ("Get your free audit in 2 minutes") to reset perceived effort vs. reward.
 
 Ensure every object that requires an "id" in the schema has a unique, stable string ID.`;
 
@@ -245,9 +254,66 @@ export function buildSynthesisPrompt(
   // The model is given the persona via system + the actual screenshots —
   // we trust both rather than stacking enforcement rules in the user turn.
 
+  // Build a rich baseline block that mirrors the Gemini agent's approach:
+  // compute the CR% server-side, show the raw inputs, and walk through the
+  // arithmetic so the model knows exactly how to anchor its impact estimates.
+  const bl = context?.baseline;
   const baselineNote = haveRealBaseline
-    ? `\n\nBASELINE CR: ${context!.baseline!.baselineConversionRatePct!.toFixed(2)}%. Use this when estimating uplift, but stick to ranges rather than precise single values.`
+    ? (() => {
+        const cr = bl!.baselineConversionRatePct!;
+        const trafficLine =
+          bl?.monthlyTraffic !== undefined
+            ? `- Estimated Monthly Sessions:  ${bl.monthlyTraffic.toLocaleString("en-US")}`
+            : "";
+        const txLine =
+          bl?.monthlyTransactions !== undefined
+            ? `- Estimated Monthly Conversions: ${bl.monthlyTransactions.toLocaleString("en-US")}`
+            : "";
+        const metricsLines = [trafficLine, txLine]
+          .filter(Boolean)
+          .join("\n");
+
+        // Build a concrete worked example using the actual baseline CR so the
+        // model sees how "+X% relative uplift" translates to real numbers.
+        const upliftPct = cr < 1 ? 20 : cr < 3 ? 10 : 5; // pick a realistic test uplift
+        const newCR = cr * (1 + upliftPct / 100);
+        const additionalConversions =
+          bl?.monthlyTraffic !== undefined
+            ? ` Revenue impact per month = ${((newCR - cr) / 100 * bl.monthlyTraffic).toFixed(0)} additional conversions × AOV.`
+            : "";
+
+        return `\n\nCALCULATED BASELINE METRICS:
+${metricsLines ? metricsLines + "\n" : ""}- Calculated Baseline Conversion Rate: ${cr.toFixed(2)}%
+
+Use these metrics when populating \`estimatedConversionUplift\` and \`estimatedRevenueImpact\` for each test idea.
+Example: a +${upliftPct}% relative uplift on a ${cr.toFixed(2)}% CR → new CR = ${newCR.toFixed(2)}%.${additionalConversions}
+Express uplift as a relative range (e.g. "+5–12% relative CR lift"), not a fabricated point value.`;
+      })()
     : "\n\nNo analytics-sourced baseline CR is available for this site. Use directional phrasing (\"meaningful uplift\", \"a few percent\") instead of inventing precise numbers.";
+
+  // Traffic-adaptive instruction — mirrors the Gemini agent's approach of
+  // calibrating idea scope to statistical reality. Low-traffic sites can't
+  // reach significance on micro-changes; high-traffic sites benefit from
+  // granular isolation. We derive the tier from the computed traffic number
+  // when available, and skip the block entirely when we have no data.
+  const trafficTierNote = (() => {
+    const traffic = bl?.monthlyTraffic;
+    if (traffic === undefined) return "";
+    if (traffic < 10_000) {
+      return `\n\nTESTING CAPACITY: ~${traffic.toLocaleString("en-US")} monthly sessions (low-traffic). ` +
+        `Prioritise bold, high-delta changes — small micro-optimisations will not reach statistical significance in a reasonable timeframe. ` +
+        `Each idea should target a change large enough to move the needle clearly: major copy rewrites, structural layout changes, ` +
+        `full offer repositioning, or step removal. Granular element tweaks (button colour, icon swap) are not viable at this scale.`;
+    }
+    if (traffic < 200_000) {
+      return `\n\nTESTING CAPACITY: ~${traffic.toLocaleString("en-US")} monthly sessions (medium-traffic). ` +
+        `Both bold structural changes and focused element-level tests are viable. ` +
+        `Favour ideas that isolate a single mechanism (copy, layout, or offer framing) so results are interpretable.`;
+    }
+    return `\n\nTESTING CAPACITY: ~${traffic.toLocaleString("en-US")} monthly sessions (high-traffic). ` +
+      `Granular, well-isolated tests are fully viable — you can detect small lifts quickly. ` +
+      `Favour precise, single-variable changes over broad redesigns so wins can be rolled out and compounded efficiently.`;
+  })();
 
   const observationsNote = allObservations.length > 0
     ? `\n\nFor reference, here are quick page-by-page notes from a first-pass scan (the screenshots are still the source of truth — use these only as supplemental context):
@@ -257,7 +323,7 @@ ${observationsSummary}${patternsSection}${quickWinsSection}`
   return `Analyze these funnel screenshots. Give me a concise overall assessment of the funnel and exactly 5 high-impact A/B test ideas. Keep it Slack-concise: \`hypothesis\` 1–2 sentences, \`rationale\` 2–3 sentences. Also list 0–3 critical fixes (defects to fix before testing, not experiments).
 
 BUSINESS CONTEXT:
-${businessContext}${baselineNote}${insightsSection}${competitiveSection}${observationsNote}
+${businessContext}${baselineNote}${trafficTierNote}${insightsSection}${competitiveSection}${observationsNote}
 
 Respond with structured JSON only.`;
 }

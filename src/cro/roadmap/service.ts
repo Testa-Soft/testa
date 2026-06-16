@@ -25,6 +25,7 @@ import {
   buildAnalysisContextText,
 } from "../shared/batch-analysis.js";
 import { validateRoadmapCompleteness } from "../shared/roadmap-validator.js";
+import { loadImagePartsForRunId } from "../shared/screenshot-loader.js";
 import { MODELS } from "../../config.js";
 import type { SectionIndexEntry } from "../../workflows/funnel-crawl/schemas.js";
 import type {
@@ -32,6 +33,7 @@ import type {
   RoadmapVariation,
   RoadmapOptions,
   TestIdea,
+  ImagePart,
 } from "../shared/types.js";
 
 /**
@@ -523,27 +525,35 @@ export function createRoadmapService(
       readonly insights?: z.infer<typeof insightsPartialSchema>;
       readonly competitive?: z.infer<typeof competitivePartialSchema>;
     },
+    imageParts: readonly ImagePart[] = [],
   ): Promise<RoadmapResult> {
     const skippedCalls: string[] = [];
     if (cached?.insights) skippedCalls.push("B (insights — cached)");
     if (cached?.competitive) skippedCalls.push("C (competitive — cached)");
     const callCount = 3 - skippedCalls.length;
     console.log(
-      `>>> STARTING PARALLEL AI ROADMAP GENERATION (${callCount} calls, text-only)` +
+      `>>> STARTING PARALLEL AI ROADMAP GENERATION (${callCount} calls` +
+        (imageParts.length > 0 ? `, ${imageParts.length} screenshots` : ", text-only") +
+        `)` +
         (skippedCalls.length > 0 ? ` — skipping: ${skippedCalls.join(", ")}` : ""),
     );
     const startTime = Date.now();
 
     const [decisionTreeResult, insightsResult, competitiveResult] = await Promise.all([
-      // Call A: Decision tree + holistic strategy (heaviest — Haiku for speed)
+      // Call A: Decision tree + holistic strategy — receives screenshots so the
+      // model can reason about the actual pages when generating branch
+      // interpretations and new test ideas, instead of just text summaries.
       (async () => {
-        console.log("[CRO:roadmap:parallel] Call A: Decision tree + holistic strategy...");
+        console.log(
+          `[CRO:roadmap:parallel] Call A: Decision tree + holistic strategy` +
+            (imageParts.length > 0 ? ` + ${imageParts.length} screenshots` : "") + `...`,
+        );
         const callStart = Date.now();
         const r = await generateWithClaude(anthropic!, {
           model: MODELS.claudeHaiku,
           system: ROADMAP_SYSTEM,
           prompt: buildDecisionTreePrompt(promptInputs),
-          imageParts: [],
+          imageParts,
           maxTokens: 16384,
           schema: decisionTreePartialSchema,
           schemaHint: DECISION_TREE_SCHEMA_HINT,
@@ -766,7 +776,7 @@ ${COMPETITIVE_SCHEMA_HINT}`;
         baselineCR,
         observationsText,
       };
-      roadmapResult = await generateRoadmapParallel(promptInputs, cached);
+      roadmapResult = await generateRoadmapParallel(promptInputs, cached, opts.imageParts);
     } else {
       // Single-call path — used when we don't have batched observations
       // (e.g. legacy upload flow or small audits that fell through the
@@ -919,11 +929,29 @@ ${COMPETITIVE_SCHEMA_HINT}`;
         );
       }
 
+      // Load screenshots for the roadmap's decision-tree call — same curated
+      // set the synthesizer used. Best-effort: empty array falls back cleanly
+      // to text-only so a missing manifest never blocks roadmap generation.
+      let roadmapImageParts: readonly ImagePart[] = [];
+      if (storedRunId) {
+        try {
+          roadmapImageParts = await loadImagePartsForRunId(storedRunId);
+          console.log(
+            `[CRO:roadmap:fromAnalysis] Loaded ${roadmapImageParts.length} screenshots for roadmap (runId=${storedRunId})`,
+          );
+        } catch (err) {
+          console.warn(
+            `[CRO:roadmap:fromAnalysis] Screenshot load failed — proceeding text-only: ` +
+              `${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+
       // Generate roadmap (await this — it's the critical path)
       const roadmapResult = await generateRoadmap(
         {
           selectedTests: resolvedTests,
-          imageParts: [],
+          imageParts: roadmapImageParts,
           objective,
           trafficVolume,
           monthlyTransactions,

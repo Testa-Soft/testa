@@ -67,6 +67,28 @@ export interface GenerateWithClaudeOptions<T> {
     readonly taskName?: string;
     readonly promptName?: string;
   };
+  /**
+   * When set, enables Claude extended thinking for this call.
+   *
+   * The model reasons internally for up to `budgetTokens` tokens before
+   * generating the final response — this is the main structural advantage
+   * of Gemini's `ThinkingLevel.MINIMAL` mode. Thinking tokens are
+   * invisible in the output (filtered by the existing text-block filter)
+   * but meaningfully improve idea quality by letting the model reject
+   * obvious first-pass options before committing.
+   *
+   * Constraints:
+   * - Requires `LLM_PROVIDER=direct` (Anthropic public API). The Bedrock
+   *   SDK version in use does not support the `thinking` parameter.
+   * - `budgetTokens` must be ≥ 1024 (Anthropic minimum).
+   * - `max_tokens` is automatically bumped to `budgetTokens + 4096` when
+   *   the caller's `maxTokens` would leave insufficient room for output.
+   * - Silently skipped on the Gemini path (CRO_PROVIDER=gemini already
+   *   runs via ThinkingLevel.MINIMAL natively).
+   */
+  readonly extendedThinking?: {
+    readonly budgetTokens: number;
+  };
 }
 
 /** Convert ImagePart[] (Gemini format) to Anthropic ImageBlockParam[]. */
@@ -189,10 +211,21 @@ export async function generateWithClaude<T>(
     (sum, p) => sum + p.inlineData.data.length,
     0,
   );
+
+  // Extended thinking: when a budget is requested, bump max_tokens so there
+  // is room for both the thinking scratchpad and the actual JSON output.
+  // budget_tokens must be strictly less than max_tokens (Anthropic enforced).
+  const thinkingBudget = opts.extendedThinking?.budgetTokens ?? 0;
+  const effectiveMaxTokens =
+    thinkingBudget > 0
+      ? Math.max(opts.maxTokens, thinkingBudget + 4096)
+      : opts.maxTokens;
+
   console.log(
     `[CRO:claude] Preparing request: model=${model}, images=${imageBlocks.length}, ` +
-      `imagePayload=${(totalImageBytes / 1024).toFixed(0)}KB, maxTokens=${opts.maxTokens}, ` +
-      `promptLen=${opts.prompt.length} chars`,
+      `imagePayload=${(totalImageBytes / 1024).toFixed(0)}KB, maxTokens=${effectiveMaxTokens}` +
+      (thinkingBudget > 0 ? ` (thinking budget=${thinkingBudget})` : "") +
+      `, promptLen=${opts.prompt.length} chars`,
   );
 
   const schemaInstruction = opts.schemaHint
@@ -236,28 +269,45 @@ export async function generateWithClaude<T>(
               system: opts.system,
               prompt: opts.prompt,
               schemaHint: opts.schemaHint,
-              maxTokens: opts.maxTokens,
+              maxTokens: effectiveMaxTokens,
+              thinkingBudget: thinkingBudget > 0 ? thinkingBudget : undefined,
               imageCount: opts.imageParts.length,
             },
           },
-          () =>
-            client.messages.create({
-              model,
-              max_tokens: opts.maxTokens,
-              // Structured system blocks let Anthropic prompt caching pin
-              // the system text across this PR's multi-call recovery
-              // cascade and across audits running back-to-back within the
-              // 5-minute cache window. Cache hits cost ~10% of normal
-              // input tokens which materially shifts our input-TPM budget.
-              system: [
-                {
-                  type: "text" as const,
-                  text: opts.system,
-                  cache_control: { type: "ephemeral" as const },
-                },
-              ],
-              messages: [{ role: "user", content: userContent }],
-            }),
+          () => {
+              // Build typed params object — spread of optional `thinking`
+              // confuses the overload resolver, so we construct explicitly.
+              const createParams: Anthropic.Messages.MessageCreateParamsNonStreaming = {
+                model,
+                max_tokens: effectiveMaxTokens,
+                // Structured system blocks let Anthropic prompt caching pin
+                // the system text across this PR's multi-call recovery
+                // cascade and across audits running back-to-back within the
+                // 5-minute cache window. Cache hits cost ~10% of normal
+                // input tokens which materially shifts our input-TPM budget.
+                system: [
+                  {
+                    type: "text" as const,
+                    text: opts.system,
+                    cache_control: { type: "ephemeral" as const },
+                  },
+                ],
+                messages: [{ role: "user", content: userContent }],
+              };
+
+              // Extended thinking — only injected when caller requests it.
+              // The model reasons internally for up to budgetTokens tokens
+              // before generating; thinking blocks are filtered out by the
+              // text-block extraction below (type === "text" filter).
+              if (thinkingBudget > 0) {
+                createParams.thinking = {
+                  type: "enabled" as const,
+                  budget_tokens: thinkingBudget,
+                };
+              }
+
+              return client.messages.create(createParams);
+            },
         ),
       {
         label: `claude:${model}:cro.generate`,

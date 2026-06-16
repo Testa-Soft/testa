@@ -95,6 +95,19 @@ export const CRO = {
   viewportHeight: numEnv("CRO_VIEWPORT_HEIGHT", 1080),
   /** dHash threshold for treating two pages as duplicates (0–64). */
   dedupHashThreshold: numEnv("CRO_DEDUP_HASH_THRESHOLD", 5),
+  /**
+   * Extended thinking token budget for the test-synthesizer call.
+   *
+   * When > 0, Claude thinks for up to this many tokens before generating
+   * test ideas — it evaluates and discards obvious options, resulting in
+   * more non-obvious, higher-signal hypotheses. Minimum 1024 (Anthropic
+   * enforced). Recommended: 8000.
+   *
+   * REQUIREMENT: Needs LLM_PROVIDER=direct (Anthropic public API).
+   * Bedrock does not expose the thinking parameter in this SDK version.
+   * Set to 0 (default) to disable and keep the standard generation path.
+   */
+  synthesisThinkingBudget: numEnv("CRO_SYNTHESIS_THINKING_BUDGET", 0),
 } as const;
 
 // ── Cross-provider fallback ──────────────────────────────────────────────────
