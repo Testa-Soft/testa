@@ -10,4 +10,4 @@ coverage/
 storage/screenshots/*
 storage/variations/*
 *.db
-logs/
+logs/*.DS_Store
