@@ -11,3 +11,4 @@ storage/screenshots/*
 storage/variations/*
 *.db
 logs/
+storage/regression-verdict.json

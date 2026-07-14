@@ -1,0 +1,11 @@
+[
+  "checkout /v2/checkout",
+  "checkout /v2/payment",
+  "form /v2/email",
+  "form /v2/name",
+  "interstitial /v2/summary",
+  "landing /v2/checkout",
+  "quiz /v2/quiz",
+  "unknown /v2",
+  "unknown /v2/quiz"
+]

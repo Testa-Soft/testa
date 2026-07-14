@@ -26,9 +26,13 @@ import { createAgentContext } from "../src/core/agent-context.js";
 import { isAllowedNavigation } from "../src/workflows/funnel-crawl/crawler/url-policy.js";
 import type { CrawlerLogger } from "../src/workflows/funnel-crawl/types.js";
 import { selectSites, type SiteSpec } from "./regression/sites.js";
+import { evaluateSite, type SiteEvaluation } from "./regression/evaluate.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BASELINE_DIR = join(HERE, "regression", "baseline");
+// Stable, predictable path so an unattended/remote run can read the verdict
+// back deterministically. Under storage/ (gitignored) — not committed.
+const VERDICT_PATH = join(HERE, "..", "storage", "regression-verdict.json");
 
 interface RunResult {
   readonly ok: boolean;
@@ -41,12 +45,9 @@ interface RunResult {
   readonly error?: string;
 }
 
-interface SiteReport {
+interface SiteReport extends SiteEvaluation {
   readonly site: string;
   readonly runs: readonly RunResult[];
-  readonly pass: boolean;
-  readonly failures: readonly string[];
-  readonly baselineDiff: { added: readonly string[]; removed: readonly string[] };
 }
 
 function quietLogger(prefix: string): CrawlerLogger {
@@ -61,7 +62,10 @@ function quietLogger(prefix: string): CrawlerLogger {
 
 function pathOf(url: string): string {
   try {
-    return new URL(url).pathname || "/";
+    const pathname = new URL(url).pathname || "/";
+    // Collapse Shopify's run-volatile checkout token (`/checkouts/cn/<token>/lt-lt`)
+    // to a stable prefix so the shape tuple is comparable across runs.
+    return pathname.replace(/\/checkouts\/[^/]+\/[^/]+.*$/i, "/checkouts/");
   } catch {
     return url;
   }
@@ -133,12 +137,6 @@ async function runOnce(
   }
 }
 
-/** A site assertion passes if a MAJORITY of runs satisfy it. */
-function majority(runs: readonly boolean[]): boolean {
-  const yes = runs.filter(Boolean).length;
-  return yes * 2 > runs.length;
-}
-
 async function loadBaseline(site: string): Promise<readonly string[] | null> {
   try {
     const raw = await readFile(join(BASELINE_DIR, `${site}.json`), "utf8");
@@ -155,44 +153,6 @@ async function saveBaseline(site: string, shape: readonly string[]): Promise<voi
     JSON.stringify(shape, null, 2) + "\n",
     "utf8",
   );
-}
-
-function evaluateSite(
-  site: SiteSpec,
-  runs: readonly RunResult[],
-  baseline: readonly string[] | null,
-): Omit<SiteReport, "site" | "runs"> {
-  const failures: string[] = [];
-  const e = site.expect;
-
-  if (!majority(runs.map((r) => r.ok))) {
-    failures.push("majority of runs errored");
-  }
-  if (!majority(runs.map((r) => r.pageCount >= e.minPages))) {
-    failures.push(`minPages >= ${e.minPages} (got ${runs.map((r) => r.pageCount).join("/")})`);
-  }
-  if (e.sameOriginOnly && !majority(runs.map((r) => r.offOriginUrls.length === 0))) {
-    const sample = runs.flatMap((r) => r.offOriginUrls).slice(0, 3);
-    failures.push(`sameOriginOnly (off-origin e.g. ${sample.join(", ")})`);
-  }
-  if (e.reachesTerminalOrSignup && !majority(runs.map((r) => r.hasTerminalOrSignup))) {
-    failures.push("reachesTerminalOrSignup");
-  }
-  if (e.mustReachPathPattern && !majority(runs.map((r) => r.reachedPathPattern))) {
-    failures.push(`mustReachPathPattern /${e.mustReachPathPattern}/`);
-  }
-  if (!majority(runs.map((r) => r.durationMs <= e.maxDurationMs))) {
-    failures.push(`maxDurationMs <= ${e.maxDurationMs} (got ${runs.map((r) => r.durationMs).join("/")})`);
-  }
-
-  // Manifest-shape diff: union of states across runs vs baseline (advisory).
-  const observed = [...new Set(runs.flatMap((r) => r.shape))].sort();
-  const baseSet = new Set(baseline ?? []);
-  const obsSet = new Set(observed);
-  const added = observed.filter((s) => !baseSet.has(s));
-  const removed = (baseline ?? []).filter((s) => !obsSet.has(s));
-
-  return { pass: failures.length === 0, failures, baselineDiff: { added, removed } };
 }
 
 async function main(): Promise<void> {
@@ -242,25 +202,56 @@ async function main(): Promise<void> {
 
   // ─── Report ───
   console.log("\n──────── RESULTS ────────");
-  let anyFail = false;
+  let anyRegression = false;
   for (const r of reports) {
+    if (!r.pass) anyRegression = true;
+    // PASS = no new regression. FAIL = a non-quarantined check failed.
     const status = r.pass ? "PASS" : "FAIL";
-    if (!r.pass) anyFail = true;
     console.log(`\n${status}  ${r.site}`);
-    for (const f of r.failures) console.log(`   ✗ ${f}`);
+    for (const f of r.regressions) console.log(`   ✗ REGRESSION: ${f}`);
+    for (const f of r.knownFails) console.log(`   ~ known-fail (quarantined): ${f}`);
+    for (const f of r.fixed) console.log(`   ✓ FIXED — remove "${f}" from knownFailing`);
     for (const run of r.runs) {
       if (run.error) console.log(`   · run errored: ${run.error}`);
     }
-    if (r.baselineDiff.added.length || r.baselineDiff.removed.length) {
-      console.log(`   ~ manifest diff vs baseline:`);
-      for (const a of r.baselineDiff.added) console.log(`       + ${a}`);
-      for (const d of r.baselineDiff.removed) console.log(`       - ${d}`);
-    }
+    for (const a of r.baselineAdded) console.log(`   + new state (advisory): ${a}`);
   }
+
+  // ─── Machine-readable verdict (for unattended / remote self-verification) ───
+  const verdict = {
+    generatedAt: new Date().toISOString(),
+    model: MODELS.funnelCrawl,
+    runsPerSite: runs,
+    updateBaseline,
+    // The single source of truth. Mirrors the process exit code.
+    regression: anyRegression && !updateBaseline,
+    sitesEvaluated: reports.length,
+    sitesWithRegression: reports.filter((r) => !r.pass).map((r) => r.site),
+    sites: reports.map((r) => ({
+      site: r.site,
+      pass: r.pass,
+      pageCounts: r.runs.map((run) => run.pageCount),
+      durationsMs: r.runs.map((run) => run.durationMs),
+      regressions: r.regressions,
+      knownFails: r.knownFails,
+      fixed: r.fixed,
+      baselineAdded: r.baselineAdded,
+      errors: r.runs.map((run) => run.error).filter((e): e is string => Boolean(e)),
+    })),
+  };
+  await mkdir(dirname(VERDICT_PATH), { recursive: true });
+  await writeFile(VERDICT_PATH, JSON.stringify(verdict, null, 2) + "\n", "utf8");
+
+  // ─── Definitive verdict line (grep-able; mirrors exit code) ───
+  const regressed = anyRegression && !updateBaseline;
+  console.log(`\n${updateBaseline ? "Baselines updated.\n" : ""}REGRESSION: ${regressed ? "YES" : "NO"}`);
   console.log(
-    `\n${updateBaseline ? "Baselines updated. " : ""}${anyFail ? "REGRESSION DETECTED" : "All assertions passed"}\n`,
+    regressed
+      ? `Gate FAILED — ${verdict.sitesWithRegression.join(", ")} regressed. Verdict: ${VERDICT_PATH}`
+      : `Gate PASSED — no new regressions across ${reports.length} site(s). Verdict: ${VERDICT_PATH}`,
   );
-  process.exit(anyFail && !updateBaseline ? 1 : 0);
+  console.log("");
+  process.exit(regressed ? 1 : 0);
 }
 
 main().catch((err) => {

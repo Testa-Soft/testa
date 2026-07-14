@@ -12,8 +12,10 @@ import {
 import {
   executeAdvanceAction,
   executeFillAction,
-  preparePageForCrawling,
 } from "./actions.js";
+import { settlePage } from "../browser/settle-page.js";
+import { registerOverlayMonitor } from "../browser/overlay-monitor.js";
+import { attachPspSensor, type PspSensor } from "./psp-sensor.js";
 import { detectOverlay } from "./detect-overlay.js";
 import { classifyPage, detectAuthPage } from "./page-classifier.js";
 import { isAllowedNavigation } from "./url-policy.js";
@@ -21,6 +23,7 @@ import { getRecipe, scoreBranch, scoreCta, branchTier, type PlannedAction } from
 import { capturePage, type CaptureResult } from "./capture-page.js";
 import { askLlm } from "./llm-fallback.js";
 import { escalateToAgent, type Tier2Attempt } from "./agent-escalation.js";
+import { maybeDispatchSubagent } from "../subagents/dispatch.js";
 import type { TranscriptCollector } from "./transcript.js";
 import type { LlmAction } from "../schemas.js";
 
@@ -32,6 +35,16 @@ const MAX_TIER2_ATTEMPTS = 5;
 
 /** Max agent loop escalations per crawl (each costs ~$0.05-0.20). */
 const MAX_AGENT_ESCALATIONS = 3;
+
+/**
+ * Max specialized subagent dispatches per crawl. Each is a full agent loop, so
+ * this is the dominant added cost; held at 2 (one proactive walk + one retry)
+ * because each dispatch is a fresh, context-free agent — fragmenting the
+ * buy-walk across many short dispatches neither completes it faster nor stays
+ * within the per-site time budget (a 4-dispatch noreo run blew its 300s perf
+ * guard at 329s without converging). Two coherent attempts is the bound.
+ */
+const MAX_SUBAGENT_DISPATCHES = 2;
 
 /** Max iterations without capturing a new page before bailing. */
 const MAX_ITERATIONS_WITHOUT_CAPTURE = 10;
@@ -150,10 +163,18 @@ export async function runHeuristicCrawl(
   let consecutiveStuck = 0;
   let llmCallCount = 0;
   let agentCallCount = 0;
+  let subagentDispatchCount = 0;
   let lastCaptureIteration = 0;
   let stuckPopsInARow = 0;
   let quizRunLength = 0;
   const failedActions: string[] = [];
+
+  // Per-state dedup for PROACTIVE subagent dispatch — don't re-dispatch the
+  // same product/cart state every iteration. Keyed by (url + headings) so a
+  // genuinely new commerce state (different product, the cart drawer) can still
+  // dispatch. The stuck-escalation path is bounded by MAX_SUBAGENT_DISPATCHES
+  // and the consecutive-stuck logic instead.
+  const proactivelyDispatchedStates = new Set<string>();
 
   // Same-recipe-at-same-URL detection: if we generate the exact same
   // recipe at the exact same URL twice in a row, we're stuck — skip
@@ -181,18 +202,26 @@ export async function runHeuristicCrawl(
   const urlVisitCount = new Map<string, number>();
   const urlLastHeadings = new Map<string, string>();
 
+  // Passive terminal sensor + background overlay monitor — attached ONCE and
+  // operate page-globally for the whole crawl (Stage 2 & 3 of the settle
+  // primitive). The PSP sensor records payment-surface evidence per page state;
+  // the overlay monitor auto-dismisses delayed consent/promo modals.
+  const pspSensor = attachPspSensor(page, logger);
+  await registerOverlayMonitor(page, logger);
+
   // Navigate to start URL
   logger.info(`Navigating to ${startUrl}`);
   await page.goto(startUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
-  await waitForSettle(page, config.waitAfterClick);
-  await preparePageForCrawling(page);
-  await dismissPopups(page);
+  await settlePage(page, { logger, network: { capMs: 12_000 } });
 
   while (iteration < maxIterations) {
     iteration++;
     // Reset per-iteration active-state flag so we capture at most once per
     // page per iteration (only when the page stays on the same step after action).
     let activeStateCapturedThisPage = false;
+    // At most one subagent dispatch per iteration — the proactive block claims
+    // it first; the stuck-escalation block skips if already tried this iteration.
+    let subagentTriedThisIteration = false;
 
     // Wall-clock budget — exit gracefully with whatever was captured.
     // Defends against slow funnels (disabled buttons, iframe traps,
@@ -375,9 +404,16 @@ export async function runHeuristicCrawl(
         s.startsWith("pay button") ||
         s === "checkout heading",
     );
+    // PSP network evidence: a payment surface (Stripe/Adyen/PayPal/Primer/
+    // Shopify-vault iframe or payment-API call) loaded on THIS page state.
+    // Decouples "is terminal" from DOM classification AND from which tier
+    // reached the page — records perfectbody's Primer /payment and a Shopify
+    // card step regardless of how they classify.
+    const pspEvidence = pspSensor.hasEvidence();
     const isTerminal =
       (classification.pageType === "checkout" && hasPaymentDomEvidence) ||
-      paymentOverlay?.type === "payment_iframe";
+      paymentOverlay?.type === "payment_iframe" ||
+      pspEvidence;
 
     // ─── AUTH PAGE DETECTION ───
     // Login/signup pages are conversion dead-ends (captcha / existing-account
@@ -429,9 +465,11 @@ export async function runHeuristicCrawl(
           isTerminal,
           reasoning: isTerminal && paymentOverlay?.type === "payment_iframe"
             ? `Payment iframe detected: ${paymentOverlay.text}`
-            : authType
-              ? `${authType} page — captured, not submitting (deferred conversion dead-end)`
-              : `Heuristic: ${classification.signals.join(", ")}`,
+            : isTerminal && pspEvidence
+              ? `PSP payment surface: ${pspSensor.hosts().join(", ")}`
+              : authType
+                ? `${authType} page — captured, not submitting (deferred conversion dead-end)`
+                : `Heuristic: ${classification.signals.join(", ")}`,
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -475,9 +513,13 @@ export async function runHeuristicCrawl(
     // ─── TERMINAL CHECK ───
     if (isTerminal) {
       terminalUrls.add(url);
-      logger.info(
-        `[iter ${iteration}] Terminal page found (${paymentOverlay?.type === "payment_iframe" ? "payment iframe" : "checkout"})`,
-      );
+      const terminalReason =
+        paymentOverlay?.type === "payment_iframe"
+          ? "payment iframe"
+          : pspEvidence
+            ? `PSP: ${pspSensor.hosts().join(",")}`
+            : "checkout";
+      logger.info(`[iter ${iteration}] Terminal page found (${terminalReason})`);
       // Try next branch
       if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
         logger.info("No more branches to explore");
@@ -506,6 +548,51 @@ export async function runHeuristicCrawl(
       continue;
     }
 
+    // ─── SPECIALIZED SUBAGENT DISPATCH (proactive) ───
+    // Before the generic recipe/LLM tiers run, check whether THIS page is a
+    // strong commerce-action surface (a product / cart / checkout). If so,
+    // hand off to the specialized buy-walk subagent rather than letting the
+    // generic "form" recipe submit a newsletter box (the noreo failure mode).
+    //
+    // Gated by a HIGH confidence threshold (PROACTIVE_THRESHOLD) + per-state
+    // dedup: a quiz/landing/SaaS page — even one hosted on a Shopify theme —
+    // produces no commerce-ACTION signal and is never pulled into the buy-walk,
+    // so the funnel/landing crawl is not regressed.
+    if (claude && subagentDispatchCount < MAX_SUBAGENT_DISPATCHES) {
+      const stateKey = `${url}::${currentHeadings}`;
+      if (!proactivelyDispatchedStates.has(stateKey)) {
+        const entry = opts.transcript?.startEntry(3, iteration, url);
+        const dispatch = await maybeDispatchSubagent({
+          claude, page, snapshot, store, session, logger, config,
+          url, failedActions, mode: "proactive", iteration,
+          onRound: entry?.onRound,
+        });
+        entry?.finish();
+
+        if (dispatch.dispatched) {
+          subagentDispatchCount++;
+          subagentTriedThisIteration = true;
+          proactivelyDispatchedStates.add(stateKey);
+          // A payment surface may have loaded during the walk — back-patch the
+          // page the subagent just captured to a terminal.
+          if (pspSensor.hasEvidence()) {
+            const landed = page.url();
+            if (session.promoteLastPageToTerminal(landed, `PSP payment surface: ${pspSensor.hosts().join(", ")}`)) {
+              logger.info(`[iter ${iteration}] Promoted subagent-captured page to terminal`);
+            }
+            terminalUrls.add(landed);
+          }
+          if (dispatch.madeProgress) {
+            consecutiveStuck = 0;
+            sameRecipeRepeatCount = 0;
+            lastRecipeFingerprint = "";
+            continue;
+          }
+          // Dispatched but no progress → fall through to the generic tiers.
+        }
+      }
+    }
+
     // ─── TIER 1: HEURISTIC RECIPE ───
     const actions: readonly PlannedAction[] = getRecipe(snapshot, classification);
 
@@ -532,7 +619,8 @@ export async function runHeuristicCrawl(
       llmCallCount += t2.attempts.length;
       tier2Attempts = t2.attempts;
 
-      if (t2.isTerminal) {
+      if (t2.isTerminal || pspSensor.hasEvidence()) {
+        promoteCapturedTerminal(session, url, captureResult, pspSensor, logger, iteration);
         terminalUrls.add(page.url());
         logger.info(`[iter ${iteration}] Tier 2 chain says terminal — popping branch`);
         if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
@@ -595,22 +683,26 @@ export async function runHeuristicCrawl(
         }
 
         if (anySuccess) {
-          await waitForSettle(page, config.waitAfterClick);
-          await preparePageForCrawling(page);
+          const settle = await settlePage(page, { logger });
 
           const urlAfter = page.url();
           const snapshotAfter = await extractPageSnapshot(page);
           const diff = snapshotDiff(snapshotBefore, snapshotAfter);
           const overlay = await detectOverlay(page);
 
+          // A dismissed consent/promo overlay, or a conversion overlay left for
+          // capture, both count as progress (the page state changed).
           const pageChanged =
-            urlBefore !== urlAfter || diff.structureChanged || overlay !== null;
+            urlBefore !== urlAfter ||
+            diff.structureChanged ||
+            overlay !== null ||
+            settle.overlay.dismissed ||
+            settle.overlay.classification === "conversion";
 
           if (pageChanged) {
             if (overlay) {
               logger.info(`[iter ${iteration}] Overlay detected: ${overlay.type}`);
             }
-            await dismissPopups(page);
             consecutiveStuck = 0;
             continue; // Progress! Next iteration captures the new state
           }
@@ -703,7 +795,8 @@ export async function runHeuristicCrawl(
           llmCallCount += t2.attempts.length;
           tier2Attempts = t2.attempts;
 
-          if (t2.isTerminal) {
+          if (t2.isTerminal || pspSensor.hasEvidence()) {
+            promoteCapturedTerminal(session, url, captureResult, pspSensor, logger, iteration);
             terminalUrls.add(page.url());
             logger.info(`[iter ${iteration}] Tier 2 chain says terminal — popping branch`);
             if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
@@ -721,6 +814,44 @@ export async function runHeuristicCrawl(
           }
         }
         // Fall through to Tier 3
+      }
+    }
+
+    // ─── STUCK ESCALATION: specialized subagent first ───
+    // The generic tiers failed on this page. If it carries even a WEAK commerce
+    // signal (e.g. a bare /products URL the generic LLM couldn't navigate), the
+    // specialist buy-walk subagent gets first crack before the generic Tier 3
+    // agent. This is the "detect stuck → analyze → hand off to ecommerce" path.
+    if (
+      claude &&
+      !subagentTriedThisIteration &&
+      subagentDispatchCount < MAX_SUBAGENT_DISPATCHES
+    ) {
+      const entry = opts.transcript?.startEntry(3, iteration, url);
+      const dispatch = await maybeDispatchSubagent({
+        claude, page, snapshot, store, session, logger, config,
+        url, failedActions, mode: "stuck", iteration,
+        onRound: entry?.onRound,
+      });
+      entry?.finish();
+
+      if (dispatch.dispatched) {
+        subagentDispatchCount++;
+        subagentTriedThisIteration = true;
+        if (pspSensor.hasEvidence()) {
+          const landed = page.url();
+          if (session.promoteLastPageToTerminal(landed, `PSP payment surface: ${pspSensor.hosts().join(", ")}`)) {
+            logger.info(`[iter ${iteration}] Promoted subagent-captured page to terminal`);
+          }
+          terminalUrls.add(landed);
+        }
+        if (dispatch.madeProgress) {
+          consecutiveStuck = 0;
+          sameRecipeRepeatCount = 0;
+          lastRecipeFingerprint = "";
+          continue;
+        }
+        // Dispatched but no progress → fall through to the generic Tier 3 agent.
       }
     }
 
@@ -780,6 +911,8 @@ export async function runHeuristicCrawl(
     sameRecipeRepeatCount = 0;
     lastRecipeFingerprint = "";
   }
+
+  pspSensor.detach();
 
   logger.info(
     `Heuristic crawl done: ${iteration} iterations, ${llmCallCount} LLM calls, ${agentCallCount} agent calls, ${session.getPages().length} pages captured`,
@@ -899,8 +1032,7 @@ async function runTier2Chain(opts: {
         try {
           await page.waitForURL((url) => url.toString() !== baselineUrl, { timeout: 10_000 });
           logger.info(`[iter ${iteration}] Tier 2 chain: loading page redirected → ${page.url()}`);
-          await waitForSettle(page, config.waitAfterClick);
-          await preparePageForCrawling(page);
+          await settlePage(page, { logger });
           return { madeProgress: true, isTerminal: false, attempts };
         } catch {
           // URL didn't change — check if headings changed (SPA transition)
@@ -939,8 +1071,7 @@ async function runTier2Chain(opts: {
       continue;
     }
 
-    await waitForSettle(page, config.waitAfterClick);
-    await preparePageForCrawling(page);
+    await settlePage(page, { logger });
 
     // SPA guard: if URL changed, wait briefly and verify it's stable
     // (some SPAs flash a transient URL during route transitions)
@@ -1003,6 +1134,30 @@ async function runTier2Chain(opts: {
 }
 
 // ─── Helpers ───
+
+/**
+ * Back-patch the page captured THIS iteration to a terminal when the LLM judge
+ * or the PSP sensor concludes it's a payment surface. Payment SDKs (Stripe,
+ * Primer, PayPal) routinely load a fraction of a second after the page is
+ * screenshotted, so the record is written non-terminal and corrected here.
+ * No-op unless a page was actually captured this iteration at `url`.
+ */
+function promoteCapturedTerminal(
+  session: CrawlSession,
+  url: string,
+  captureResult: CaptureResult,
+  pspSensor: PspSensor,
+  logger: CrawlerLogger,
+  iteration: number,
+): void {
+  if (!captureResult.captured) return;
+  const reason = pspSensor.hasEvidence()
+    ? `PSP payment surface: ${pspSensor.hosts().join(", ")}`
+    : "Tier 2 LLM judged terminal";
+  if (session.promoteLastPageToTerminal(url, reason)) {
+    logger.info(`[iter ${iteration}] Promoted captured page to terminal (${reason})`);
+  }
+}
 
 /**
  * Execute a single planned action using the existing action executors.
@@ -1214,9 +1369,7 @@ async function popAndNavigateBranch(
           waitUntil: "domcontentloaded",
           timeout: 30_000,
         });
-        await waitForSettle(page, config.waitAfterClick);
-        await preparePageForCrawling(page);
-        await dismissPopups(page);
+        await settlePage(page, { logger });
       }
 
       // Try clicking the branch element
@@ -1234,8 +1387,7 @@ async function popAndNavigateBranch(
       );
 
       if (success) {
-        await preparePageForCrawling(page);
-        await dismissPopups(page);
+        await settlePage(page, { logger });
 
         // If we landed on a saturated/terminal URL, skip and try next branch
         const landedUrl = page.url();
@@ -1253,9 +1405,7 @@ async function popAndNavigateBranch(
           waitUntil: "domcontentloaded",
           timeout: 30_000,
         });
-        await waitForSettle(page, config.waitAfterClick);
-        await preparePageForCrawling(page);
-        await dismissPopups(page);
+        await settlePage(page, { logger });
 
         // Same saturated check for direct navigation
         const landedUrl = page.url();

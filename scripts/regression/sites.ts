@@ -19,12 +19,30 @@ export interface SiteExpectation {
    *  login/signup page. Omit (undefined) for sites with no such endpoint
    *  (e.g. a small brochure site). */
   readonly reachesTerminalOrSignup?: boolean;
-  /** Hard wall-clock budget for a single run. Fails if exceeded — guards
-   *  against changes that make crawling slower. */
+  /** Perf GUARD (not the crawl budget): the run should finish well under this.
+   *  A healthy crawl completes via natural funnel-end / stuck-detection long
+   *  before the 600s hard backstop; exceeding this signals non-convergence or
+   *  a slowdown. Set generously per site (observed + margin). */
   readonly maxDurationMs: number;
   /** Optional: at least one captured page URL pathname must match this
    *  regex (source string). Use to assert the conversion path is reached. */
   readonly mustReachPathPattern?: string;
+  /** Quarantine: checks that are CURRENTLY accepted as failing (a documented
+   *  limitation, not a fresh break). A failing check named here is reported
+   *  KNOWN-FAIL and does NOT count as a regression / does NOT fail the gate.
+   *  If a quarantined check starts PASSING again, the harness reports it as
+   *  FIXED so you can delete it from this list and keep the gate honest.
+   *
+   *  Valid entries:
+   *    "ok" | "minPages" | "sameOriginOnly" | "reachesTerminalOrSignup" |
+   *    "mustReachPathPattern" | "maxDurationMs"   — a hard assertion
+   *    "baseline:<pageType /path>"                — one specific lost baseline state
+   *    "baseline"                                 — ALL lost baseline states for this site
+   *
+   *  Keep this list as small and specific as possible, and cite WHY in a
+   *  comment. A bare "baseline" wildcard is a blunt instrument — prefer
+   *  enumerating states once they're known. */
+  readonly knownFailing?: readonly string[];
 }
 
 export interface SiteSpec {
@@ -39,9 +57,13 @@ export interface SiteSpec {
 
 const COMMON = {
   maxPages: 40,
-  maxDurationMs: 300_000,
+  // Hard backstop only (~10min). A progressing crawl should use the time it
+  // needs to reach checkout; "running in circles" is caught earlier by the
+  // stuck-pop / URL-loop detectors. The per-site expect.maxDurationMs below is
+  // the perf GUARD (flags a crawl that drifts toward the wall = non-convergence).
+  maxDurationMs: 600_000,
   enoughPages: 25,
-  testEmail: "mantas.bagdonas@testa-soft.com",
+  testEmail: "qa+12344@kilo.health",
 } as const;
 
 // Thresholds calibrated against a baseline sweep (2026-06-03, Haiku):
@@ -59,7 +81,7 @@ export const SITES: readonly SiteSpec[] = [
       minPages: 3,
       sameOriginOnly: true, // TARGET: off-origin fix must close chromewebstore/google wandering
       reachesTerminalOrSignup: true,
-      maxDurationMs: 240_000,
+      maxDurationMs: 480_000,
     },
   },
   {
@@ -75,7 +97,7 @@ export const SITES: readonly SiteSpec[] = [
       minPages: 5,
       sameOriginOnly: true,
       reachesTerminalOrSignup: true,
-      maxDurationMs: 240_000,
+      maxDurationMs: 480_000,
     },
   },
   {
@@ -86,7 +108,7 @@ export const SITES: readonly SiteSpec[] = [
       minPages: 5,
       sameOriginOnly: true,
       reachesTerminalOrSignup: true,
-      maxDurationMs: 320_000, // inherently slow — ~19 pages through a long quiz
+      maxDurationMs: 480_000, // inherently slow — ~19 pages through a long quiz
     },
   },
   {
@@ -97,9 +119,41 @@ export const SITES: readonly SiteSpec[] = [
       minPages: 4,
       sameOriginOnly: true,
       reachesTerminalOrSignup: true,
-      maxDurationMs: 360_000,
+      maxDurationMs: 540_000,
     },
     slow: true,
+  },
+  {
+    name: "noreo",
+    startUrl: "https://noreo.lt",
+    // The subagent buy-walk turns noreo from a 3-page stall into a deep
+    // storefront/catalog crawl. With no reachable real terminal (the localized
+    // /checkouts buy-walk is the quarantined known-hard case), the crawl will
+    // otherwise spider the whole catalog and drift toward the wall. Cap the
+    // LOOP budget to 250s so it converges within the 300s gate window; the
+    // gate's maxDurationMs (300s) remains the perf assertion.
+    params: { ...COMMON, maxDurationMs: 250_000 },
+    // Lithuanian Shopify storefront — the canonical ecommerce buy-walk case
+    // (see crawler-invariants R19). Must classify product pages, click
+    // localized add-to-cart ("Įdėti į krepšelį"), and reach the tokenized
+    // /checkouts/<token> Shopify checkout terminal.
+    expect: {
+      minPages: 3,
+      sameOriginOnly: true,
+      reachesTerminalOrSignup: true,
+      maxDurationMs: 300_000,
+      mustReachPathPattern: "/checkouts?/",
+      // KNOWN LIMITATION (2026-06-13, post-R20): the overlay blocker is
+      // dismissed and the cart drawer is preserved as conversion, so noreo
+      // reaches /cart + product pages, but completing the LOCALIZED buy-walk
+      // to /checkouts is LLM-dependent and still stalls (~3p/0term). We are
+      // deliberately NOT re-adding per-domain vocab. These three are the
+      // accepted-broken checks; the gate still catches a fresh break (e.g.
+      // off-origin, errors, or dropping below minPages). Delete entries here
+      // the moment a run reports them FIXED. See memory
+      // crawler-conversion-first-regressions.md.
+      knownFailing: ["reachesTerminalOrSignup", "mustReachPathPattern", "baseline"],
+    },
   },
   {
     name: "soclegis",

@@ -32,6 +32,20 @@ export interface AgentEscalationOptions {
   readonly failedActions: readonly string[];
   readonly onRound?: (event: RoundCompleteEvent) => void;
   readonly tier2Attempts?: readonly Tier2Attempt[];
+  /**
+   * Override the agent system prompt (used by specialized subagents — see
+   * `subagents/`). When omitted, the canonical crawler prompt (or its console
+   * override) is used, preserving generic Tier-3 behavior exactly.
+   */
+  readonly systemPrompt?: string;
+  /** Override the per-call task prompt. When omitted, the generic Tier-3 prompt is built. */
+  readonly taskPrompt?: string;
+  /** Override the agent-loop round budget. Defaults to AGENT_MAX_ROUNDS. */
+  readonly maxRounds?: number;
+  /** Override the hard per-call timeout (ms). Defaults to AGENT_TIMEOUT_MS. */
+  readonly timeoutMs?: number;
+  /** Label for log lines (e.g. a subagent id). Defaults to "agent". */
+  readonly label?: string;
 }
 
 /**
@@ -46,6 +60,9 @@ export async function escalateToAgent(
   options: AgentEscalationOptions,
 ): Promise<{ madeProgress: boolean }> {
   const { claude, page, store, session, logger, config, url, failedActions, tier2Attempts } = options;
+  const label = options.label ?? "Agent";
+  const maxRounds = options.maxRounds ?? AGENT_MAX_ROUNDS;
+  const timeoutMs = options.timeoutMs ?? AGENT_TIMEOUT_MS;
 
   const urlBefore = page.url();
   const pageCountBefore = session.getPages().length;
@@ -57,22 +74,29 @@ export async function escalateToAgent(
 
     const visitedUrls = session.getVisitedUrls().slice(-10);
 
-    const prompt = buildAgentPrompt(url, failedActions, visitedUrls, tier2Attempts);
+    const prompt =
+      options.taskPrompt ??
+      buildAgentPrompt(url, failedActions, visitedUrls, tier2Attempts);
+
+    // A subagent supplies its own specialized system prompt; otherwise use the
+    // console override (when colleagues have tuned crawler.system) or the
+    // canonical builder — generic Tier-3 behavior is unchanged.
+    const system =
+      options.systemPrompt ??
+      (hasOverride("crawler.system")
+        ? getPrompt("crawler.system")
+        : buildCrawlerSystemPrompt());
 
     await Promise.race([
       claude.complete(prompt, {
-        // Use the registry override when colleagues have tuned crawler.system,
-        // otherwise fall back to the canonical prompt builder result.
-        system: hasOverride("crawler.system")
-          ? getPrompt("crawler.system")
-          : buildCrawlerSystemPrompt(),
+        system,
         tools,
-        maxRounds: AGENT_MAX_ROUNDS,
+        maxRounds,
         maxTokens: 4096,
         onRound: options.onRound,
       }),
       new Promise<never>((_resolve, reject) => {
-        timeoutId = setTimeout(() => reject(new Error("Agent timeout")), AGENT_TIMEOUT_MS);
+        timeoutId = setTimeout(() => reject(new Error(`${label} timeout`)), timeoutMs);
       }),
     ]);
   } catch (err) {
@@ -80,7 +104,7 @@ export async function escalateToAgent(
     // have made progress before running out of rounds. Log the error
     // but fall through to the progress check below.
     const msg = err instanceof Error ? err.message : String(err);
-    logger.warning(`Agent escalation error: ${msg}`);
+    logger.warning(`${label} escalation error: ${msg}`);
   } finally {
     if (timeoutId !== null) clearTimeout(timeoutId);
   }
@@ -90,7 +114,7 @@ export async function escalateToAgent(
   const madeProgress = urlAfter !== urlBefore || pageCountAfter > pageCountBefore;
 
   logger.info(
-    `Agent escalation result: madeProgress=${madeProgress} (url: ${urlBefore} → ${urlAfter}, pages: ${pageCountBefore} → ${pageCountAfter})`,
+    `${label} escalation result: madeProgress=${madeProgress} (url: ${urlBefore} → ${urlAfter}, pages: ${pageCountBefore} → ${pageCountAfter})`,
   );
 
   return { madeProgress };

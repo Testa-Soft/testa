@@ -291,4 +291,45 @@ describe("CrawlSession", () => {
       expect(s.getStats().pagesRemaining).toBe(1);
     });
   });
+
+  describe("promoteLastPageToTerminal", () => {
+    it("back-patches the last page to terminal and bumps the count", () => {
+      const s = new CrawlSession();
+      s.addPage(makePageRecord(1, "https://a.com/payment", { pageType: "unknown" }));
+      expect(s.getStats().terminalsFound).toBe(0);
+
+      const ok = s.promoteLastPageToTerminal(
+        "https://a.com/payment",
+        "PSP payment surface: js.stripe.com",
+      );
+
+      expect(ok).toBe(true);
+      const last = s.getPages().at(-1)!;
+      expect(last.isTerminal).toBe(true);
+      expect(last.pageType).toBe("checkout");
+      expect(last.reasoning).toContain("stripe");
+      expect(s.getStats().terminalsFound).toBe(1);
+    });
+
+    it("does nothing when the last page URL doesn't match", () => {
+      const s = new CrawlSession();
+      s.addPage(makePageRecord(1, "https://a.com/quiz"));
+      expect(s.promoteLastPageToTerminal("https://a.com/payment", "x")).toBe(false);
+      expect(s.getPages().at(-1)!.isTerminal).toBe(false);
+      expect(s.getStats().terminalsFound).toBe(0);
+    });
+
+    it("is idempotent — a second promote doesn't double-count", () => {
+      const s = new CrawlSession();
+      s.addPage(makePageRecord(1, "https://a.com/payment"));
+      expect(s.promoteLastPageToTerminal("https://a.com/payment", "x")).toBe(true);
+      expect(s.promoteLastPageToTerminal("https://a.com/payment", "x")).toBe(false);
+      expect(s.getStats().terminalsFound).toBe(1);
+    });
+
+    it("returns false when there are no pages", () => {
+      const s = new CrawlSession();
+      expect(s.promoteLastPageToTerminal("https://a.com/payment", "x")).toBe(false);
+    });
+  });
 });
