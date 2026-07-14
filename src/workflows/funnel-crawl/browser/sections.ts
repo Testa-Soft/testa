@@ -46,11 +46,14 @@ export async function detectSections(page: Page): Promise<SectionInfo[]> {
 
     const buildSelector = (el: Element): string => {
       const htmlEl = el as HTMLElement;
-      if (htmlEl.id) {
-        if (/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(htmlEl.id)) {
-          return `#${htmlEl.id}`;
+      // getAttribute, not .id — a control named "id" clobbers the property and
+      // makes .replace throw (crashes on Shopify product pages). See page-utils.
+      const idAttr = htmlEl.getAttribute("id");
+      if (idAttr) {
+        if (/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(idAttr)) {
+          return `#${idAttr}`;
         }
-        return `[id="${htmlEl.id.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`;
+        return `[id="${idAttr.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`;
       }
 
       const dataTestId =

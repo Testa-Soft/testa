@@ -45,8 +45,10 @@ function defaultGetVisibleText(el: Element): string {
 
 function defaultBuildSelector(el: Element): string {
   const htmlEl = el as HTMLElement;
-  if (htmlEl.id) {
-    return `#${escapeCssIdent(htmlEl.id)}`;
+  // getAttribute, not .id — a control named "id" can clobber the property.
+  const idAttr = htmlEl.getAttribute("id");
+  if (idAttr) {
+    return `#${escapeCssIdent(idAttr)}`;
   }
   if (htmlEl.tagName === "A") {
     const href = htmlEl.getAttribute("href");

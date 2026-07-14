@@ -15,6 +15,13 @@ export interface PageSnapshotElement {
   readonly required: boolean;
   readonly selector: string;
   readonly aboveFold: boolean;
+  /**
+   * Page region the element lives in. Drives conversion-first branch
+   * prioritization: main-content CTAs are followed first, header/footer/nav
+   * only after the main path is exhausted. Optional for back-compat with
+   * hand-built test fixtures — consumers treat `undefined` as "main".
+   */
+  readonly region?: "header" | "footer" | "nav" | "main";
 }
 
 export interface PageSnapshotFormField {

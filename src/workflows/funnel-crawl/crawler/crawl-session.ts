@@ -196,6 +196,33 @@ export class CrawlSession {
   }
 
   /**
+   * Promote the most-recently captured page to a terminal, if it matches the
+   * given URL and isn't already terminal. Returns true when a promotion
+   * happened.
+   *
+   * Needed because payment surfaces (Stripe/Primer/PayPal SDKs) frequently load
+   * a fraction of a second AFTER the page is captured — the page is recorded as
+   * non-terminal, then the PSP network evidence (or the LLM judge) concludes it
+   * IS a terminal. This back-patches the record and bumps the terminal count so
+   * the manifest reflects reality. Immutable spread; keeps terminalCount in sync.
+   */
+  promoteLastPageToTerminal(url: string, reasoning: string): boolean {
+    const idx = this.collectedPages.length - 1;
+    const last = this.collectedPages[idx];
+    if (!last) return false;
+    if (last.url !== url) return false;
+    if (last.isTerminal) return false;
+    this.collectedPages[idx] = {
+      ...last,
+      isTerminal: true,
+      pageType: "checkout",
+      reasoning,
+    };
+    this.terminalCount += 1;
+    return true;
+  }
+
+  /**
    * Remove a previously captured page by its sequence number, freeing
    * one slot in the page budget. The content hash remains tracked in
    * `screenshotStatesPerUrl` so the same content won't be re-captured.

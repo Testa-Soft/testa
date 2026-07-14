@@ -12,15 +12,78 @@ export interface PlannedAction {
 
 // ─── CTA priority scoring ───
 
+/**
+ * Auth (login / signup / register) text. These are conversion dead-ends —
+ * signup forms gate on captcha/email-verification and login needs existing
+ * credentials — so they are deprioritized everywhere: ranked at the bottom
+ * of on-page CTA selection AND deferred to the bottom of the branch stack.
+ * They are NOT dropped (invariant #10): the signup/login state is still
+ * captured, just explored last, after the purchase path.
+ */
+const AUTH_TEXT_RE =
+  /\b(sign\s*up|signup|register|create\s*(an?\s*|your\s*)?account|log\s*in|login|sign\s*in)\b/i;
+
+/** Clear purchase-intent CTAs. Promoted to the main tier even when they
+ *  live in the header/footer (the "BUY NOW" exception). */
+const BUY_NOW_RE =
+  /\b(buy\s*now|purchase|check\s*?out|add\s*to\s*cart|complete\s*purchase|place\s*order)\b/i;
+
+/**
+ * Conversion-intent URL paths — a LANGUAGE-AGNOSTIC signal that a link leads
+ * toward purchase/checkout. Elevates a link to the primary tier regardless of
+ * its anchor text, so non-English storefronts (e.g. a Lithuanian Shopify whose
+ * "Apsipirkti dabar" / collection links score 0 on English CTA text) still get
+ * their commerce path followed instead of starving in the secondary pool.
+ * Note: signup/login paths are intentionally excluded — they stay deferred.
+ */
+const CONVERSION_URL_RE =
+  /\/(cart|checkout|basket|products?|collections?|shop|store|buy|order|subscribe|pricing|plans?)(\/|$|\?)/i;
+
+/** Extract the pathname from an absolute or root-relative href. */
+function hrefPathname(href: string): string {
+  try {
+    return new URL(href).pathname;
+  } catch {
+    return href.startsWith("/") ? (href.split(/[?#]/)[0] ?? "") : "";
+  }
+}
+
+// ─── Branch tier score bands (higher = explored first by the DFS stack) ───
+// ONLY main-content CTAs (and promoted header/footer CTAs) are "primary".
+// Every other navigational link — content links AND header/footer/nav —
+// collapses into a single low SECONDARY pool that is hard-capped and explored
+// sparingly (see MAX_SECONDARY_BRANCHES in the crawl loop). This is the
+// "as few new directions as possible" rule: follow the conversion CTA path,
+// don't spider every in-content link (SEO link-farms, footer nav, etc.).
+/** Forward CTA in main page content, or a promoted header/footer CTA. */
+const TIER_MAIN_CTA = 1000;
+/** Any other navigational link (content or chrome) — capped + sparse. */
+const TIER_SECONDARY = 100;
+/** Login/signup/register — deferred to near-last (capture-not-submit). */
+const TIER_AUTH = 10;
+/** Score used for auth text in on-page CTA selection (findBestCta). */
+const AUTH_CTA_SCORE = 3;
+
+/** Branch tier of a score, for crawl-loop budgeting. */
+export type BranchTier = "primary" | "secondary" | "auth";
+export function branchTier(score: number): BranchTier {
+  if (score >= TIER_MAIN_CTA) return "primary";
+  if (score <= TIER_AUTH) return "auth";
+  return "secondary";
+}
+
 const CTA_PRIORITY: ReadonlyArray<readonly [RegExp, number]> = [
   [/\b(buy\s*now|purchase|checkout)\b/i, 100],
-  [/\b(subscribe|sign\s*up|register|create\s*account)\b/i, 90],
+  [/\bsubscribe\b/i, 90],
   [/\b(start\s*quiz|take\s*the\s*quiz|begin|get\s*started)\b/i, 85],
   [/\b(get\s*my\s*(plan|results?)|see\s*(my\s*)?(results?|plan))\b/i, 78],
   [/\b(add\s*to\s*cart|shop\s*now)\b/i, 75],
   [/\b(continue|next|proceed)\b/i, 60],
   [/\b(try\s*(it\s*)?free|free\s*trial|start\s*free)\b/i, 70],
   [/\b(learn\s*more|see\s*more|read\s*more)\b/i, 20],
+  // Auth CTAs rank below every genuine conversion CTA — only chosen when
+  // nothing else forward exists. Must stay LAST (scoreCta returns first match).
+  [AUTH_TEXT_RE, AUTH_CTA_SCORE],
 ];
 
 const CONTINUE_NEXT_RE = /^(continue|next|proceed|go|submit)$/i;
@@ -29,7 +92,7 @@ const DISMISS_RE = /^(continue|got\s*it|ok|i\s*understand|dismiss|close|next)$/i
 // ─── Negative-filter link scoring ───
 
 const EXCLUDE_LINK_TEXT_RE =
-  /\b(login|log\s*in|sign\s*in|faq|help|blog|terms|privacy|careers|sitemap|contact\s*us|cookie|imprint|about\s*us)\b/i;
+  /\b(faq|help|blog|terms|privacy|careers|sitemap|contact\s*us|cookie|imprint|about\s*us)\b/i;
 
 const EXCLUDE_HREF_RE =
   /facebook\.com|twitter\.com|x\.com|instagram\.com|linkedin\.com|youtube\.com|tiktok\.com|mailto:|tel:/i;
@@ -47,25 +110,65 @@ export function scoreCta(text: string): number {
   return 0;
 }
 
+export interface BranchCandidate {
+  readonly text: string;
+  readonly href: string | null;
+  /** Page region the element lives in. Undefined is treated as "main". */
+  readonly region?: "header" | "footer" | "nav" | "main";
+  /** True when this same text appears as a CTA in the main content —
+   *  promotes a header/footer CTA into the main tier. */
+  readonly repeatedInMain?: boolean;
+}
+
 /**
- * Score a link for branch discovery using negative filtering.
- * Excludes known noise (blog, FAQ, social, language selectors).
- * Everything that survives gets a baseline score of 10.
- * If the link text also matches a CTA pattern, uses the higher CTA score.
- * Returns 0 for excluded links.
+ * Conversion-first, region-aware branch score. Higher = explored first by
+ * the depth-first stack. Tiers:
+ *
+ *   main-content CTA (or promoted header CTA)  →  TIER_MAIN_CTA + ctaScore
+ *   other main-content navigation link          →  TIER_MAIN_OTHER
+ *   header/footer/nav link                       →  TIER_SECONDARY
+ *   login/signup/register                        →  TIER_AUTH (deferred)
+ *   noise (blog/FAQ/social/lang) / non-direction →  0 (never followed)
+ *
+ * Header/footer CTAs are lifted into the main tier ONLY when they are a clear
+ * BUY-NOW CTA or repeat a main-content CTA. A clickable that is neither a link
+ * (no href) nor a recognized CTA is NOT a navigational direction (e.g. an
+ * accordion/carousel toggle) and scores 0 — keeping the crawl from branching
+ * on every in-page widget.
  */
-export function scoreLink(text: string, href: string | null): number {
-  const trimmed = text.trim();
-  if (!trimmed) return 0;
+export function scoreBranch(input: BranchCandidate): number {
+  const t = input.text.trim();
+  if (!t) return 0;
+  if (input.href && EXCLUDE_HREF_RE.test(input.href)) return 0;
+  if (LANGUAGE_SELECTOR_RE.test(t)) return 0;
+
+  // Auth deferred to near-last regardless of region (we capture, never submit).
+  if (AUTH_TEXT_RE.test(t)) return TIER_AUTH;
 
   // Negative filters — exclude noise
-  if (EXCLUDE_LINK_TEXT_RE.test(trimmed)) return 0;
-  if (href && EXCLUDE_HREF_RE.test(href)) return 0;
-  if (LANGUAGE_SELECTOR_RE.test(trimmed)) return 0;
+  if (EXCLUDE_LINK_TEXT_RE.test(t)) return 0;
 
-  // Baseline score for everything that passes filters
-  const ctaScore = scoreCta(trimmed);
-  return Math.max(10, ctaScore);
+  // Language-agnostic conversion-intent URL → primary tier (handles non-English
+  // storefronts whose CTA text isn't recognized). Checked before text scoring.
+  if (input.href && CONVERSION_URL_RE.test(hrefPathname(input.href))) {
+    return TIER_MAIN_CTA;
+  }
+
+  const cta = scoreCta(t); // 0..100
+  const hasHref = Boolean(input.href);
+
+  // Not a navigational direction: no link target AND not a recognized CTA.
+  if (!hasHref && cta === 0) return 0;
+
+  const inMain = input.region === undefined || input.region === "main";
+  const promoted = BUY_NOW_RE.test(t) || (input.repeatedInMain ?? false);
+
+  // PRIMARY only when it's an actual CTA in main content (or a promoted
+  // header/footer CTA). Non-CTA links — even in main content — are secondary.
+  if (cta > 0 && (inMain || promoted)) {
+    return TIER_MAIN_CTA + cta;
+  }
+  return TIER_SECONDARY;
 }
 
 /**
