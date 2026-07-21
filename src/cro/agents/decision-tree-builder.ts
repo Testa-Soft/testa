@@ -115,6 +115,7 @@ export class DecisionTreeBuilder {
 
     const structure = await generateWithClaude(this.anthropic, {
       model: this.model,
+      geminiModel: MODELS.geminiRoadmap,
       system: getPrompt(ROADMAP_PROMPT_NAME),
       prompt: buildTreeStructurePrompt(promptInputs),
       imageParts: screenshots,
@@ -165,6 +166,7 @@ export class DecisionTreeBuilder {
           // demands. ~10× the per-call cost vs Haiku, but only N nodes
           // worth of calls per audit.
           model: MODELS.claudeSonnet,
+          geminiModel: MODELS.geminiRoadmap,
           system: getPrompt(ROADMAP_PROMPT_NAME),
           prompt: buildNodeBranchesPrompt(
             { name: node.name, hypothesis: node.hypothesis, rationale: node.rationale },
@@ -322,6 +324,7 @@ export class DecisionTreeBuilder {
 
             const branches = await generateWithClaude(this.anthropic, {
               model: MODELS.claudeSonnet,
+              geminiModel: MODELS.geminiRoadmap,
               system: getPrompt(ROADMAP_PROMPT_NAME),
               prompt: retryPrompt,
               imageParts: screenshots,

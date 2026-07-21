@@ -8,6 +8,10 @@ const ENV_VARS = [
   "GEMINI_VERTEX_API_KEY",
   "GEMINI_API_KEY_NEW",
   "GEMINI_API_KEY",
+  "GOOGLE_VERTEX_PROJECT",
+  "GOOGLE_VERTEX_LOCATION",
+  "GOOGLE_APPLICATION_CREDENTIALS",
+  "GOOGLE_VERTEX_SA_JSON",
 ] as const;
 
 describe("createGeminiClient — dual-mode factory", () => {
@@ -63,7 +67,20 @@ describe("createGeminiClient — dual-mode factory", () => {
   it("throws in vertex mode without a vertex key", () => {
     process.env["GEMINI_API_KEY_NEW"] = "AIzaSy-direct-only";
     expect(() => createGeminiClient({ mode: "vertex" })).toThrow(
-      /required for Vertex mode/i,
+      /required for Vertex Express mode/i,
+    );
+  });
+
+  it("selects vertex-sa mode when GOOGLE_VERTEX_PROJECT is set", () => {
+    process.env["GOOGLE_VERTEX_PROJECT"] = "gen-lang-client-0809147493";
+    process.env["GOOGLE_VERTEX_LOCATION"] = "us-central1";
+    const client = createGeminiClient();
+    expect(client.vertexai).toBe(true);
+  });
+
+  it("throws in vertex-sa mode without a project", () => {
+    expect(() => createGeminiClient({ mode: "vertex-sa" })).toThrow(
+      /GOOGLE_VERTEX_PROJECT required/i,
     );
   });
 

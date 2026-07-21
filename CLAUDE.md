@@ -521,6 +521,44 @@ GITHUB_WEBHOOK_SECRET=               # For GitHub webhook signature verification
 SLACK_SIGNING_SECRET=                # For Slack webhook signature verification
 ```
 
+## CRO LLM Provider & Models
+
+All CRO model IDs live in `src/config.ts` (`MODELS` / `FALLBACK`), never
+hardcoded at call sites. Two provider paths:
+
+- **Default — Claude.** The CRO analytical pipeline (idea-gen, roadmap,
+  analysis/iterate/outcome) runs on Claude Haiku/Sonnet via Bedrock.
+- **`CRO_PROVIDER=gemini`** — short-circuits `generateWithClaude`
+  (`src/cro/shared/claude-cro.ts`) to Gemini-via-Vertex for *every* CRO
+  analytical call. Same prompts, schemas, and image payloads — just a
+  different model behind the contract. Set the Fly secret to flip it in
+  prod. `CRO_LLM_PROVIDER` is an accepted alias (set ONE).
+
+**Gemini models** (only consumed when `CRO_PROVIDER=gemini`):
+
+| Knob | Default | Used for |
+|------|---------|----------|
+| `MODEL_GEMINI_IDEAGEN` | `gemini-3.5-flash` | idea generation (synthesis) |
+| `MODEL_GEMINI_ROADMAP` | `gemini-3.5-flash` | roadmap pipeline |
+| `MODEL_GEMINI_FALLBACK` | `gemini-3.5-flash` | analysis/iterate/outcome + cross-provider fallback |
+| `MODEL_GEMINI_BACKUP` | `gemini-3-flash-preview` | auto-retry when the primary model call fails |
+
+`generateWithGeminiVertex` tries the primary model, then retries the whole
+call once on `MODEL_GEMINI_BACKUP` if it fails outright.
+
+**Gemini auth modes** (`src/cro/shared/gemini.ts`, precedence top-down):
+
+1. **`vertex-sa`** — full Vertex AI (service account / ADC). The ONLY mode
+   that reaches the complete Model Garden (e.g. `gemini-3.1-pro`) and lets
+   you pin a region. Selected when `GOOGLE_VERTEX_PROJECT` is set; auth via
+   `GOOGLE_APPLICATION_CREDENTIALS` (key file) or `GOOGLE_VERTEX_SA_JSON`
+   (base64 secret decoded to a temp file at boot, for Fly). SA keys live in
+   `secrets/` (gitignored + dockerignored).
+2. **`vertex`** — Vertex AI Express Mode via `GEMINI_VERTEX_API_KEY`
+   (`AQ.…`). Curated model catalog, no region control. `gemini-3.5-flash`
+   is available here; `gemini-3.1-flash`/`*-pro` are NOT (need `vertex-sa`).
+3. **`direct`** — public Gemini API via `GEMINI_API_KEY_NEW`.
+
 ## Testing
 
 Tests live in `tests/` mirroring the `src/` structure. Run with:

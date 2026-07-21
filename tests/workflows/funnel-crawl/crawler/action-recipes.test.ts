@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   getRecipe,
   scoreCta,
+  scoreBranch,
   findBestCta,
 } from "../../../../src/workflows/funnel-crawl/crawler/action-recipes.js";
 import type { PageClassification } from "../../../../src/workflows/funnel-crawl/crawler/page-classifier.js";
@@ -53,6 +54,82 @@ describe("scoreCta", () => {
 
   it("returns 0 for unknown text", () => {
     expect(scoreCta("Random button text")).toBe(0);
+  });
+
+  it("ranks auth CTAs (sign up / register) below every conversion CTA", () => {
+    const auth = scoreCta("Sign up");
+    expect(auth).toBeGreaterThan(0); // still selectable as a last resort
+    expect(auth).toBeLessThan(scoreCta("Continue"));
+    expect(auth).toBeLessThan(scoreCta("Learn more"));
+    expect(scoreCta("Create account")).toBe(auth);
+    expect(scoreCta("Register")).toBe(auth);
+  });
+});
+
+describe("scoreBranch", () => {
+  it("ranks main-content CTA above all other links above auth", () => {
+    const mainCta = scoreBranch({ text: "Get started", href: "/start", region: "main" });
+    const mainLink = scoreBranch({ text: "Our pricing", href: "/pricing", region: "main" });
+    const chromeLink = scoreBranch({ text: "Our pricing", href: "/pricing", region: "footer" });
+    const auth = scoreBranch({ text: "Sign up", href: "/signup", region: "main" });
+
+    expect(mainCta).toBeGreaterThan(mainLink);
+    // Only CTAs are primary — a non-CTA main link is the same low tier as chrome.
+    expect(mainLink).toBe(chromeLink);
+    expect(mainLink).toBeGreaterThan(auth);
+    expect(auth).toBeGreaterThan(0); // deferred, not dropped
+  });
+
+  it("defers login/signup regardless of region", () => {
+    const a = scoreBranch({ text: "Log in", href: "/login", region: "main" });
+    const b = scoreBranch({ text: "Sign up", href: "/signup", region: "header" });
+    expect(a).toBe(b); // both land in the auth tier
+    expect(a).toBeLessThan(
+      scoreBranch({ text: "Features", href: "/features", region: "footer" }),
+    );
+  });
+
+  it("promotes a header BUY-NOW CTA into the main tier", () => {
+    const headerBuy = scoreBranch({ text: "Buy now", href: "/buy", region: "header" });
+    const mainOther = scoreBranch({ text: "About", href: "/about", region: "main" });
+    expect(headerBuy).toBeGreaterThan(mainOther);
+  });
+
+  it("promotes a header CTA that repeats a main-content CTA", () => {
+    const repeated = scoreBranch({
+      text: "Start quiz",
+      href: "/quiz",
+      region: "header",
+      repeatedInMain: true,
+    });
+    const notRepeated = scoreBranch({
+      text: "Start quiz",
+      href: "/quiz",
+      region: "header",
+      repeatedInMain: false,
+    });
+    expect(repeated).toBeGreaterThan(notRepeated);
+  });
+
+  it("does NOT treat a non-CTA main button (accordion/toggle) as a branch", () => {
+    expect(scoreBranch({ text: "How does it work?", href: null, region: "main" })).toBe(0);
+  });
+
+  it("elevates conversion-intent URLs to primary regardless of anchor-text language", () => {
+    // Lithuanian Shopify CTA text scores 0 on English patterns, but the URL wins.
+    const ltCart = scoreBranch({ text: "Į krepšelį", href: "https://noreo.lt/cart", region: "footer" });
+    const ltCollection = scoreBranch({ text: "ŠILKO UŽVALKALAI", href: "/collections/silk", region: "main" });
+    const plainNav = scoreBranch({ text: "Apie mus", href: "/about", region: "main" });
+    expect(ltCart).toBeGreaterThan(plainNav);
+    expect(ltCollection).toBeGreaterThan(plainNav);
+    // /checkout, /products etc. also qualify
+    expect(scoreBranch({ text: "x", href: "/checkout" })).toBeGreaterThan(plainNav);
+    expect(scoreBranch({ text: "x", href: "/products/silk-pillowcase" })).toBeGreaterThan(plainNav);
+  });
+
+  it("excludes social/noise links entirely", () => {
+    expect(scoreBranch({ text: "Facebook", href: "https://facebook.com/acme" })).toBe(0);
+    expect(scoreBranch({ text: "FAQ", href: "/faq", region: "footer" })).toBe(0);
   });
 });
 

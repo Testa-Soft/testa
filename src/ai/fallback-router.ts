@@ -22,7 +22,7 @@ import {
 } from "../cro/shared/call-with-retry.js";
 import { withLlmCall } from "../observability/llm-instrument.js";
 import { tryParseAndValidate } from "../cro/shared/claude-cro.js";
-import { FALLBACK } from "../config.js";
+import { FALLBACK, MODELS } from "../config.js";
 import type { ImagePart } from "../cro/shared/types.js";
 
 const FALLBACK_TIMEOUT_MS = 5 * 60 * 1000;
@@ -42,6 +42,18 @@ export interface GenerateWithGeminiOptions<T> {
   readonly schema: z.ZodType<T>;
   readonly schemaHint?: string;
   readonly normalize?: (parsed: Record<string, unknown>) => Record<string, unknown>;
+  /**
+   * Per-call Gemini model override. Lets the provider-override path pin
+   * different models per CRO step (idea-gen vs roadmap) instead of one
+   * global model. Falls back to `FALLBACK.geminiModel` when unset.
+   */
+  readonly model?: string;
+  /**
+   * Backup model retried when the primary call fails outright. Defaults to
+   * `MODELS.geminiBackup`. Set to the same value as `model` (or empty) to
+   * disable the backup retry for a call.
+   */
+  readonly fallbackModel?: string;
 }
 
 export function isFallbackEnabled(): boolean {
@@ -91,8 +103,31 @@ export function shouldFallbackForError(err: unknown): boolean {
 export async function generateWithGeminiVertex<T>(
   opts: GenerateWithGeminiOptions<T>,
 ): Promise<T> {
+  const primaryModel = opts.model ?? FALLBACK.geminiModel;
+  const backupModel = opts.fallbackModel ?? MODELS.geminiBackup;
+
+  try {
+    return await generateGeminiOnce(opts, primaryModel);
+  } catch (err) {
+    // Backup-model retry: when the primary model fails outright (throttled,
+    // overloaded after retries, unavailable, or a persistent schema/repair
+    // failure), re-run the whole call once on a known-good backup model.
+    // Skipped when no distinct backup is configured.
+    if (!backupModel || backupModel === primaryModel) throw err;
+    console.warn(
+      `[gemini-vertex] primary model "${primaryModel}" failed (${
+        err instanceof Error ? err.message : String(err)
+      }) — retrying once on backup model "${backupModel}"`,
+    );
+    return await generateGeminiOnce(opts, backupModel);
+  }
+}
+
+async function generateGeminiOnce<T>(
+  opts: GenerateWithGeminiOptions<T>,
+  model: string,
+): Promise<T> {
   const client = createGeminiClient();
-  const model = FALLBACK.geminiModel;
 
   const imageInlineParts = opts.imageParts.map((p) => ({
     inlineData: {

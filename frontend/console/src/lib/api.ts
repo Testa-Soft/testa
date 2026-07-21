@@ -263,6 +263,16 @@ export const api = {
       body: JSON.stringify(input),
     }),
 
+  /**
+   * Re-analyse an existing audit using its already-captured screenshots.
+   * Skips the browser crawl (~5–10 min saved). Returns a new auditId.
+   */
+  regenerateAudit: (auditId: string) =>
+    request<{ auditId: string; status: string }>(
+      `/api/audit/${auditId}/regenerate`,
+      { method: "POST" },
+    ),
+
   listPrompts: () => request<{ prompts: PromptInfo[] }>("/api/console/prompts"),
   getPrompt: (name: string) =>
     request<PromptInfo>(`/api/console/prompts/${encodeURIComponent(name)}`),

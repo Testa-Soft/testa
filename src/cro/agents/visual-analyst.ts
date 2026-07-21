@@ -172,6 +172,11 @@ export class VisualAnalyst {
         ? `TILES: This page is too tall to fit in a single image. The ${tileCount} images above are top-to-bottom slices of one continuous page (each consecutive tile shares ~200 px of overlap with the previous one). Treat them as ONE page, not ${tileCount} separate pages.\n\n`
         : "";
 
+    // For interactive page types, inject a specific reminder about intentional
+    // disabled states. The screenshot is captured before any user input, so
+    // primary CTAs will appear greyed/inactive by design on these page types.
+    const interactionNote = this.buildInteractionNote(page.pageType);
+
     return `${tileHeader}Analyze this page screenshot for CRO issues and opportunities.
 
 PAGE INFO:
@@ -179,9 +184,27 @@ PAGE INFO:
 - Title: "${page.title}"
 - Page type: ${page.pageType}
 - Position in funnel: page ${page.seq}
-
+${interactionNote}
 ${memoryContext}
 
 Analyze the screenshot and respond with structured JSON. Be specific about what you see — reference exact UI elements, text, and layout issues. Include a one-sentence summary of this page for use as context when analyzing the next page.`;
+  }
+
+  /**
+   * Returns a page-type-specific interaction state note when the page type
+   * commonly has intentional disabled/greyed CTAs in the initial screenshot.
+   * Empty string for page types where this isn't a concern.
+   */
+  private buildInteractionNote(pageType: string): string {
+    switch (pageType) {
+      case "quiz":
+        return "\nINTERACTION NOTE: This is a quiz page. The screenshot is captured before the user has made a selection. Primary CTAs (\"Next\", \"Continue\") are intentionally greyed/disabled in this pre-selection state — this is correct UX, not a conversion barrier. Only flag the CTA if it appears to be permanently inaccessible regardless of selection state.\n";
+      case "form":
+        return "\nINTERACTION NOTE: This is a form page. Submit / primary action buttons are intentionally inactive until required fields are filled. A greyed submit button in an empty form state is expected design — not a defect.\n";
+      case "checkout":
+        return "\nINTERACTION NOTE: This is a checkout page. \"Pay now\" / \"Complete order\" buttons may appear disabled until billing fields are completed — this is intentional. Do not flag as a low-contrast or accessibility issue.\n";
+      default:
+        return "";
+    }
   }
 }

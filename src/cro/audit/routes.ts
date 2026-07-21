@@ -113,6 +113,63 @@ export function createAuditRoutes(
   });
 
   /**
+   * POST /api/audit/:id/regenerate — Re-analyse with the same screenshots.
+   *
+   * Starts a new audit job with `skipCrawl: true`, reusing the original
+   * crawl's runId so the orchestrator loads screenshots from disk instead
+   * of launching a browser. Returns the new auditId immediately (202).
+   */
+  app.post("/api/audit/:id/regenerate", async (c) => {
+    const id = c.req.param("id");
+
+    const job = await jobRepo.getById(db, id);
+    if (!job) return c.json({ error: "Audit not found" }, 404);
+
+    const meta = job.metadata ? JSON.parse(job.metadata) : {};
+    const originalRunId: string | undefined = meta.runId;
+    if (!originalRunId) {
+      return c.json(
+        { error: "Original crawl runId not found — cannot re-analyse" },
+        400,
+      );
+    }
+
+    const newRequest: AuditRequest = {
+      startUrl: meta.startUrl ?? "",
+      runId: originalRunId,
+      skipCrawl: true,
+      name: meta.name,
+      objective: meta.objective,
+      trafficVolume: meta.trafficVolume,
+      monthlyTransactions: meta.monthlyTransactions,
+      conversionRate: meta.conversionRate,
+      testEmail: meta.testEmail,
+      viewportWidth: meta.viewportWidth,
+      viewportHeight: meta.viewportHeight,
+      // Inherit webhook wiring from the original audit so downstream consumers
+      // (crobot) receive the re-analysis results just like a fresh audit.
+      // Without these, the re-run would complete silently and only the polling
+      // console would ever see the new analysisId.
+      webhookUrl: meta.webhookUrl,
+      webhookSecret: meta.webhookSecret,
+      screenshotsWebhookUrl: meta.screenshotsWebhookUrl,
+      // Inherit autoRoadmap from the original audit — if it ran with
+      // auto-roadmap, the re-analysis should too.
+      autoRoadmap: meta.autoRoadmap ?? false,
+    };
+
+    const newAuditId = generateId();
+
+    await jobRepo.create(db, newAuditId, "audit", newRequest);
+    await jobRepo.updateStatus(db, newAuditId, "running", "Starting re-analysis");
+    await jobRepo.heartbeat(db, newAuditId);
+
+    startAudit(orchestrator, db, appUrl, newAuditId, newRequest);
+
+    return c.json({ auditId: newAuditId, status: "started" }, 202);
+  });
+
+  /**
    * GET /api/audit/:id — Poll audit status.
    *
    * Returns current status: pending, running, complete, or failed.

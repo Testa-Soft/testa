@@ -174,6 +174,11 @@ export const RawPageRecordSchema = z.object({
   fullPageScreenshot: z.string(),
   fullPageScreenshotAbsolutePath: z.string(),
   fullPageSizeBytes: z.number().int(),
+  /** Post-interaction screenshot path (relative). Present when the crawler
+   * captured the page after a user selection activated a previously-greyed CTA. */
+  activeStateScreenshot: z.string().optional(),
+  /** Absolute path of the post-interaction screenshot for direct file access. */
+  activeStateScreenshotAbsolutePath: z.string().optional(),
   sections: z.array(RawSectionRecordSchema),
   actions: z.array(ActionRecordSchema),
   capturedAt: z.string(),

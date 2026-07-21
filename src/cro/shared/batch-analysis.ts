@@ -228,6 +228,7 @@ async function synthesizeTestIdeas(
 
   const result = await generateWithClaude(client, {
     model: MODELS.claudeHaiku,
+    geminiModel: MODELS.geminiIdeaGen,
     system: getPrompt("synthesis.system"),
     prompt,
     imageParts: [], // text-only — no images needed

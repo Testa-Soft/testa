@@ -232,6 +232,13 @@ export function selectScreenshotPaths(
     if (page.fullPageScreenshotAbsolutePath) {
       fullPagePaths.push(page.fullPageScreenshotAbsolutePath);
     }
+    // Include the post-interaction active-state screenshot immediately after
+    // the pre-selection full-page screenshot for the same page. The analysis
+    // system prompt explains that consecutive pairs represent the same page
+    // in two states: CTA greyed (awaiting input) then CTA active (after selection).
+    if (page.activeStateScreenshotAbsolutePath) {
+      fullPagePaths.push(page.activeStateScreenshotAbsolutePath);
+    }
     const ranked = (page.sections ?? [])
       .map((s) => ({
         path: s.screenshotAbsolutePath,

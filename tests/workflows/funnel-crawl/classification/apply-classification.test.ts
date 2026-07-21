@@ -336,14 +336,29 @@ describe("applyClassification — indexEntries", () => {
 });
 
 describe("applyClassification — edge cases", () => {
-  it("handles a page with zero sections", () => {
+  it("emits a synthetic full-page index entry when no sections are detected", () => {
     const allocator = new SemanticSlugAllocator();
     const page = makePage({ sections: [] });
 
     const result = applyClassification(page, null, allocator);
+    // The page record itself stays section-less — no DOM sections were found.
     expect(result.page.sections).toEqual([]);
-    expect(result.indexEntries).toEqual([]);
+    // ...but a synthetic full-page entry is added to the index so the page is
+    // still addressable by the section matcher / variation generator.
+    expect(result.indexEntries).toHaveLength(1);
+    const synthetic = result.indexEntries[0]!;
+    expect(synthetic.sectionRole).toBe("content");
+    expect(synthetic.classifiedBy).toBe("fallback");
+    // Uses the full-page screenshot as its image, with zero bounds.
+    expect(synthetic.screenshotPath).toBe(page.fullPageScreenshot);
+    expect(synthetic.screenshotAbsolutePath).toBe(
+      page.fullPageScreenshotAbsolutePath,
+    );
+    expect(synthetic.sizeBytes).toBe(page.fullPageSizeBytes);
+    expect(synthetic.bounds).toEqual({ x: 0, y: 0, width: 0, height: 0 });
     expect(result.page.classifiedBy).toBe("fallback");
+    // The synthetic entry is NOT counted as a fallback section — it never
+    // lands in page.sections, so the per-section fallback tally stays 0.
     expect(result.fallbackSectionCount).toBe(0);
   });
 
