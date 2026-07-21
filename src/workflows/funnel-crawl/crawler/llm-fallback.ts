@@ -4,6 +4,7 @@ import type { ClaudeClient, RoundCompleteEvent } from "../../../ai/claude-client
 import type { PageSnapshot } from "../types.js";
 import type { PlannedAction } from "./action-recipes.js";
 import type { CrawlerLogger } from "../types.js";
+import type { Mode } from "../mode/types.js";
 import { getTestEmail } from "./field-matcher.js";
 
 // ─── In-memory LLM analysis cache ───
@@ -74,6 +75,14 @@ Action kinds (ordered by preference):
    - CTA buttons: Continue, Next, Get Started, Buy Now, Add to Cart, Subscribe
    - When a page needs BOTH selecting an option AND clicking Continue/Next, return BOTH as separate click actions (option first, then button).
 
+**TWO-CLICK RULE for quiz/survey/onboarding pages (CRITICAL):**
+If the page shows option buttons (radio-styled, checkbox-styled, or plain buttons) AND a "Next"/"Continue"/"Submit" button is visible anywhere on the page, you MUST return TWO actions in this order:
+  (1) click the selected option
+  (2) click the Next/Continue/Submit button
+Even if the page LOOKS like it should auto-advance after selection, IT USUALLY DOES NOT. Returning only the option click typically wastes the iteration. Always pair them.
+
+If no Next/Continue/Submit button is visible, then ONE click on the option is correct (single-select with auto-advance).
+
 NEVER use "branch" or "advance" — only "click" and "fill".
 
 Fill data:
@@ -93,6 +102,7 @@ RULES:
 6. Terminal (isTerminal=true): order confirmation, thank-you, actual payment forms with card fields, dedicated registration/login pages.
    Do NOT fill or submit registration or login forms.
    Pages with "Buy Now"/"Subscribe"/"Add to Cart" are NOT terminal — click them.
+   **NEVER mark a landing/start page as terminal just because previous clicks failed.** A page that has the funnel-entry CTA (Male/Female, Start quiz, Get started, etc.) is the BEGINNING of the funnel. If your clicks didn't visibly advance the page, try a DIFFERENT selector or selector strategy — DO NOT give up by returning isTerminal=true.
 7. If nothing meaningful to click and page shows final content → isTerminal=true, empty actions.
 8. Return at most 5 actions.
 9. IMPORTANT: If there is a text input field, you MUST fill it before clicking Continue/Submit.
@@ -152,12 +162,80 @@ ${RESPONSE_FORMAT}`;
 }
 
 /**
- * Select the appropriate system prompt based on page classification.
+ * Ecommerce-mode prompt (Phase 3F). Focused exclusively on the
+ * shop walk: home → product → ADD TO CART → cart → CHECKOUT. The
+ * narrow scope cuts the "what should I do" noise the old single
+ * prompt forced on every site type.
+ */
+function buildEcommercePrompt(): string {
+  return `You analyze pages on an ECOMMERCE STORE (Shopify, Magento, WooCommerce, custom platforms). Your ONE GOAL is to walk the buy flow: product → ADD TO CART → cart → CHECKOUT.
+
+ACTION PRIORITY (do these in order — pick the highest-priority visible action):
+1. Click "Checkout" / "Atsiskaityti" / "Proceed to checkout" / "Pasar por caja" / "Zur Kasse" — terminates the buy walk at the payment page.
+2. Click "Add to cart" / "Pirkti" / "Į krepšelį" / "Add to bag" / "In den Warenkorb" — REQUIRED before checkout button appears on the cart.
+3. Click a product link or product card — leads to a product detail page where you can add to cart.
+4. Click a cart icon / "Cart" / "Krepšelis" link — opens the cart so checkout becomes reachable.
+5. Click a category / collection link — leads to a product listing.
+
+PRODUCT VARIANTS: If a product detail page has size/color/quantity pickers, fill them FIRST (use fillType "click" for radio-styled buttons), THEN click Add to Cart. Many sites disable Add-to-Cart until a variant is selected.
+
+**TWO-ACTION RULE for product pages:** When a product page shows variant pickers (size/color/quantity) AND an Add-to-Cart button, you MUST return BOTH actions in this order:
+  (1) fill the variant (use fillType "click" for radio-styled tiles)
+  (2) click Add to Cart
+Returning only the Add-to-Cart click typically fails because the variant is unselected. Returning only the variant fill leaves the cart empty.
+
+VALID FILL DATA (only for product config — NEVER for payment):
+- Size: pick the first available option
+- Color: pick the first option
+- Quantity: 1
+- Email (only if signup is gating the buy path): "${getTestEmail()}"
+
+IGNORE entirely (do NOT click):
+- Newsletter signups, social media, blog posts, FAQ
+- "Wishlist", "Compare", "Save for later"
+- Login OR register links (we do not authenticate to reach checkout — see auth-gated rule below)
+- Footer noise, language selectors, currency selectors
+- "Just a moment..." Cloudflare/bot challenge pages → return EMPTY actions, isTerminal=false, pageType="loading"
+
+AUTH-GATED CHECKOUT: Many storefronts require login/registration to complete checkout. When the cart page or checkout-flow page shows "Please login to continue" / "Login or register to checkout" / "Prisijungti arba registruotis" → the cart IS the practical terminal for our purposes. Mark isTerminal=true with empty actions, capture this page, and stop the buy walk. Do NOT attempt to register or login.
+
+TERMINAL (isTerminal=true):
+- Payment form is visible (credit card / CVV / billing fields, Stripe iframe)
+- Order confirmation page
+- After-checkout summary
+
+NEVER:
+- Fill payment fields
+- Click "Pay" / "Place order" / "Complete payment"
+- Follow off-origin redirects to PayPal/Stripe/Apple Pay UNLESS already on that domain by URL
+
+Use exact CSS selectors from the snapshot. NEVER invent selectors. Return at most 5 actions.
+
+${RESPONSE_FORMAT}`;
+}
+
+/**
+ * Select the appropriate system prompt for the Tier-2 LLM call.
+ *
+ * Selection rules:
+ *   1. pageType === "checkout" → always use the checkout prompt
+ *      (regardless of mode — every site's checkout is a payment page).
+ *   2. Otherwise mode dictates: ecommerce → ecommerce prompt,
+ *      landing → landing prompt, funnel → funnel prompt.
+ *   3. If mode is unknown (older callers), fall back to the original
+ *      pageType-based selection so existing behavior is preserved.
+ *
  * Exported for testing.
  */
-export function selectPrompt(
-  pageType?: string,
-): string {
+export function selectPrompt(pageType?: string, mode?: Mode): string {
+  // Checkout pages always get the checkout prompt — universal contract.
+  if (pageType === "checkout") return buildCheckoutPrompt();
+
+  if (mode === "ecommerce") return buildEcommercePrompt();
+  if (mode === "landing") return buildLandingPrompt();
+  if (mode === "funnel") return buildFunnelPrompt();
+
+  // Legacy fallback: pageType-based selection (when mode was not passed).
   switch (pageType) {
     case "quiz":
     case "form":
@@ -165,11 +243,9 @@ export function selectPrompt(
       return buildFunnelPrompt();
     case "landing":
       return buildLandingPrompt();
-    case "checkout":
     case "pricing":
       return buildCheckoutPrompt();
     default:
-      // Unknown or missing — default to funnel (advance-first, safest)
       return buildFunnelPrompt();
   }
 }
@@ -195,6 +271,7 @@ export async function askLlm(
   actionContext?: string,
   onRound?: (event: RoundCompleteEvent) => void,
   pageType?: string,
+  mode?: Mode,
 ): Promise<{ actions: readonly PlannedAction[]; isTerminal: boolean; pageType: string; reasoning: string }> {
   // Check cache (skip when re-consulting with context)
   if (!actionContext) {
@@ -255,7 +332,7 @@ ${JSON.stringify(compactSnapshot, null, 2)}`;
       prompt,
       LlmFallbackResponseSchema,
       {
-        system: selectPrompt(pageType),
+        system: selectPrompt(pageType, mode),
         maxTokens: 1024,
         maxRounds: 1,
         onRound,

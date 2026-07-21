@@ -1,6 +1,8 @@
 import type { PageSnapshot } from "../types.js";
 import type { PageClassification } from "./page-classifier.js";
 import { matchField, getTestEmail } from "./field-matcher.js";
+import { getPolicyForMode } from "../mode/policy.js";
+import type { Mode } from "../mode/types.js";
 
 export interface PlannedAction {
   readonly type: "click" | "fill";
@@ -27,9 +29,9 @@ const CONTINUE_NEXT_RE = /^(continue|next|proceed|go|submit)$/i;
 const DISMISS_RE = /^(continue|got\s*it|ok|i\s*understand|dismiss|close|next)$/i;
 
 // ─── Negative-filter link scoring ───
-
-const EXCLUDE_LINK_TEXT_RE =
-  /\b(login|log\s*in|sign\s*in|faq|help|blog|terms|privacy|careers|sitemap|contact\s*us|cookie|imprint|about\s*us)\b/i;
+// Mode-specific text exclusion lives in mode/policy.ts (Phase 3). The
+// HREF exclusion list below is universal — social, mailto, tel never
+// belong in branch exploration regardless of site mode.
 
 const EXCLUDE_HREF_RE =
   /facebook\.com|twitter\.com|x\.com|instagram\.com|linkedin\.com|youtube\.com|tiktok\.com|mailto:|tel:/i;
@@ -38,9 +40,21 @@ const LANGUAGE_SELECTOR_RE = /^[A-Z]{2,3}$/;
 
 /**
  * Score a CTA button text for priority. Higher = more likely to lead to
- * payment/signup. Returns 0 for unrecognized text.
+ * the mode-specific conversion goal. Returns 0 for unrecognized text.
+ *
+ * Mode-aware: ecommerce mode prefers add-to-cart/shop/account; landing
+ * prefers pricing/demo/signup; funnel keeps the universal priority list.
+ * Mode-specific boosts are checked BEFORE the universal list — the first
+ * match wins.
+ *
+ * Defaults to funnel mode for backward compatibility with callers that
+ * predate Phase 3.
  */
-export function scoreCta(text: string): number {
+export function scoreCta(text: string, mode: Mode = "funnel"): number {
+  const policy = getPolicyForMode(mode);
+  for (const [pattern, score] of policy.extraCtaPriority) {
+    if (pattern.test(text)) return score;
+  }
   for (const [pattern, score] of CTA_PRIORITY) {
     if (pattern.test(text)) return score;
   }
@@ -48,34 +62,67 @@ export function scoreCta(text: string): number {
 }
 
 /**
- * Score a link for branch discovery using negative filtering.
- * Excludes known noise (blog, FAQ, social, language selectors).
- * Everything that survives gets a baseline score of 10.
- * If the link text also matches a CTA pattern, uses the higher CTA score.
- * Returns 0 for excluded links.
+ * Score a link for branch discovery using mode-specific negative filters.
+ * Funnel mode excludes about/blog/faq/contact (current behavior). Storefront
+ * modes (ecommerce, landing) keep those — they are real templates worth
+ * capturing for the audit.
+ *
+ * Everything that survives the filter gets a baseline score of 10 OR the
+ * CTA score (whichever is higher).
+ *
+ * Defaults to funnel mode for backward compatibility.
  */
-export function scoreLink(text: string, href: string | null): number {
+export function scoreLink(
+  text: string,
+  href: string | null,
+  mode: Mode = "funnel",
+): number {
   const trimmed = text.trim();
   if (!trimmed) return 0;
 
-  // Negative filters — exclude noise
-  if (EXCLUDE_LINK_TEXT_RE.test(trimmed)) return 0;
+  const policy = getPolicyForMode(mode);
+  // Negative filters — exclude noise (mode-specific)
+  if (policy.excludeLinkTextRe.test(trimmed)) return 0;
   if (href && EXCLUDE_HREF_RE.test(href)) return 0;
   if (LANGUAGE_SELECTOR_RE.test(trimmed)) return 0;
 
   // Baseline score for everything that passes filters
-  const ctaScore = scoreCta(trimmed);
+  const ctaScore = scoreCta(trimmed, mode);
   return Math.max(10, ctaScore);
 }
 
+// ─── Ecommerce buy-walk vocabulary ───
+// Phase 4 (partial). In ecommerce mode we want to deterministically walk
+// the conversion path: product page → add-to-cart → cart drawer/page →
+// checkout. The LLM can usually navigate the storefront, but it often
+// forgets the critical add-to-cart step before going to /cart — and on
+// most ecommerce sites the checkout button is HIDDEN until the cart has
+// items. So we promote these actions to Tier-1 when mode === "ecommerce".
+
+const CHECKOUT_BUTTON_TEXT_RE =
+  /\b(checkout|proceed\s*to\s*checkout|complete\s*purchase|go\s*to\s*checkout|complete\s*order|place\s*order)\b|atsiskaityti|zur\s*kasse|pasar\s*por\s*caja|pagar\s*ahora/i;
+
+const ADD_TO_CART_TEXT_RE =
+  /\b(add\s*to\s*cart|add\s*to\s*bag|buy\s*now|purchase\s*now)\b|į\s*krep[sš]elį|krep[sš]elis|pirkti|in\s*den\s*warenkorb|ajouter\s*au\s*panier|añadir\s*al\s*carrito/i;
+
 /**
  * Get a recipe of deterministic actions for a classified page.
+ * In ecommerce mode, the buy-walk takes priority over the page-type
+ * recipe — clicking checkout (if visible) or add-to-cart (if visible)
+ * is always the highest-value action.
+ *
  * Returns empty array for "unknown" type — triggers LLM fallback.
  */
 export function getRecipe(
   snapshot: PageSnapshot,
   classification: PageClassification,
+  mode: Mode = "funnel",
 ): readonly PlannedAction[] {
+  if (mode === "ecommerce") {
+    const buyAction = getEcommerceBuyAction(snapshot);
+    if (buyAction.length > 0) return buyAction;
+  }
+
   switch (classification.pageType) {
     case "quiz":
       return getQuizRecipe(snapshot, classification);
@@ -554,4 +601,60 @@ export function findBestCta(
   }
 
   return best ? { selector: best.selector, text: best.text } : null;
+}
+
+// ─── Ecommerce buy-walk recipe ───
+
+/**
+ * Find the highest-priority deterministic buy-walk action on the current
+ * page. Order:
+ *   1. Checkout / "Atsiskaityti" / etc. — exits the cart toward payment.
+ *   2. Add-to-cart / "Pirkti" / etc.    — required before cart shows a
+ *      checkout button on most sites.
+ *
+ * Both are matched against `<button>`, `<a>`, and the Shopify-canonical
+ * `<button name="add">` pattern. Returns a single-action recipe so the
+ * existing executor handles execution + progress detection.
+ */
+function getEcommerceBuyAction(snapshot: PageSnapshot): readonly PlannedAction[] {
+  // 1. Checkout button (highest priority — terminates the funnel).
+  for (const el of snapshot.elements) {
+    if (el.tag !== "button" && el.tag !== "a") continue;
+    if (!el.text) continue;
+    if (CHECKOUT_BUTTON_TEXT_RE.test(el.text)) {
+      return [
+        {
+          type: "click",
+          selector: el.selector,
+          label: el.text,
+        },
+      ];
+    }
+  }
+
+  // 2. Add-to-cart button — fires the populate-cart step the buy-walk needs.
+  //    Shopify pattern: <button name="add"> inside <form action="/cart/add">.
+  for (const el of snapshot.elements) {
+    if (el.tag !== "button" && el.tag !== "a") continue;
+    if (el.text && ADD_TO_CART_TEXT_RE.test(el.text)) {
+      return [
+        {
+          type: "click",
+          selector: el.selector,
+          label: el.text,
+        },
+      ];
+    }
+    if (el.tag === "button" && el.name === "add") {
+      return [
+        {
+          type: "click",
+          selector: el.selector,
+          label: el.text || "Add to cart",
+        },
+      ];
+    }
+  }
+
+  return [];
 }

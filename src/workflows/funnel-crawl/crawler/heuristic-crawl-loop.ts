@@ -15,6 +15,13 @@ import {
   preparePageForCrawling,
 } from "./actions.js";
 import { detectOverlay } from "./detect-overlay.js";
+import { detectMode, isLegacyModeForced } from "../mode/detect-mode.js";
+import type { Mode } from "../mode/types.js";
+import { getPolicyForMode } from "../mode/policy.js";
+import {
+  createPopupCaptureContext,
+  maybeCapturePromoOverlay,
+} from "./popup-capture.js";
 import { classifyPage } from "./page-classifier.js";
 import { getRecipe, scoreLink, type PlannedAction } from "./action-recipes.js";
 import { capturePage, type CaptureResult } from "./capture-page.js";
@@ -26,11 +33,28 @@ import type { LlmAction } from "../schemas.js";
 /** Max consecutive stuck iterations before popping branch or ending. */
 const MAX_CONSECUTIVE_STUCK = 3;
 
-/** Max LLM re-consult attempts in a single Tier 2 chain. */
+/**
+ * Max LLM re-consult attempts in a single Tier 2 chain.
+ *
+ * History: tried 8 to be more relentless on funnel pages, but it cost
+ * bioma 5 pages (hit the wall-clock budget burning extra attempts on
+ * stuck quiz questions). Each attempt is a 4-6s Sonnet call; on truly
+ * stuck pages (Cloudflare loading, broken quiz interaction) more
+ * attempts just burn budget without changing outcome. Held at 5 = the
+ * point where relentlessness stops adding value.
+ *
+ * The right fix for stuck pages is better failure-mode detection, not
+ * more retries — captured as a follow-up.
+ */
 const MAX_TIER2_ATTEMPTS = 5;
 
-/** Max agent loop escalations per crawl (each costs ~$0.05-0.20). */
-const MAX_AGENT_ESCALATIONS = 3;
+/**
+ * Max agent loop escalations per crawl (each costs ~$0.05-0.20). Bumped
+ * 3→5 in Phase 3 — funnels that fail at Tier 2 deserve more agent
+ * escalations because the agent has full browser tools (run_script,
+ * snapshot, etc.) the LLM-fallback doesn't.
+ */
+const MAX_AGENT_ESCALATIONS = 5;
 
 /** Max iterations without capturing a new page before bailing. */
 const MAX_ITERATIONS_WITHOUT_CAPTURE = 10;
@@ -83,6 +107,14 @@ export interface HeuristicCrawlOptions {
    */
   readonly enoughPages?: number;
   readonly transcript?: TranscriptCollector;
+  /**
+   * Explicit mode override (Phase 1: detected/forced mode is logged only,
+   * does not change loop behavior). Resolution order at call site:
+   *   1. CRAWLER_LEGACY_MODE=true  → forces "funnel"
+   *   2. input.mode === "auto"     → run detector on page 1
+   *   3. input.mode in {funnel,ecommerce,landing} → use as-is
+   */
+  readonly modeOverride?: Mode;
 }
 
 interface BranchEntry {
@@ -152,12 +184,53 @@ export async function runHeuristicCrawl(
   const urlVisitCount = new Map<string, number>();
   const urlLastHeadings = new Map<string, string>();
 
+  // Per-crawl popup capture context. Tracks overlay signatures so a
+  // single popup that appears on multiple pages is captured at most once.
+  const popupCtx = createPopupCaptureContext();
+
   // Navigate to start URL
   logger.info(`Navigating to ${startUrl}`);
   await page.goto(startUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
   await waitForSettle(page, config.waitAfterClick);
   await preparePageForCrawling(page);
+  // Capture the landing-page popup (if any) BEFORE dismissing it — for
+  // sites like noreo.lt the scratch-off promo is a real UX surface the
+  // audit wants to see, not just noise to clear.
+  await maybeCapturePromoOverlay({
+    page,
+    store,
+    session,
+    logger,
+    config,
+    ctx: popupCtx,
+  });
   await dismissPopups(page);
+
+  // ─── PHASE 1: site-mode detection (log only, no behavior change) ───
+  // Resolution order:
+  //   1. CRAWLER_LEGACY_MODE=true env → forces "funnel"
+  //   2. opts.modeOverride present    → use as-is
+  //   3. otherwise                    → run detector on page-1 snapshot
+  // The resulting mode is logged but not yet consumed by the loop —
+  // later phases will branch scoring/budgets/prompts on it.
+  let resolvedMode: Mode;
+  if (isLegacyModeForced()) {
+    resolvedMode = "funnel";
+    logger.info(`Mode: funnel (forced by CRAWLER_LEGACY_MODE=true)`);
+  } else if (opts.modeOverride) {
+    resolvedMode = opts.modeOverride;
+    logger.info(`Mode: ${resolvedMode} (explicit override)`);
+  } else {
+    const initialSnapshot = await extractPageSnapshot(page);
+    const detection = await detectMode(page, startUrl, initialSnapshot);
+    resolvedMode = detection.mode;
+    logger.info(
+      `Mode: ${detection.mode} (auto, ${detection.confidence} confidence) — ${detection.signals.join("; ")}`,
+    );
+  }
+  // resolvedMode now feeds Phase 3 dials: branch scoring + branch cap.
+  // Phase 3 still uses today's LLM prompt for Tier-2/3 (prompt split lands
+  // in a follow-up commit). Funnel mode is the no-op baseline.
 
   while (iteration < maxIterations) {
     iteration++;
@@ -246,6 +319,21 @@ export async function runHeuristicCrawl(
     const url = page.url();
     logger.info(`[iter ${iteration}] URL: ${url}`);
 
+    // ─── PROMO OVERLAY OPPORTUNISTIC CAPTURE ───
+    // Capture mid-crawl popups (entered modal, promo overlay appearing
+    // on N-second delay) BEFORE the regular page capture. Dedup-by-
+    // signature ensures a persistent popup is captured once, not per
+    // iteration. After capture the loop continues normally; the next
+    // dismissPopups call clears the overlay before further interaction.
+    await maybeCapturePromoOverlay({
+      page,
+      store,
+      session,
+      logger,
+      config,
+      ctx: popupCtx,
+    });
+
     // ─── TERMINAL URL FAST-PATH ───
     // If we already found and captured a terminal at this URL, skip it.
     if (terminalUrls.has(url)) {
@@ -260,7 +348,71 @@ export async function runHeuristicCrawl(
     // ─── SNAPSHOT ───
     // Taken before URL loop detection so we can compare headings
     // to distinguish SPA progress from real loops.
-    const snapshot = await extractPageSnapshot(page);
+    //
+    // Snapshot extraction can fail transiently when document.body is
+    // null mid-navigation. A snapshot failure should not kill the
+    // crawl — recover by waiting briefly and retrying once.
+    let snapshot: PageSnapshot;
+    try {
+      snapshot = await extractPageSnapshot(page);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.warning(`[iter ${iteration}] Snapshot failed: ${msg} — waiting and retrying once`);
+      await page.waitForTimeout(1500);
+      try {
+        snapshot = await extractPageSnapshot(page);
+      } catch (retryErr) {
+        const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+        logger.warning(`[iter ${iteration}] Snapshot retry failed: ${retryMsg} — skipping iteration`);
+        consecutiveStuck++;
+        if (consecutiveStuck >= MAX_CONSECUTIVE_STUCK) {
+          if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) break;
+          consecutiveStuck = 0;
+        }
+        continue;
+      }
+    }
+
+    // ─── CLOUDFLARE / BOT-CHALLENGE EARLY EXIT ───
+    // Sites like noreo.lt and senukai.lt put Cloudflare in front of the
+    // /checkouts/ URL. The page renders as "Just a moment..." with no
+    // interactive elements — but the Tier 2 LLM doesn't recognize this
+    // until it has burned 5-7 attempts. Each attempt = one Sonnet call,
+    // costing 4-6s and ~$0.002. Short-circuit here: when we see the
+    // unmistakable signature, wait once for auto-redirect; if still
+    // blocked, mark the URL terminal-stalled and pop the branch.
+    if (
+      isCloudflareChallenge(snapshot) &&
+      !terminalUrls.has(url)
+    ) {
+      logger.info(`[iter ${iteration}] Cloudflare challenge detected — waiting briefly for auto-redirect`);
+      await page.waitForTimeout(5000);
+      // Re-snapshot can hit a transient null body during navigation —
+      // catch + treat as "still blocked" so the loop doesn't crash.
+      let after: PageSnapshot;
+      try {
+        after = await extractPageSnapshot(page);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        logger.warning(`[iter ${iteration}] Cloudflare re-snapshot failed: ${msg} — assuming still blocked`);
+        terminalUrls.add(url);
+        if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
+          break;
+        }
+        consecutiveStuck = 0;
+        continue;
+      }
+      if (isCloudflareChallenge(after)) {
+        logger.info(`[iter ${iteration}] Cloudflare challenge persists — marking URL terminal-stalled`);
+        terminalUrls.add(url);
+        if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
+          break;
+        }
+        consecutiveStuck = 0;
+        continue;
+      }
+      logger.info(`[iter ${iteration}] Cloudflare cleared — proceeding`);
+    }
 
     // ─── URL LOOP DETECTION ───
     // Break out if we keep revisiting the same URL with the SAME content.
@@ -385,7 +537,7 @@ export async function runHeuristicCrawl(
     }
 
     // ─── TIER 1: HEURISTIC RECIPE ───
-    const actions: readonly PlannedAction[] = getRecipe(snapshot, classification);
+    const actions: readonly PlannedAction[] = getRecipe(snapshot, classification, resolvedMode);
 
     if (actions.length > 0) {
       logger.info(`[iter ${iteration}] Recipe (${actions.length} actions): ${actions.map((a) => `${a.type}:${a.label}${a.value ? `="${a.value}"` : ""}`).join(", ")}`);
@@ -404,13 +556,23 @@ export async function runHeuristicCrawl(
       logger.info(`[iter ${iteration}] No heuristic recipe — running Tier 2 chain`);
       const t2 = await runTier2Chain({
         claude, page, snapshot, pageType: classification.pageType,
+        mode: resolvedMode,
         priorAttempts: [], failedActions, session, logger, config,
         transcript: opts.transcript, iteration,
       });
       llmCallCount += t2.attempts.length;
       tier2Attempts = t2.attempts;
 
-      if (t2.isTerminal) {
+      // Premature-terminal guard (R-premature-terminal):
+      // Tier 2 LLM occasionally declares the START page as terminal
+      // after 2 failed click attempts (e.g. perfectbody.me/v2 Male/Female
+      // buttons fired but the page didn't visibly change → LLM concluded
+      // "static landing"). When we have fewer than 3 captured pages
+      // this is almost always wrong — landing pages are the START of a
+      // funnel, not its end. Fall through to Tier 3 so the agent gets
+      // a chance to recover instead of accepting the bad verdict.
+      const tooEarlyForTerminal = session.getPages().length < 3;
+      if (t2.isTerminal && !tooEarlyForTerminal) {
         terminalUrls.add(page.url());
         logger.info(`[iter ${iteration}] Tier 2 chain says terminal — popping branch`);
         if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
@@ -418,6 +580,11 @@ export async function runHeuristicCrawl(
         }
         consecutiveStuck = 0;
         continue;
+      }
+      if (t2.isTerminal && tooEarlyForTerminal) {
+        logger.info(
+          `[iter ${iteration}] Tier 2 says terminal but only ${session.getPages().length} pages captured — likely false positive, escalating to Tier 3`,
+        );
       }
 
       if (t2.madeProgress) {
@@ -429,9 +596,17 @@ export async function runHeuristicCrawl(
       // Fall through to Tier 3
 
     } else if (actions.length > 0) {
-      // ─── Push alternate branches to stack (not quiz — quiz options are answers, not branches) ───
-      if (classification.pageType !== "quiz") {
-        collectBranches(snapshot, url, actions, branchStack, everStackedSelectors, session, logger);
+      // ─── Push alternate branches to stack ───
+      // Quiz pages in FUNNEL mode get skipped — quiz options are answers,
+      // not branches, and pushing them produces noise. In ECOMMERCE/LANDING
+      // modes we always collect branches because the page-classifier's
+      // "quiz" hit is often a false positive on storefront / marketing
+      // pages with option-button-like UI (e.g. tryholo.ai), and breadth
+      // is the explicit policy for those modes.
+      const skipBranches =
+        resolvedMode === "funnel" && classification.pageType === "quiz";
+      if (!skipBranches) {
+        collectBranches(snapshot, url, actions, branchStack, everStackedSelectors, session, logger, resolvedMode);
       }
 
       // ─── SAME-RECIPE LOOP DETECTION ───
@@ -532,6 +707,7 @@ export async function runHeuristicCrawl(
 
           const t2 = await runTier2Chain({
             claude, page, snapshot, pageType: classification.pageType,
+            mode: resolvedMode,
             priorAttempts: [{ actionSummary, reasoning: "heuristic recipe" }],
             failedActions, session, logger, config,
             transcript: opts.transcript, iteration,
@@ -539,7 +715,9 @@ export async function runHeuristicCrawl(
           llmCallCount += t2.attempts.length;
           tier2Attempts = t2.attempts;
 
-          if (t2.isTerminal) {
+          // Same premature-terminal guard as above — see R-premature-terminal.
+          const tooEarlyForTerminal2 = session.getPages().length < 3;
+          if (t2.isTerminal && !tooEarlyForTerminal2) {
             terminalUrls.add(page.url());
             logger.info(`[iter ${iteration}] Tier 2 chain says terminal — popping branch`);
             if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
@@ -547,6 +725,11 @@ export async function runHeuristicCrawl(
             }
             consecutiveStuck = 0;
             continue;
+          }
+          if (t2.isTerminal && tooEarlyForTerminal2) {
+            logger.info(
+              `[iter ${iteration}] Tier 2 says terminal but only ${session.getPages().length} pages captured — likely false positive, escalating to Tier 3`,
+            );
           }
 
           if (t2.madeProgress) {
@@ -576,6 +759,7 @@ export async function runHeuristicCrawl(
         failedActions,
         onRound: t3Entry?.onRound,
         tier2Attempts,
+        mode: resolvedMode,
       });
       t3Entry?.finish();
 
@@ -660,6 +844,37 @@ function isSignificantChange(
     return true;
   }
 
+  // R-spa-button-progress: SPA quiz steps often keep the same URL AND
+  // the same heading (just a generic title like "Question 1/20"), but
+  // the option buttons themselves are different per step. Detect that
+  // by comparing button label sets. Tight thresholds to avoid
+  // false-positives from selection-state changes ("Female" → "Female ✓"):
+  //   - At least 3 brand-new labels
+  //   - At least 2/3 of the current button labels are new
+  // Without that, the page is likely the same with just toggled state.
+  const buttonLabelSet = (s: PageSnapshot): Set<string> =>
+    new Set(
+      s.elements
+        .filter((e) => e.tag === "button" || e.tag === "a")
+        .map((e) => e.text.trim())
+        .filter((t) => t.length > 0),
+    );
+  const baseButtons = buttonLabelSet(baseline);
+  const currButtons = buttonLabelSet(current);
+  if (baseButtons.size >= 3 && currButtons.size >= 3) {
+    let newLabels = 0;
+    for (const label of currButtons) {
+      if (!baseButtons.has(label)) newLabels++;
+    }
+    const ratio = newLabels / currButtons.size;
+    if (newLabels >= 3 && ratio >= 0.66) {
+      logger?.info(
+        `    progress: button labels changed (${newLabels}/${currButtons.size} new, ${(ratio * 100).toFixed(0)}%)`,
+      );
+      return true;
+    }
+  }
+
   const countDiff = Math.abs(current.elements.length - baseline.elements.length);
   logger?.info(`    progress: no significant change (element Δ=${countDiff})`);
   return false;
@@ -681,6 +896,7 @@ async function runTier2Chain(opts: {
   readonly page: Page;
   readonly snapshot: PageSnapshot;
   readonly pageType: string;
+  readonly mode: Mode;
   readonly priorAttempts: readonly Tier2Attempt[];
   readonly failedActions: string[];
   readonly session: CrawlSession;
@@ -690,7 +906,7 @@ async function runTier2Chain(opts: {
   readonly iteration: number;
 }): Promise<Tier2ChainResult> {
   const {
-    claude, page, pageType, failedActions, session, logger, config,
+    claude, page, pageType, mode, failedActions, session, logger, config,
     transcript, iteration,
   } = opts;
 
@@ -721,6 +937,7 @@ async function runTier2Chain(opts: {
       context,
       t2Entry?.onRound,
       pageType,
+      mode,
     );
     t2Entry?.finish();
 
@@ -825,6 +1042,43 @@ async function runTier2Chain(opts: {
       }
     }
 
+    // Auto-Next safety net: when the LLM returned a single option click
+    // (no fill, no Next click) and no progress was made, look for a
+    // visible Next/Continue/Submit button on the current page and try
+    // clicking it. This catches the noom-style gender selection case
+    // where the LLM picks an option expecting auto-advance but the
+    // page actually requires both the option click AND a Next click.
+    if (
+      !hadFill &&
+      clickActions.length === 1 &&
+      isOptionLikeLabel(clickActions[0]!.label)
+    ) {
+      const nextBtn = findNextButton(snapshotAfter);
+      if (nextBtn !== null) {
+        logger.info(
+          `[iter ${iteration}] Tier 2 chain: auto-Next safety net — clicking "${nextBtn.text}" after option click`,
+        );
+        await executeAction(
+          page,
+          {
+            type: "click",
+            selector: nextBtn.selector,
+            label: nextBtn.text,
+          },
+          config,
+          logger,
+        );
+        await waitForSettle(page, config.waitAfterClick);
+        const finalSnap = await extractPageSnapshot(page);
+        const finalOverlay = await detectOverlay(page);
+        if (isSignificantChange(baselineSnapshot, finalSnap, baselineUrl, page.url(), finalOverlay, logger)) {
+          logger.info(`[iter ${iteration}] Tier 2 chain: auto-Next succeeded`);
+          await dismissPopups(page);
+          return { madeProgress: true, isTerminal: false, attempts };
+        }
+      }
+    }
+
     // No progress — record attempt and continue chain
     const actionSummary = llmResult.actions
       .map((a) => `${a.type}:${a.label}${a.value ? `="${a.value}"` : ""}`)
@@ -902,9 +1156,11 @@ function collectBranches(
   everStacked: Set<string>,
   session: CrawlSession,
   logger: CrawlerLogger,
+  mode: Mode,
 ): void {
   const currentSelectors = new Set(currentActions.map((a) => a.selector));
   const currentUrlBase = stripHash(currentUrl);
+  const policy = getPolicyForMode(mode);
 
   // Score all clickable elements
   const candidates: BranchEntry[] = [];
@@ -917,7 +1173,7 @@ function collectBranches(
     // Skip same-page hash links (e.g. #about, #contact on a single-page site)
     if (el.href && stripHash(el.href) === currentUrlBase && el.href.includes("#")) continue;
 
-    const score = scoreLink(el.text, el.href);
+    const score = scoreLink(el.text, el.href, mode);
     if (score <= 0) continue;
 
     // Don't re-explore visited URLs
@@ -937,7 +1193,7 @@ function collectBranches(
     if (everStacked.has(link.selector)) continue;
     // Skip same-page hash links
     if (stripHash(link.href) === currentUrlBase && link.href.includes("#")) continue;
-    const score = scoreLink(link.text, link.href);
+    const score = scoreLink(link.text, link.href, mode);
     if (score <= 0) continue;
     candidates.push({
       url: link.href,
@@ -949,7 +1205,7 @@ function collectBranches(
 
   // Sort by score descending, push in reverse (so highest pops first)
   candidates.sort((a, b) => b.score - a.score);
-  const toAdd = candidates.slice(0, 5); // Cap at 5 branches
+  const toAdd = candidates.slice(0, policy.branchCap);
 
   if (toAdd.length > 0) {
     logger.info(
@@ -1049,4 +1305,56 @@ async function popAndNavigateBranch(
   }
 
   return false;
+}
+
+/**
+ * Detect a Cloudflare / generic bot-protection 'just a moment' page.
+ * These pages have a distinctive title and essentially empty interactive
+ * content. Anything matching is treated as a dead end after one wait
+ * cycle so the crawler doesn't burn 5-7 LLM rounds on the same blocker.
+ */
+function isCloudflareChallenge(snapshot: PageSnapshot): boolean {
+  const titleHit = /just a moment/i.test(snapshot.title);
+  const bodyHit = /(connection needs to be verified|checking your browser|ddos protection by cloudflare)/i.test(
+    snapshot.bodyText,
+  );
+  const hasNoInteraction =
+    snapshot.elements.length === 0 &&
+    snapshot.forms.length === 0 &&
+    snapshot.links.length === 0;
+  return (titleHit || bodyHit) && hasNoInteraction;
+}
+
+/**
+ * Heuristic: does the LLM's action label look like an option selection
+ * (gender, age, body type, etc.) rather than a navigation/CTA click?
+ * Used by the auto-Next safety net to decide whether to look for a
+ * follow-up Next button.
+ */
+function isOptionLikeLabel(label: string): boolean {
+  const lower = label.toLowerCase();
+  // Treat clear nav/CTA verbs as NOT option-like — they already advance.
+  const NAV_RE = /\b(continue|next|submit|proceed|get\s*started|begin|start|buy|checkout|subscribe|sign\s*up|register|add\s*to\s*cart)\b/i;
+  if (NAV_RE.test(lower)) return false;
+  // Short labels with "select"/"choose"/"pick" or just an option label
+  // are option-like. A long label that's nav-style is excluded above.
+  return true;
+}
+
+/**
+ * Find a visible Next/Continue/Submit button on the page snapshot.
+ * Returns the element (selector + text) or null when nothing matches.
+ */
+function findNextButton(
+  snapshot: PageSnapshot,
+): { selector: string; text: string } | null {
+  const NEXT_RE = /^\s*(continue|next|submit|proceed|tęsti|toliau|weiter|continuar|continuer)\s*$/i;
+  for (const el of snapshot.elements) {
+    if (el.tag !== "button" && el.tag !== "a") continue;
+    if (!el.text) continue;
+    if (NEXT_RE.test(el.text)) {
+      return { selector: el.selector, text: el.text };
+    }
+  }
+  return null;
 }

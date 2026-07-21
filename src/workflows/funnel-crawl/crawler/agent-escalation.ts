@@ -4,13 +4,24 @@ import type { CrawlerLogger } from "../types.js";
 import type { CrawlSession } from "./crawl-session.js";
 import type { ScreenshotStore } from "../storage/screenshot-store.js";
 import { createBrowserTools, type BrowserToolContext } from "../tools/index.js";
-import { buildCrawlerSystemPrompt } from "../agent-prompt.js";
+import {
+  buildCrawlerSystemPrompt,
+  buildCrawlerSystemPromptForMode,
+} from "../agent-prompt.js";
 import { getPrompt, hasOverride } from "../../../cro/console/prompt-registry.js";
+import type { Mode } from "../mode/types.js";
 
 const AGENT_MAX_ROUNDS = 3;
 
-/** Hard timeout for a single agent escalation call (ms). */
-const AGENT_TIMEOUT_MS = 15_000;
+/**
+ * Hard timeout for a single agent escalation call (ms). Bumped 15→25s
+ * after perfectbody.me/v2 hit the timeout on its very first escalation —
+ * the agent had time to try one selector and one fallback, neither
+ * worked, and the timeout killed it before it could try a third
+ * approach. 25s gives room for ~3 tool-call rounds (snapshot + click +
+ * verify) instead of just 1-2.
+ */
+const AGENT_TIMEOUT_MS = 25_000;
 
 export interface Tier2Attempt {
   readonly actionSummary: string;
@@ -32,6 +43,13 @@ export interface AgentEscalationOptions {
   readonly failedActions: readonly string[];
   readonly onRound?: (event: RoundCompleteEvent) => void;
   readonly tier2Attempts?: readonly Tier2Attempt[];
+  /**
+   * Detected/forced site mode. When set, picks the per-mode Tier-3
+   * prompt (focused on the buy walk for ecommerce, breadth scan for
+   * landing, funnel walk for funnel). When undefined, falls back to
+   * the legacy mega-prompt.
+   */
+  readonly mode?: Mode;
 }
 
 /**
@@ -45,7 +63,7 @@ export interface AgentEscalationOptions {
 export async function escalateToAgent(
   options: AgentEscalationOptions,
 ): Promise<{ madeProgress: boolean }> {
-  const { claude, page, store, session, logger, config, url, failedActions, tier2Attempts } = options;
+  const { claude, page, store, session, logger, config, url, failedActions, tier2Attempts, mode } = options;
 
   const urlBefore = page.url();
   const pageCountBefore = session.getPages().length;
@@ -61,11 +79,15 @@ export async function escalateToAgent(
 
     await Promise.race([
       claude.complete(prompt, {
-        // Use the registry override when colleagues have tuned crawler.system,
-        // otherwise fall back to the canonical prompt builder result.
+        // Resolution order:
+        //   1. Console registry override (operator-tuned `crawler.system`)
+        //   2. Per-mode prompt when a mode is known (Phase 3F)
+        //   3. Legacy consolidated prompt
         system: hasOverride("crawler.system")
           ? getPrompt("crawler.system")
-          : buildCrawlerSystemPrompt(),
+          : mode !== undefined
+            ? buildCrawlerSystemPromptForMode(mode)
+            : buildCrawlerSystemPrompt(),
         tools,
         maxRounds: AGENT_MAX_ROUNDS,
         maxTokens: 4096,

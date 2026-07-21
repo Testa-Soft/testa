@@ -74,6 +74,20 @@ export const FunnelCrawlInputSchema = z.object({
    */
   objective: z.string().optional(),
   /**
+   * Site-mode override. "auto" (default) runs the detector on the first
+   * crawled page. Explicit values pin the mode for the whole crawl, which
+   * is useful for debugging or for customer-specified scenarios.
+   *
+   * In Phase 1 the mode is detected and logged but does NOT change crawl
+   * behavior — the dial is wired through so later phases can light it up
+   * without further schema changes.
+   *
+   * The env var CRAWLER_LEGACY_MODE=true overrides this entirely and
+   * forces "funnel" mode (current pre-detector behavior) as an emergency
+   * revert.
+   */
+  mode: z.enum(["auto", "funnel", "ecommerce", "landing"]).default("auto"),
+  /**
    * Test email used when filling forms during crawling.
    * Defaults to "mbagdonas6@gmail.com".
    */

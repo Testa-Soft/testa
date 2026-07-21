@@ -280,7 +280,7 @@ describe("escalateToAgent", () => {
 
   it("returns madeProgress=false on timeout when no progress was made", async () => {
     const claude = makeMockClaude();
-    // Simulate a slow agent that takes longer than the 15s timeout
+    // Simulate a slow agent that takes longer than the 25s timeout
     (claude.complete as ReturnType<typeof vi.fn>).mockImplementation(
       () => new Promise((resolve) => setTimeout(resolve, 60_000)),
     );
@@ -301,8 +301,8 @@ describe("escalateToAgent", () => {
       failedActions: [],
     });
 
-    // Advance past the 15s timeout
-    await vi.advanceTimersByTimeAsync(16_000);
+    // Advance past the 25s timeout
+    await vi.advanceTimersByTimeAsync(26_000);
     const result = await resultPromise;
     vi.useRealTimers();
 

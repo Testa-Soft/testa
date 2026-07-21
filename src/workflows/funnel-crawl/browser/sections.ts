@@ -46,11 +46,15 @@ export async function detectSections(page: Page): Promise<SectionInfo[]> {
 
     const buildSelector = (el: Element): string => {
       const htmlEl = el as HTMLElement;
-      if (htmlEl.id) {
-        if (/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(htmlEl.id)) {
-          return `#${htmlEl.id}`;
+      // SVG elements expose `.id` as an SVGAnimatedString, not a string —
+      // read via attribute + coerce. (Mirror of page-utils.ts fix.)
+      const rawId = htmlEl.getAttribute("id");
+      const idStr = typeof rawId === "string" ? rawId : "";
+      if (idStr) {
+        if (/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(idStr)) {
+          return `#${idStr}`;
         }
-        return `[id="${htmlEl.id.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`;
+        return `[id="${idStr.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`;
       }
 
       const dataTestId =
@@ -145,7 +149,7 @@ export async function detectSections(page: Page): Promise<SectionInfo[]> {
 
     const docHeight = Math.max(
       document.documentElement.scrollHeight,
-      document.body.scrollHeight,
+      document.body?.scrollHeight ?? 0,
       document.documentElement.clientHeight,
     );
     const viewportWidth = Math.max(
