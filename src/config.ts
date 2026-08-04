@@ -95,6 +95,15 @@ export const CRO = {
   viewportHeight: numEnv("CRO_VIEWPORT_HEIGHT", 1080),
   /** dHash threshold for treating two pages as duplicates (0–64). */
   dedupHashThreshold: numEnv("CRO_DEDUP_HASH_THRESHOLD", 5),
+  /**
+   * Retention window (hours) before the TTL sweep deletes audit artifacts
+   * (analyses/roadmaps/feedback) and operational rows (jobs/tasks). Was a
+   * hardcoded 12h, which silently deleted an audit's test ideas if the user
+   * didn't generate a roadmap within half a day. Default 30 days (720h);
+   * override via `CRO_RETENTION_HOURS` (e.g. 336 for 2 weeks) if DB storage
+   * becomes a concern.
+   */
+  retentionHours: numEnv("CRO_RETENTION_HOURS", 720),
 } as const;
 
 // ── Cross-provider fallback ──────────────────────────────────────────────────

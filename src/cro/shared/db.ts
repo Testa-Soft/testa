@@ -2,7 +2,8 @@
  * CRO Postgres database — async repos backed by pg.Pool.
  *
  * Five tables: feedback, analyses, roadmaps, jobs, tasks.
- * 12-hour TTL cleanup runs on startup and hourly.
+ * TTL cleanup runs on startup and hourly; retention is configurable via
+ * `CRO_RETENTION_HOURS` (default 30 days). See `cleanupExpiredRecords`.
  *
  * Migrations run automatically on first connection (idempotent).
  * Every repo method awaits `migrationsReady` so the first call after boot
@@ -11,6 +12,7 @@
 
 import { Pool, types } from "pg";
 import type { TaskRow, TaskStatus } from "./types.js";
+import { CRO } from "../../config.js";
 
 // Return Postgres TIMESTAMP / TIMESTAMPTZ as strings (matches the previous
 // SQLite shape: routes serialize these directly into JSON responses).
@@ -185,11 +187,16 @@ export function createCroDatabase(_dbPath?: string): Db {
 export async function cleanupExpiredRecords(db: Db): Promise<void> {
   try {
     await ensureReady();
-    const r1 = await db.query("DELETE FROM analyses WHERE created_at < NOW() - INTERVAL '12 hours'");
-    const r2 = await db.query("DELETE FROM roadmaps WHERE created_at < NOW() - INTERVAL '12 hours'");
-    const r3 = await db.query("DELETE FROM feedback WHERE timestamp < NOW() - INTERVAL '12 hours'");
-    const r4 = await db.query("DELETE FROM jobs WHERE created_at < NOW() - INTERVAL '12 hours'");
-    const r5 = await db.query("DELETE FROM tasks WHERE created_at < NOW() - INTERVAL '12 hours'");
+    // Retention is configurable (CRO_RETENTION_HOURS, default 30 days) so an
+    // audit's test ideas aren't deleted before the user generates a roadmap.
+    // Parameterized via make_interval — never interpolate the value into SQL.
+    const h = CRO.retentionHours;
+    const cutoff = "NOW() - make_interval(hours => $1::int)";
+    const r1 = await db.query(`DELETE FROM analyses WHERE created_at < ${cutoff}`, [h]);
+    const r2 = await db.query(`DELETE FROM roadmaps WHERE created_at < ${cutoff}`, [h]);
+    const r3 = await db.query(`DELETE FROM feedback WHERE timestamp < ${cutoff}`, [h]);
+    const r4 = await db.query(`DELETE FROM jobs WHERE created_at < ${cutoff}`, [h]);
+    const r5 = await db.query(`DELETE FROM tasks WHERE created_at < ${cutoff}`, [h]);
     const total =
       (r1.rowCount ?? 0) + (r2.rowCount ?? 0) + (r3.rowCount ?? 0) + (r4.rowCount ?? 0) + (r5.rowCount ?? 0);
     if (total > 0) {
