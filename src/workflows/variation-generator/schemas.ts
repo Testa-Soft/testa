@@ -24,7 +24,7 @@ export const VariationGeneratorInputSchema = z
     name: z.string().optional(),
     /** Explicit runId — takes priority over `name`. */
     runId: z.string().optional(),
-    /** Gemini model override. Default: gemini-3.1-flash-image-preview */
+    /** Gemini model override. Default: gemini-2.5-flash-image (see gemini.ts). */
     model: z.string().optional(),
     /** Client-provided Gemini API key (overrides env var). */
     apiKey: z.string().optional(),

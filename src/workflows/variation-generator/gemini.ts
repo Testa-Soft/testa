@@ -3,7 +3,14 @@ import { callWithRetry } from "../../cro/shared/call-with-retry.js";
 import { pLimit } from "../funnel-crawl/crawler/async-utils.js";
 import { VARIATION } from "../../config.js";
 
-export const DEFAULT_VARIATION_MODEL = "gemini-3.1-flash-image-preview";
+// Image-generation model for A/B variations. `gemini-3.1-flash-image-preview`
+// is NOT in the Vertex Express catalog (404 "model not found"), which silently
+// zeroed out every variation (0/N generated). `gemini-2.5-flash-image` (Nano
+// Banana) is the available equivalent that Express serves. Overridable via
+// `MODEL_GEMINI_VARIATION` so the model can be re-pointed with a secret flip
+// (e.g. to a 3.x image model once it's provisioned via the service-account path).
+export const DEFAULT_VARIATION_MODEL =
+  process.env["MODEL_GEMINI_VARIATION"] ?? "gemini-2.5-flash-image";
 
 // Aggressive retry budget for variation generation. Vertex Express RPM
 // resets every minute, so 60s backoffs let us ride out quota throttling
