@@ -838,8 +838,14 @@ export default function App() {
                           </div>
                           <input
                             id="crawl-url"
-                            type="url"
-                            placeholder="https://example.com"
+                            // Not type="url" — a bare domain like `example.com`
+                            // is valid input; the backend completes it.
+                            type="text"
+                            inputMode="url"
+                            autoCapitalize="none"
+                            autoCorrect="off"
+                            spellCheck={false}
+                            placeholder="example.com"
                             className="w-full bg-white border border-slate-200 rounded-3xl pl-14 pr-5 py-5 text-base focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-500 transition-all outline-none shadow-sm"
                             value={crawlUrl}
                             onChange={(e) => setCrawlUrl(e.target.value)}

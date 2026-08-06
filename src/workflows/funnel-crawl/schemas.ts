@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { WebsiteUrlSchema } from "../../shared/url.js";
 
 // ─── Semantic slug constants ───
 
@@ -31,7 +32,8 @@ export type ClassifiedBy = z.infer<typeof ClassifiedBySchema>;
 // ─── Input ───
 
 export const FunnelCrawlInputSchema = z.object({
-  startUrl: z.string().url(),
+  /** Accepts incomplete input (`example.com`); normalized to a full URL. */
+  startUrl: WebsiteUrlSchema,
   maxDepth: z.number().int().min(1).max(100).default(20),
   maxBranches: z.number().int().min(1).max(20).default(6),
   maxPages: z.number().int().min(5).max(200).default(50),

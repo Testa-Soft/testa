@@ -6,6 +6,7 @@ import type {
   PageSnapshot,
   SnapshotDiffResult,
 } from "../types.js";
+import { normalizeWebsiteUrl } from "../../../shared/url.js";
 
 // ─── Constants ───
 
@@ -111,21 +112,13 @@ const ACCEPT_LABELS: readonly string[] = [
 
 // ─── URL Validation ───
 
+/**
+ * Returns the hostname of a start URL, accepting incomplete input
+ * (`example.com`). Normalization itself lives in `shared/url.ts` — this stays
+ * a single source of truth rather than a second URL parser.
+ */
 export function validateStartUrl(startUrl: string): string {
-  if (!startUrl) {
-    throw new Error("Missing required input: startUrl");
-  }
-  try {
-    const parsed = new URL(startUrl);
-    if (!["http:", "https:"].includes(parsed.protocol)) {
-      throw new Error("startUrl must use http or https protocol");
-    }
-    return parsed.hostname;
-  } catch (err) {
-    throw new Error(
-      `Invalid startUrl "${startUrl}": ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
+  return new URL(normalizeWebsiteUrl(startUrl, "startUrl")).hostname;
 }
 
 // ─── Popup Dismissal ───
