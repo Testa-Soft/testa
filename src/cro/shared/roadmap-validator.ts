@@ -100,12 +100,9 @@ export function validateRoadmapCompleteness(
             problem: "Empty analysis.summary",
           });
         }
-        if (!branch.analysis.conclusion?.trim()) {
-          issues.push({
-            field: `${branchField}.analysis.conclusion`,
-            problem: "Empty analysis.conclusion",
-          });
-        }
+        // `analysis.conclusion` is intentionally NOT validated — it was retired
+        // once `summary` became the short takeaway. Requiring it here would fail
+        // every newly generated branch and trigger a pointless retry.
         if (!branch.analysis.insights || branch.analysis.insights.length === 0) {
           issues.push({
             field: `${branchField}.analysis.insights`,

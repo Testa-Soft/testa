@@ -100,12 +100,19 @@ export interface BranchAnalysisInsight {
 export interface BranchAnalysis {
   /** Outcome heading — e.g. "Why It Would Win" / "Why It Would Lose" / "Why It Would Be Inconclusive". */
   readonly outcome: string;
-  /** Opening paragraph: the "why" of the outcome. */
+  /**
+   * Short synthesis of `insights` — the single most important reason for the
+   * outcome. Generated after the insights and sized to match one of them, so
+   * it renders as a peer card rather than a wall of text.
+   */
   readonly summary: string;
   /** 1–4 named insights, each a labeled paragraph. */
   readonly insights: readonly BranchAnalysisInsight[];
-  /** Wrap-up paragraph stating the core takeaway. */
-  readonly conclusion: string;
+  /**
+   * Retired — `summary` now carries the takeaway. Still present on audits
+   * generated before that change, so consumers must treat it as optional.
+   */
+  readonly conclusion?: string;
 }
 
 /** Suggested next test to run, presented when this outcome resolves. */

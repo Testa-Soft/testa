@@ -580,11 +580,10 @@ For each outcome (win, loss, inconclusive), produce THREE structured objects:
 
   "analysis":
     - "outcome": One of "Why It Would Win", "Why It Would Lose", "Why It Would Be Inconclusive" — match the outcome you're analyzing.
-    - "summary": A cohesive senior-CRO prediction paragraph, **250–350 words**. Predict WHY this outcome is likely given the actual screenshots + business context. Name the specific page elements, copy, pricing, layout features that support this prediction. This is the "expert forecast" block — write like you're telling a colleague "here's what we expect to happen and why, before the test runs" — not a checklist. Anything under 200 words reads as shallow.
     - "insights": Array of 2–4 named factors. Each insight has:
         - "title": Short scannable label, 3–6 words. e.g. "Anchoring Psychology", "Cognitive Load Reduction".
         - "body": One paragraph (3–6 sentences) explaining a specific psychological, behavioral, or technical factor that contributed. Reference the site's actual data.
-    - "conclusion": 1–2 sentences stating the core takeaway. The "so what" of the analysis.
+    - "summary": **Write this LAST, after the insights above — it is a distillation of them, not a preamble to them.** One tight paragraph of **40–60 words** naming the single most important reason this outcome happens, grounded in the specific page element, copy, or pricing mechanism that drives it. These render side by side with the insights in a card carousel, so it must be the same scale as one insight body — a 200-word essay here breaks the layout. Pick the one factor that matters most; do not recap all of them.
 
   "nextTest":
     - "bridge" (optional): One sentence connecting the analysis to the suggested next test. Use this when the next test naturally extends the learning.

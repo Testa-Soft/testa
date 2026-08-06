@@ -317,7 +317,7 @@ export class DecisionTreeBuilder {
               treeContext,
             ) + `\n\nIMPORTANT: Your previous response was missing required content. ` +
               `EVERY branch (win/loss/inconclusive) MUST contain ALL THREE:\n` +
-              `  - "analysis": object with non-empty "summary" (250+ words), at least one "insights" entry, and non-empty "conclusion"\n` +
+              `  - "analysis": object with at least one "insights" entry and a non-empty "summary" (40–60 words, written after the insights and distilling them)\n` +
               `  - "recommendation": multi-channel exploitation plan, 250+ words, with the four numbered sections (Email, Paid Ads, On-Site, Post-Purchase)\n` +
               `  - "nextTest": object with non-empty "testIdea", "hypothesis", and "rationale"\n` +
               `The bolded "**Tactic:**" markdown style is allowed ONLY inside \`recommendation\`. Do NOT use numbered "1." / "2." headers inside summary or insights.`;
@@ -407,7 +407,7 @@ export function synthesizeInterpretation(b: {
     readonly outcome: string;
     readonly summary: string;
     readonly insights: readonly { readonly title: string; readonly body: string }[];
-    readonly conclusion: string;
+    readonly conclusion?: string;
   };
   readonly nextTest?: {
     readonly bridge?: string;

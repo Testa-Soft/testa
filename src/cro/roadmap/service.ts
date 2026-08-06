@@ -51,7 +51,9 @@ const branchSchema = z.object({
     outcome: z.string(),
     summary: z.string(),
     insights: z.array(z.object({ title: z.string(), body: z.string() })).default([]),
-    conclusion: z.string(),
+    // Retired field — no longer requested from the model. Kept optional so
+    // pre-existing audits that stored a conclusion still parse on read.
+    conclusion: z.string().optional(),
   }).optional(),
   nextTest: z.object({
     bridge: z.string().optional(),
@@ -283,7 +285,9 @@ const branchContentSchema = z.object({
     outcome: z.string(),
     summary: z.string(),
     insights: z.array(branchInsightSchema).default([]),
-    conclusion: z.string(),
+    // Retired field — no longer requested from the model. Kept optional so
+    // pre-existing audits that stored a conclusion still parse on read.
+    conclusion: z.string().optional(),
   }),
   nextTest: z.object({
     bridge: z.string().optional(),
@@ -347,11 +351,10 @@ export const NODE_BRANCHES_SCHEMA_HINT = `{
   "win": {
     "analysis": {
       "outcome": "Why It Would Win",
-      "summary": "Cohesive expert paragraph (250–350 words). Predict WHY this hypothesis is likely to win given the actual screenshots + business context. Name the specific page elements, copy, and on-page evidence that support this prediction. Avoid generic CRO platitudes.",
       "insights": [
         { "title": "Short psych/UX factor (3–6 words)", "body": "One paragraph explaining a specific behavioral / pricing / trust / friction mechanism that contributed. Reference the actual site." }
       ],
-      "conclusion": "1–2 sentence takeaway. The 'so what' of the analysis."
+      "summary": "Written LAST, after the insights above. 40–60 words distilling those insights into the single most important reason this outcome happens. Name the specific page element or mechanism that drives it. Not a restatement of every insight — the one that matters."
     },
     "recommendation": "Multi-channel exploitation plan (250–350 words). How to take this test outcome and amplify it across the business. MUST be structured as numbered sections with bolded sub-headings: (1) Email Marketing — 2 specific tactics with concrete examples; (2) Paid Ads (Meta / Google) — 2 specific tactics; (3) On-Site & Product — 2 specific tactics; (4) Post-Purchase / Lifecycle — 1–2 tactics. Each tactic gets 2–3 sentences of technical detail.",
     "nextTest": {
