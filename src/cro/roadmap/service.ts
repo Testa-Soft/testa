@@ -112,6 +112,11 @@ const roadmapZodSchema = z.object({
       z.object({
         id: z.string(),
         name: z.string(),
+        // Competitor homepage. Optional-with-default rather than required:
+        // web_search occasionally names a competitor it cannot resolve a
+        // clean URL for, and failing the whole competitive block over a
+        // missing link is far worse than an empty string.
+        website: z.string().default(""),
         philosophy: z.string(),
         freeTier: z.string(),
         entryPaidPrice: z.string(),
@@ -197,6 +202,11 @@ export const competitivePartialSchema = z.object({
       z.object({
         id: z.string(),
         name: z.string(),
+        // Competitor homepage. Optional-with-default rather than required:
+        // web_search occasionally names a competitor it cannot resolve a
+        // clean URL for, and failing the whole competitive block over a
+        // missing link is far worse than an empty string.
+        website: z.string().default(""),
         philosophy: z.string(),
         freeTier: z.string(),
         entryPaidPrice: z.string(),
@@ -406,7 +416,8 @@ export const ROADMAP_SCHEMA_HINT = `{
     "description": "string",
     "competitors": [
       {
-        "id": "string", "name": "string", "philosophy": "string",
+        "id": "string", "name": "string", "website": "https://competitor.com",
+        "philosophy": "string",
         "freeTier": "string", "entryPaidPrice": "string", "valueMetric": "string",
         "enterpriseApproach": "string", "keyStrength": "string", "keyVulnerability": "string",
         "scores": { "usability": 0, "clarity": 0, "friction": 0, "trust": 0, "style": 0 }
@@ -459,7 +470,8 @@ export const COMPETITIVE_SCHEMA_HINT = `{
     "description": "string",
     "competitors": [
       {
-        "id": "string", "name": "string", "philosophy": "string",
+        "id": "string", "name": "string", "website": "https://competitor.com",
+        "philosophy": "string",
         "freeTier": "string", "entryPaidPrice": "string", "valueMetric": "string",
         "enterpriseApproach": "string", "keyStrength": "string", "keyVulnerability": "string",
         "scores": { "usability": 0, "clarity": 0, "friction": 0, "trust": 0, "style": 0 }

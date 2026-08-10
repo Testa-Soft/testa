@@ -562,6 +562,7 @@ ${ctx}
 
 TASK:
 COMPETITIVE POSITIONING: Identify 2-3 direct competitors for the business described in the observations.
+- For each competitor, give its real homepage URL in \`website\` (absolute, including https://). Use only a URL you actually saw — never guess or construct one from the brand name. If you cannot confirm the real URL, return an empty string.
 - Benchmark the current business against these competitors across dimensions: Philosophy, Free tier, Entry paid price, Value metric, Enterprise approach, Key strength, Key vulnerability.
 - Assign scores (0-10) for each competitor on Usability, Clarity, Friction, Trust, and Style.
 - Provide a strategic insight on how to beat them.

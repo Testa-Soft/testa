@@ -181,6 +181,8 @@ export interface CompetitorScores {
 export interface CompetitorEntry {
   readonly id: string;
   readonly name: string;
+  /** Competitor homepage URL. Empty string when the model could not resolve one. */
+  readonly website: string;
   readonly philosophy: string;
   readonly freeTier: string;
   readonly entryPaidPrice: string;
@@ -332,6 +334,15 @@ export const AuditRequestSchema = z.object({
    * Reuses `webhookSecret` for signing.
    */
   screenshotsWebhookUrl: z.string().optional(),
+  /**
+   * Optional webhook fired the moment competitive research settles —
+   * mid-analysis, ahead of the `audit.analysis.complete` webhook and long
+   * before any roadmap exists. Carries `{ event, auditId, analysisId,
+   * runId, competitors[] }` so crobot can raise a Klaviyo event naming the
+   * lead's competitors while they are still deciding whether to unlock.
+   * Reuses `webhookSecret` for signing.
+   */
+  competitorsWebhookUrl: z.string().optional(),
   // Populated after the first successful run completes; lets recovery skip
   // re-running an audit that finished but lost its completion handler.
   analysisId: z.string().optional(),

@@ -74,6 +74,7 @@ function buildUserPrompt(corePrompt: string): string {
 
 You have a \`web_search\` tool available. Use it 1–3 times to find:
 - 2–4 actual competitors operating in the same vertical
+- Each competitor's real homepage URL (report it verbatim in \`website\`; empty string if you never saw it in a search result)
 - Real public information about each competitor's pricing, positioning, or differentiators
 
 After your research, respond with a SINGLE JSON object — no prose before or
