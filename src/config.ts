@@ -151,6 +151,104 @@ export const CRO_PROVIDER = (
     : "claude"
 ) as "claude" | "gemini";
 
+// ── Job queue tunables ───────────────────────────────────────────────────────
+
+/**
+ * Durable inbox job queue (`src/cro/queue/`). Audit and roadmap requests are
+ * written to the `jobs` table as `pending` (the inbox), and a background
+ * worker relays them into execution under a per-queue concurrency cap so N
+ * simultaneous requests can't collectively blow the LLM provider's rate/token
+ * limits.
+ *
+ * Two independent queues, each with its own cap:
+ *   - `analysis` — audit + roadmap jobs (LLM-heavy).
+ *   - `crawl`    — crawl jobs (browser-heavy).
+ *
+ * Caps are enforced per process. On a single-instance deploy (the current
+ * Fly topology, where the orchestrator owns in-process background promises)
+ * this is a strict global cap. For multi-instance the cap becomes per-process
+ * — see `job-queue.ts` for the advisory-lock upgrade path.
+ */
+export const QUEUE = {
+  /** Max audit + roadmap jobs running concurrently. Default 2. */
+  analysisConcurrency: numEnv("ANALYSIS_QUEUE_CONCURRENCY", 2),
+  /** Max crawl jobs running concurrently. Default 2. */
+  crawlConcurrency: numEnv("CRAWL_QUEUE_CONCURRENCY", 2),
+  /** Worker poll interval (ms) between claim sweeps. Default 2000. */
+  pollMs: numEnv("QUEUE_POLL_MS", 2000),
+  /**
+   * A `running` job whose heartbeat is older than this is treated as owned by
+   * a dead process and requeued (subject to the restart budget). Default 120s
+   * — matches the prior boot-recovery threshold.
+   */
+  staleAfterSec: numEnv("QUEUE_STALE_AFTER_SEC", 120),
+  /** Hard cap on automatic requeues of a stalled job (poison-pill guard). Default 2. */
+  maxRestarts: numEnv("QUEUE_MAX_RESTARTS", 2),
+  /**
+   * Whether THIS process runs the queue worker. Default on. Set
+   * `QUEUE_WORKER_ENABLED=false` on extra web machines when scaling out, so
+   * exactly one process drains the queue and the per-process concurrency caps
+   * stay a strict GLOBAL cap (otherwise N machines = N× the caps). The DB
+   * inbox still coordinates safely either way via FOR UPDATE SKIP LOCKED.
+   */
+  workerEnabled: process.env["QUEUE_WORKER_ENABLED"] !== "false",
+} as const;
+
+// ── Failure retry / backoff ──────────────────────────────────────────────────
+
+/**
+ * Automatic backoff-retry for jobs that fail with a TRANSIENT LLM/capacity
+ * error (see `isRetryableFailure`). Instead of a terminal failure, the job is
+ * rescheduled `pending` with a `next_attempt_at` in the future; the queue
+ * worker only picks it up once that time passes. Deterministic failures are
+ * NOT retried — they'd just fail again.
+ *
+ * Defaults give ~1m → ~3m → ~9m (base 60s × factor 3), 3 retries, then a
+ * terminal failure. Tune per environment via env.
+ */
+export const RETRY = {
+  /** Max automatic retries after the first failure. 0 disables auto-retry. */
+  maxAttempts: numEnv("JOB_RETRY_MAX_ATTEMPTS", 3),
+  /** Base backoff (seconds) for the first retry. */
+  baseDelaySec: numEnv("JOB_RETRY_BASE_SEC", 60),
+  /** Exponential factor between retries. */
+  factor: numEnv("JOB_RETRY_FACTOR", 3),
+} as const;
+
+/**
+ * Backoff delay (seconds) before the retry that follows `priorRetries` earlier
+ * retries (0 → first retry). Exponential with ±15% jitter so a fleet of jobs
+ * that all failed on the same provider blip don't retry in lockstep.
+ */
+export function computeBackoffSec(priorRetries: number): number {
+  const base = RETRY.baseDelaySec * Math.pow(RETRY.factor, Math.max(0, priorRetries));
+  const jitter = base * 0.15 * (Math.random() * 2 - 1);
+  return Math.round(base + jitter);
+}
+
+// ── LLM / browser concurrency gates ──────────────────────────────────────────
+
+/**
+ * Process-wide concurrency ceilings applied below the queue, so that even
+ * within the allowed number of concurrent jobs the fan-out of individual
+ * calls can't exceed a provider/resource limit.
+ *
+ *   - `anthropic` / `gemini` — in-flight LLM HTTP calls per provider. Separate
+ *     because the two providers have independent quotas. Applied in
+ *     `src/observability/llm-instrument.ts`.
+ *   - `browserLaunch` — concurrent headless Chromium instances, held for the
+ *     whole crawl (launch → close). Applied at every `chromium.launch` site.
+ *
+ * `anthropic` keeps its legacy env name (`ANTHROPIC_GLOBAL_CONCURRENCY`) for
+ * back-compat; the value is read in `global-semaphore.ts`.
+ */
+export const GATES = {
+  /** In-flight Gemini calls process-wide. Default 4. */
+  geminiConcurrency: numEnv("GEMINI_GLOBAL_CONCURRENCY", 4),
+  /** Concurrent headless browsers process-wide. Default 2. */
+  browserConcurrency: numEnv("BROWSER_LAUNCH_CONCURRENCY", 2),
+} as const;
+
 // ── Variation generator tunables ─────────────────────────────────────────────
 
 export const VARIATION = {

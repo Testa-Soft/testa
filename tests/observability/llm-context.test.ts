@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   runWithLlmContext,
   getAmbientLlmContext,
+  ambientLogFields,
 } from "../../src/observability/llm-context.js";
 
 describe("runWithLlmContext", () => {
@@ -54,6 +55,57 @@ describe("runWithLlmContext", () => {
     expect(seen?.auditId).toBe("inner");
   });
 
+  it("propagates url and lets a nested wrap inherit it", async () => {
+    const seen = await runWithLlmContext(
+      { auditId: "aud", jobId: "job", url: "https://example.com" },
+      async () =>
+        runWithLlmContext({ taskName: "roadmap" }, async () => getAmbientLlmContext()),
+    );
+    expect(seen?.url).toBe("https://example.com");
+    expect(seen?.taskName).toBe("roadmap");
+  });
+});
+
+describe("ambientLogFields (pino mixin)", () => {
+  it("returns empty outside any run", () => {
+    expect(ambientLogFields()).toEqual({});
+  });
+
+  it("emits crobot-aligned snake_case keys for the set fields", async () => {
+    const fields = await runWithLlmContext(
+      {
+        auditId: "job-abc",
+        jobId: "roadmap-9",
+        url: "https://shop.example",
+        analysisId: "an-1",
+        roadmapId: "rm-1",
+        taskName: "roadmap",
+      },
+      async () => ambientLogFields(),
+    );
+    expect(fields).toEqual({
+      analysis_id: "an-1",
+      roadmap_id: "rm-1",
+      url: "https://shop.example",
+      task_name: "roadmap",
+      job_id: "roadmap-9",
+    });
+    // internal camelCase field names never leak into logs
+    expect(fields).not.toHaveProperty("auditId");
+    expect(fields).not.toHaveProperty("analysisId");
+  });
+
+  it("omits ids that aren't set (e.g. no roadmap_id on an audit-only run)", async () => {
+    const fields = await runWithLlmContext(
+      { analysisId: "an-2", url: "https://x.io" },
+      async () => ambientLogFields(),
+    );
+    expect(fields).toEqual({ analysis_id: "an-2", url: "https://x.io" });
+    expect(fields).not.toHaveProperty("roadmap_id");
+  });
+});
+
+describe("runWithLlmContext (isolation)", () => {
   it("contexts are isolated across concurrent runs", async () => {
     const [a, b] = await Promise.all([
       runWithLlmContext({ auditId: "A" }, async () => {

@@ -1,17 +1,21 @@
 /**
  * Audit routes — POST /api/audit, POST /api/audit/:id/roadmap, GET /api/audit/:id,
- *                GET /api/jobs/:id, GET /api/audit/:id/roadmap/:roadmapId
+ *                GET /api/jobs/:id, POST /api/jobs/:id/retry,
+ *                GET /api/audit/:id/roadmap/:roadmapId
  *
- * Long-running operations return 202 and fire webhooks on completion.
- * Job state is persisted in Postgres via jobRepo and the full request
- * payload is stored in jobs.metadata so the boot-time recovery sweep
- * (shared/recovery.ts) can re-invoke the orchestrator after a crash.
+ * Long-running operations are ENQUEUED, not started inline: the handler writes
+ * the request to the `jobs` table as `pending` (the durable inbox) with the
+ * full payload in jobs.metadata, and returns 202. The background queue worker
+ * (src/cro/queue/) relays pending jobs into execution under a per-queue
+ * concurrency cap, so a burst of requests can't collectively blow the LLM
+ * provider's limits. The persisted payload also lets the worker re-run a job
+ * after a crash. Clients poll GET /api/audit/:id (or /api/jobs/:id) for the
+ * real state (`pending` → `running` → `complete`/`failed`).
  */
 
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { Hono } from "hono";
-import type { AuditOrchestrator } from "../orchestrator.js";
 import { analysisRepo, jobRepo, taskRepo, type Db } from "../shared/db.js";
 import {
   AuditRequestSchema,
@@ -19,21 +23,17 @@ import {
   type AuditRequest,
   type RoadmapRequest,
 } from "../shared/types.js";
-import { startAudit, startRoadmap } from "./runner.js";
 import { VARIATION_ROOT } from "../../workflows/variation-generator/storage/variation-store.js";
 
-export function createAuditRoutes(
-  orchestrator: AuditOrchestrator,
-  db: Db,
-  appUrl: string,
-): Hono {
+export function createAuditRoutes(db: Db, appUrl: string): Hono {
   const app = new Hono();
 
   /**
-   * POST /api/audit — Start a new CRO audit.
+   * POST /api/audit — Enqueue a new CRO audit.
    *
-   * Persists the full request body in jobs.metadata so the recovery sweep
-   * can re-invoke the orchestrator with the same inputs after a crash.
+   * Persists the full request body in jobs.metadata (status `pending`). The
+   * queue worker picks it up under the analysis-queue cap and the recovery
+   * sweep can re-invoke the orchestrator with the same inputs after a crash.
    */
   app.post("/api/audit", async (c) => {
     const body = await c.req.json();
@@ -48,11 +48,8 @@ export function createAuditRoutes(
 
     const auditId = generateId();
 
+    // Enqueue only — the worker flips this to `running` and dispatches it.
     await jobRepo.create(db, auditId, "audit", request);
-    await jobRepo.updateStatus(db, auditId, "running", "Starting audit");
-    await jobRepo.heartbeat(db, auditId);
-
-    startAudit(orchestrator, db, appUrl, auditId, request);
 
     return c.json({ auditId, status: "started" }, 202);
   });
@@ -103,11 +100,9 @@ export function createAuditRoutes(
 
     const roadmapId = generateId();
 
+    // Enqueue only — the worker relays this pending roadmap into execution
+    // under the analysis-queue cap.
     await jobRepo.create(db, roadmapId, "roadmap", request, id);
-    await jobRepo.updateStatus(db, roadmapId, "running", "Starting roadmap generation");
-    await jobRepo.heartbeat(db, roadmapId);
-
-    startRoadmap(orchestrator, db, appUrl, roadmapId, request);
 
     return c.json({ auditId: id, roadmapId, status: "started" }, 202);
   });
@@ -160,13 +155,43 @@ export function createAuditRoutes(
 
     const newAuditId = generateId();
 
+    // Enqueue only — re-analysis (skipCrawl) runs through the same worker.
     await jobRepo.create(db, newAuditId, "audit", newRequest);
-    await jobRepo.updateStatus(db, newAuditId, "running", "Starting re-analysis");
-    await jobRepo.heartbeat(db, newAuditId);
-
-    startAudit(orchestrator, db, appUrl, newAuditId, newRequest);
 
     return c.json({ auditId: newAuditId, status: "started" }, 202);
+  });
+
+  /**
+   * POST /api/jobs/:id/retry — Coarse, whole-job retry.
+   *
+   * Re-enqueues a terminal (failed/complete) job by resetting it to `pending`
+   * with a fresh restart budget and clearing the prior error/result. The
+   * worker re-runs it from scratch using the persisted request payload. For an
+   * audit this re-crawls; to re-analyse existing screenshots without crawling,
+   * use POST /api/audit/:id/regenerate instead.
+   */
+  app.post("/api/jobs/:id/retry", async (c) => {
+    const id = c.req.param("id");
+    const job = await jobRepo.getById(db, id);
+    if (!job) return c.json({ error: "Job not found" }, 404);
+
+    if (job.status === "pending" || job.status === "running") {
+      return c.json(
+        { error: `Job is already ${job.status}; nothing to retry`, status: job.status },
+        409,
+      );
+    }
+    if (!job.metadata) {
+      return c.json(
+        { error: "Job has no persisted request payload — cannot retry" },
+        400,
+      );
+    }
+
+    const updated = await jobRepo.requeueForRetry(db, id);
+    if (!updated) return c.json({ error: "Job not found" }, 404);
+
+    return c.json({ id, type: job.type, status: "queued" }, 202);
   });
 
   /**

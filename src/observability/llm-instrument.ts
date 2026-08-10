@@ -16,7 +16,7 @@ import { createLogger } from "../logger.js";
 import { metrics } from "./datadog-metrics.js";
 import { logEvent } from "./event-log.js";
 import { getAmbientLlmContext } from "./llm-context.js";
-import { withAnthropicGate } from "../ai/global-semaphore.js";
+import { withAnthropicGate, withGeminiGate } from "../ai/global-semaphore.js";
 
 const log = createLogger("llm");
 
@@ -143,12 +143,18 @@ export async function withLlmCall<T>(
         taskName: rawCtx.taskName ?? ambient.taskName,
       }
     : rawCtx;
-  // Route Anthropic calls through the global concurrency gate so
+  // Route every call through its provider's global concurrency gate so
   // crawl-phase + classification + post-crawl batched analysis can't
-  // collectively blow the rate limit even when each phase respects its
-  // own per-phase cap. Non-Anthropic providers (e.g. Gemini variation
-  // generator) skip the gate — they have their own quota.
-  const gated = ctx.provider === "claude" ? withAnthropicGate(fn) : fn();
+  // collectively blow the rate limit even when each phase respects its own
+  // per-phase cap. Anthropic and Gemini have independent quotas and thus
+  // independent gates; the Gemini gate covers the CRO_PROVIDER=gemini path,
+  // the cross-provider fallback, and the variation generator.
+  const gated =
+    ctx.provider === "claude"
+      ? withAnthropicGate(fn)
+      : ctx.provider === "gemini"
+        ? withGeminiGate(fn)
+        : fn();
   const start = Date.now();
   try {
     const result = await gated;
@@ -172,8 +178,10 @@ export async function withLlmCall<T>(
         ? { cacheReadTokens: usage.cacheReadTokens }
         : {}),
       ...(finishReason ? { finishReason } : {}),
-      ...(ctx.auditId ? { auditId: ctx.auditId } : {}),
-      ...(ctx.runId ? { runId: ctx.runId } : {}),
+      // Correlation ids (analysis_id / job_id / url / task_name) are injected
+      // globally by the logger mixin from the ambient context. run_id is the
+      // crawl-run id (screenshots dir), not in that set, so tag it here.
+      ...(ctx.runId ? { run_id: ctx.runId } : {}),
     });
 
     metrics.distribution("llm.duration_ms", durationMs, {
@@ -220,8 +228,7 @@ export async function withLlmCall<T>(
       durationMs,
       ...(status !== undefined ? { status } : {}),
       err: message,
-      ...(ctx.auditId ? { auditId: ctx.auditId } : {}),
-      ...(ctx.runId ? { runId: ctx.runId } : {}),
+      ...(ctx.runId ? { run_id: ctx.runId } : {}),
     });
 
     metrics.distribution("llm.duration_ms", durationMs, {

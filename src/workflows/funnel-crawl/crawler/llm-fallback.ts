@@ -195,7 +195,7 @@ export async function askLlm(
   actionContext?: string,
   onRound?: (event: RoundCompleteEvent) => void,
   pageType?: string,
-): Promise<{ actions: readonly PlannedAction[]; isTerminal: boolean; pageType: string; reasoning: string }> {
+): Promise<{ actions: readonly PlannedAction[]; isTerminal: boolean; pageType: string; reasoning: string; llmError?: string }> {
   // Check cache (skip when re-consulting with context)
   if (!actionContext) {
     const cacheKey = buildCacheKey(snapshot);
@@ -283,11 +283,15 @@ ${JSON.stringify(compactSnapshot, null, 2)}`;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     logger.warning(`LLM fallback failed: ${msg}`);
+    // `llmError` distinguishes an unreachable LLM (transport/capacity failure)
+    // from a genuine "nothing to click here" empty-actions result. The crawl
+    // loop uses it to tell a broken crawl apart from a real dead-end.
     return {
       actions: [],
       isTerminal: false,
       pageType: "unknown",
       reasoning: `LLM fallback error: ${msg}`,
+      llmError: msg,
     };
   }
 }

@@ -11,6 +11,7 @@
  */
 
 import { chromium } from "playwright";
+import { acquireBrowserSlot } from "../ai/browser-gate.js";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { GoogleGenAI } from "@google/genai";
 
@@ -103,7 +104,12 @@ export class CroServices {
     const store = new ScreenshotStore(runId);
     await store.init();
 
-    const browser = await chromium.launch({ headless: true });
+    // Hold a global browser slot for the whole capture (launch → close).
+    const releaseBrowserSlot = await acquireBrowserSlot();
+    const browser = await chromium.launch({ headless: true }).catch((err) => {
+      releaseBrowserSlot();
+      throw err;
+    });
 
     try {
       const context = await browser.newContext({
@@ -192,6 +198,7 @@ export class CroServices {
       };
     } finally {
       await browser.close().catch(() => {});
+      releaseBrowserSlot();
     }
   }
 

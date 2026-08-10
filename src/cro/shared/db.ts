@@ -53,6 +53,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   metadata TEXT,
   heartbeat_at TIMESTAMPTZ,
   restart_count INTEGER NOT NULL DEFAULT 0,
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
@@ -62,6 +64,11 @@ CREATE TABLE IF NOT EXISTS jobs (
 -- no-ops there.
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS heartbeat_at TIMESTAMPTZ;
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS restart_count INTEGER NOT NULL DEFAULT 0;
+-- Failure backoff-retry bookkeeping (distinct from restart_count, which counts
+-- crash reclaims). retry_count = transient-failure retries taken;
+-- next_attempt_at gates when a rescheduled pending job becomes claimable.
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS retry_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS tasks (
   id TEXT PRIMARY KEY,
@@ -295,6 +302,8 @@ export interface JobRow {
   readonly metadata: string | null;
   readonly heartbeat_at: string | null;
   readonly restart_count: number;
+  readonly retry_count: number;
+  readonly next_attempt_at: string | null;
   readonly created_at: string;
   readonly updated_at: string;
 }
@@ -412,6 +421,153 @@ export const jobRepo = {
       [id],
     );
     return r.rows[0]?.restart_count ?? 0;
+  },
+
+  // ── Queue worker helpers ──
+  //
+  // The inbox queue (src/cro/queue/) uses these to relay `pending` rows into
+  // `running` under a per-queue concurrency cap. `create` already inserts as
+  // `pending`, so the enqueue side needs no new method — routes simply stop
+  // flipping the row to `running` themselves.
+
+  /** Count `running` jobs whose type is in the given set (a queue's cap denominator). */
+  async countRunningByTypes(db: Db, types: readonly string[]): Promise<number> {
+    await ensureReady();
+    const r = await db.query<{ n: number }>(
+      "SELECT COUNT(*)::int AS n FROM jobs WHERE status = 'running' AND type = ANY($1::text[])",
+      [types as string[]],
+    );
+    return r.rows[0]?.n ?? 0;
+  },
+
+  /**
+   * Atomically claim up to `limit` of the oldest `pending` jobs whose type is
+   * in `types`, flipping them to `running` and stamping a heartbeat. Returns
+   * the claimed rows (post-update).
+   *
+   * `FOR UPDATE SKIP LOCKED` guarantees no two workers (across instances or
+   * concurrent ticks) claim the same row — a second claimant skips rows the
+   * first has locked. This is the transactional-inbox relay step.
+   */
+  async claimPending(db: Db, types: readonly string[], limit: number): Promise<JobRow[]> {
+    await ensureReady();
+    if (limit <= 0) return [];
+    const r = await db.query<JobRow>(
+      `UPDATE jobs
+         SET status = 'running',
+             heartbeat_at = NOW(),
+             updated_at = CURRENT_TIMESTAMP
+       WHERE id IN (
+         SELECT id FROM jobs
+          WHERE status = 'pending'
+            AND type = ANY($1::text[])
+            AND (next_attempt_at IS NULL OR next_attempt_at <= NOW())
+          ORDER BY next_attempt_at NULLS FIRST, created_at
+          FOR UPDATE SKIP LOCKED
+          LIMIT $2
+       )
+       RETURNING *`,
+      [types as string[], limit],
+    );
+    return r.rows;
+  },
+
+  /**
+   * Atomically claim every `running` job whose heartbeat is stale (older than
+   * `staleAfterSec`, or never set) by bumping its heartbeat, and return the
+   * pre-bump snapshot so the caller can requeue or fail it based on
+   * `restart_count`. Race-safe across workers via `FOR UPDATE SKIP LOCKED`.
+   *
+   * Only targets `running` — `pending` jobs are simply waiting for a slot and
+   * are never "stale".
+   */
+  async claimStaleRunning(db: Db, staleAfterSec: number): Promise<JobRow[]> {
+    await ensureReady();
+    const r = await db.query<JobRow>(
+      `UPDATE jobs
+         SET heartbeat_at = NOW(), updated_at = CURRENT_TIMESTAMP
+       WHERE id IN (
+         SELECT id FROM jobs
+          WHERE status = 'running'
+            AND (heartbeat_at IS NULL OR heartbeat_at < NOW() - make_interval(secs => $1))
+          FOR UPDATE SKIP LOCKED
+       )
+       RETURNING *`,
+      [staleAfterSec],
+    );
+    return r.rows;
+  },
+
+  /**
+   * Return a stalled/failed job to the `pending` inbox so the worker
+   * re-dispatches it under the cap. Clears the heartbeat (a pending row has no
+   * live owner) and next_attempt_at (crash-reclaimed jobs retry immediately,
+   * no backoff), but preserves restart_count/retry_count — the caller bumps
+   * those separately.
+   */
+  async resetToPending(db: Db, id: string, step?: string): Promise<void> {
+    await ensureReady();
+    await db.query(
+      "UPDATE jobs SET status = 'pending', heartbeat_at = NULL, next_attempt_at = NULL, step = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1",
+      [id, step ?? null],
+    );
+  },
+
+  /**
+   * Reschedule a job that failed with a TRANSIENT error for a later retry:
+   * back to `pending`, but not claimable until `delaySec` from now
+   * (next_attempt_at). Bumps retry_count and records the error. Returns the
+   * new retry_count so the caller can log the attempt number.
+   *
+   * Deterministic failures should NOT come here — use `fail` for those.
+   */
+  async scheduleRetry(
+    db: Db,
+    id: string,
+    delaySec: number,
+    error: string,
+  ): Promise<number> {
+    await ensureReady();
+    const r = await db.query<{ retry_count: number }>(
+      `UPDATE jobs
+         SET status = 'pending',
+             heartbeat_at = NULL,
+             error = $2,
+             retry_count = retry_count + 1,
+             next_attempt_at = NOW() + make_interval(secs => $3),
+             step = $4,
+             updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1
+       RETURNING retry_count`,
+      [id, error, delaySec, `Retry scheduled in ${delaySec}s`],
+    );
+    return r.rows[0]?.retry_count ?? 0;
+  },
+
+  /**
+   * Manual coarse retry (POST /api/jobs/:id/retry). Resets a terminal job to
+   * `pending` with a fresh restart budget and clears the prior error/result,
+   * so the worker re-runs it from scratch using the persisted request payload.
+   * Returns the updated row, or null if the job doesn't exist.
+   */
+  async requeueForRetry(db: Db, id: string): Promise<JobRow | null> {
+    await ensureReady();
+    const r = await db.query<JobRow>(
+      `UPDATE jobs
+         SET status = 'pending',
+             heartbeat_at = NULL,
+             next_attempt_at = NULL,
+             error = NULL,
+             result = NULL,
+             restart_count = 0,
+             retry_count = 0,
+             step = 'Requeued by manual retry',
+             updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1
+       RETURNING *`,
+      [id],
+    );
+    return r.rows[0] ?? null;
   },
 };
 

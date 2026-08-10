@@ -11,7 +11,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { createGeminiClient, isGeminiConfigured } from "./shared/gemini.js";
 import { createAnthropicClient } from "../ai/anthropic-provider.js";
 import { createCroDatabase, startCleanupInterval, type Db } from "./shared/db.js";
-import { recoverStaleJobs } from "./shared/recovery.js";
+import { JobQueueWorker } from "./queue/job-queue.js";
 import { croAuthMiddleware } from "./middleware.js";
 
 import { createAnalysisService } from "./analysis/service.js";
@@ -35,7 +35,7 @@ import { CroServices } from "./services.js";
 import { AuditOrchestrator } from "./orchestrator.js";
 import { ClaudeClient } from "../ai/claude-client.js";
 import { createCrawlerLogger } from "../logger.js";
-import { MODELS } from "../config.js";
+import { MODELS, QUEUE } from "../config.js";
 import type { CroConfig } from "./shared/types.js";
 
 export function createCroRoutes(config: CroConfig): Hono {
@@ -156,20 +156,22 @@ export function createCroRoutes(config: CroConfig): Hono {
   app.route("/", outcomeRoutes);
   app.route("/", quizRoutes);
 
-  // Mount audit routes
-  const auditRoutes = createAuditRoutes(orchestrator, db, appUrl);
+  // Mount audit routes (enqueue-only; the queue worker dispatches).
+  const auditRoutes = createAuditRoutes(db, appUrl);
   app.route("/", auditRoutes);
 
-  // Boot-time crash recovery: scan for jobs whose owning process died and
-  // either re-run them from their persisted request payload or mark them
-  // failed once the restart cap is hit. Fire-and-forget — we don't block
-  // server startup on it.
-  recoverStaleJobs(db, orchestrator, appUrl).catch((err) => {
-    console.error(
-      "[cro-recovery] sweep failed at startup:",
-      err instanceof Error ? err.message : String(err),
-    );
-  });
+  // Durable inbox job queue. Relays `pending` audit/roadmap jobs into
+  // execution under a per-queue concurrency cap so simultaneous requests
+  // can't collectively blow the LLM provider's rate/token limits. Its poll
+  // loop also subsumes crash recovery: a job whose owning process died stops
+  // heartbeating and gets requeued (bounded by the restart budget) — so
+  // recovery is continuous, not boot-only.
+  if (QUEUE.workerEnabled) {
+    const queueWorker = new JobQueueWorker({ orchestrator, db, appUrl });
+    queueWorker.start();
+  } else {
+    console.log("[cro-queue] worker disabled on this process (QUEUE_WORKER_ENABLED=false)");
+  }
 
   // Granular CRO service routes — variation generation requires Gemini
   // (image model), the rest run on Claude. Mount only when Gemini is

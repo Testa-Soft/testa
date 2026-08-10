@@ -14,6 +14,7 @@
  */
 
 import { chromium } from "playwright";
+import { acquireBrowserSlot } from "../ai/browser-gate.js";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { GoogleGenAI } from "@google/genai";
 import { promises as fs } from "node:fs";
@@ -243,7 +244,12 @@ export class AuditOrchestrator {
 
     const heartbeat = this.startHeartbeat(opts.jobId);
     try {
-      return await this.runAuditInner(opts, pipelineStart, auditId, analysisId);
+      // Tag every log line in the run with the generated analysisId (the
+      // value returned to callers and logged by crobot as `analysis_id`) so
+      // logs join across services. Merges over the outer runner context.
+      return await runWithLlmContext({ analysisId }, () =>
+        this.runAuditInner(opts, pipelineStart, auditId, analysisId),
+      );
     } finally {
       heartbeat.stop();
     }
@@ -427,7 +433,13 @@ export class AuditOrchestrator {
     } else {
     // ── Normal path: launch browser and crawl ────────────────────────────
     this.logger.info(`Launching browser for ${opts.startUrl}`);
-    const browser = await chromium.launch({ headless: true });
+    // Hold a global browser slot for the whole crawl (launch → close) so
+    // concurrent audits can't spawn unbounded headless Chromium instances.
+    const releaseBrowserSlot = await acquireBrowserSlot();
+    const browser = await chromium.launch({ headless: true }).catch((err) => {
+      releaseBrowserSlot();
+      throw err;
+    });
 
     let manifest: FunnelCrawlOutput;
     try {
@@ -573,6 +585,7 @@ export class AuditOrchestrator {
       state.manifest = manifest;
     } finally {
       await browser.close().catch(() => {});
+      releaseBrowserSlot();
     }
     } // end normal crawl path
 

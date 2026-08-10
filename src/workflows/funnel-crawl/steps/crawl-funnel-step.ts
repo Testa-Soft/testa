@@ -1,4 +1,5 @@
 import { chromium } from "playwright";
+import { acquireBrowserSlot } from "../../../ai/browser-gate.js";
 import type { WorkflowStep } from "../../../core/types.js";
 import type { ClaudeClient } from "../../../ai/claude-client.js";
 import { StepError } from "../../../core/errors.js";
@@ -80,7 +81,13 @@ export function createCrawlFunnelStep(options?: {
       await store.init();
 
       logger.info(`Launching browser for ${input.startUrl}`);
-      const browser = await chromium.launch({ headless: true });
+      // Hold a global browser slot for the whole crawl (launch → close) so
+      // concurrent crawl runs can't spawn unbounded headless Chromium.
+      const releaseBrowserSlot = await acquireBrowserSlot();
+      const browser = await chromium.launch({ headless: true }).catch((err) => {
+        releaseBrowserSlot();
+        throw err;
+      });
 
       try {
         const browserContext = await browser.newContext({
@@ -161,6 +168,7 @@ export function createCrawlFunnelStep(options?: {
       } finally {
         logger.info("Closing browser");
         await browser.close().catch(() => {});
+        releaseBrowserSlot();
       }
     },
   };

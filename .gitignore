@@ -7,8 +7,10 @@ secrets/
 gen-lang-client-*.json
 *.tsbuildinfo
 coverage/
-storage/screenshots/*
-storage/variations/*
+# Runtime artifacts: screenshots, variations, the CRO sqlite db and the
+# regression verdict are all generated. Ignore the whole tree rather than
+# enumerating subdirs — a new runtime dir under storage/ should never
+# need a gitignore change to stay out of history.
+storage/
 *.db
 logs/
-storage/regression-verdict.json

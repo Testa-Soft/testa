@@ -18,6 +18,7 @@
 import pino from "pino";
 import { fileURLToPath } from "node:url";
 import type { CrawlerLogger } from "./workflows/funnel-crawl/types.js";
+import { ambientLogFields } from "./observability/llm-context.js";
 
 const LOG_LEVEL = process.env["LOG_LEVEL"] ?? "info";
 const LOG_FILE = process.env["LOG_FILE"] ?? "./logs/testa-agent.log";
@@ -66,10 +67,18 @@ if (ddApiKey) {
   });
 }
 
-/** Root pino logger. Prefer `createLogger(module)` for child loggers. */
+/**
+ * Root pino logger. Prefer `createLogger(module)` for child loggers.
+ *
+ * The `mixin` stamps the ambient run context (auditId / jobId / taskName /
+ * url) onto every log line — including child loggers and the `console.*`
+ * override — so logs are filterable by roadmap id or website with no
+ * per-call-site changes. Explicitly-logged fields win over the mixin.
+ */
 export const logger = pino({
   level: LOG_LEVEL,
   base: { pid: process.pid, ...ddBase },
+  mixin: ambientLogFields,
   transport: { targets },
 });
 

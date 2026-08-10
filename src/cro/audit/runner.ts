@@ -1,19 +1,80 @@
 /**
  * Shared launcher for audit and roadmap pipelines.
  *
- * Both the HTTP route handlers (`audit/routes.ts`) and the boot-time
- * crash-recovery sweep (`shared/recovery.ts`) call into here, so the
- * fire-and-forget completion / failure wiring lives in exactly one place.
+ * The queue worker's dispatcher (`queue/dispatch.ts`) calls into here for
+ * every claimed job — both freshly-enqueued requests and jobs requeued after
+ * a crash — so the fire-and-forget completion / failure wiring lives in
+ * exactly one place.
  *
  * The `start*` functions are deliberately synchronous (they return void):
  * the orchestrator runs in the background, status transitions happen via
- * jobRepo, and the caller is expected to have already created the job row.
+ * jobRepo, and the caller (the worker) has already claimed the job row and
+ * flipped it to `running`.
  */
 
 import type { AuditOrchestrator, AuditAnalysisResult, RoadmapGenerationResult } from "../orchestrator.js";
 import { jobRepo, type Db } from "../shared/db.js";
 import type { AuditRequest, RoadmapRequest } from "../shared/types.js";
 import { runWithLlmContext } from "../../observability/llm-context.js";
+import { createLogger } from "../../logger.js";
+import { isRetryableFailure } from "../../core/errors.js";
+import { RETRY, computeBackoffSec } from "../../config.js";
+
+// Milestone logger. Emits crobot-aligned event codes (UPPER_SNAKE_CASE `event`
+// field + snake_case correlation keys) at pipeline completion/failure so the
+// two services' logs read and query the same way. These callbacks fire outside
+// the run's async context, so correlation ids are passed explicitly here.
+const log = createLogger("cro-audit");
+
+/**
+ * Decide what happens to a failed job. A TRANSIENT LLM/capacity failure (see
+ * `isRetryableFailure`) is rescheduled with backoff — back to `pending` with a
+ * future `next_attempt_at` — until the retry budget is spent; only then, and
+ * for all deterministic failures, does it become a terminal `failed`. The
+ * queue worker picks rescheduled jobs back up once their backoff elapses.
+ *
+ * `eventBase` is the crobot-aligned failure event code (e.g.
+ * "CRO_AUDIT_ANALYSIS_FAILED"); a "<base>_RETRY_SCHEDULED" variant is logged
+ * when a retry is queued. `fields` carries the snake_case correlation ids.
+ */
+export async function settleFailedJob(
+  db: Db,
+  jobId: string,
+  err: unknown,
+  eventBase: string,
+  fields: Record<string, string>,
+): Promise<void> {
+  const msg = err instanceof Error ? err.message : String(err);
+
+  if (isRetryableFailure(err) && RETRY.maxAttempts > 0) {
+    const job = await jobRepo.getById(db, jobId).catch(() => null);
+    const priorRetries = job?.retry_count ?? 0;
+    if (priorRetries < RETRY.maxAttempts) {
+      const delaySec = computeBackoffSec(priorRetries);
+      const attempt = await jobRepo
+        .scheduleRetry(db, jobId, delaySec, msg)
+        .catch(() => 0);
+      log.warn(
+        {
+          event: `${eventBase.replace(/_FAILED$/, "")}_RETRY_SCHEDULED`,
+          ...fields,
+          retry_attempt: attempt,
+          max_attempts: RETRY.maxAttempts,
+          delay_sec: delaySec,
+          error: msg,
+        },
+        `${eventBase.replace(/_FAILED$/, "")}_RETRY_SCHEDULED`,
+      );
+      return;
+    }
+  }
+
+  log.error(
+    { event: eventBase, ...fields, retryable: String(isRetryableFailure(err)), error: msg },
+    eventBase,
+  );
+  await jobRepo.fail(db, jobId, msg).catch(() => {});
+}
 
 /**
  * Reshape orchestrator result into v1-compatible AnalysisResult shape.
@@ -73,12 +134,22 @@ export function startAudit(
   // withLlmCall (agents, services, gemini fallbacks, repair calls) is
   // auto-tagged with this auditId. The recorder then persists those calls
   // to llm_call_log without requiring per-call-site refactors.
-  runWithLlmContext({ auditId, jobId: auditId }, () =>
+  runWithLlmContext({ auditId, jobId: auditId, url: request.startUrl }, () =>
     orchestrator.runAudit({ ...request, jobId: auditId }),
   )
     .then(async (result) => {
       const v1Result = toV1Shape(result, appUrl);
       await jobRepo.complete(db, auditId, v1Result);
+      log.info(
+        {
+          event: "CRO_AUDIT_ANALYSIS_COMPLETED",
+          analysis_id: result.analysisId,
+          job_id: auditId,
+          url: request.startUrl,
+          test_ideas_count: result.testIdeas.length,
+        },
+        "CRO_AUDIT_ANALYSIS_COMPLETED",
+      );
       // Persist the orchestrator-generated analysisId on the job so roadmap
       // creation can resolve it. Merge into existing metadata so we don't
       // clobber the request payload.
@@ -114,15 +185,16 @@ export function startAudit(
           ...(request.webhookSecret !== undefined ? { webhookSecret: request.webhookSecret } : {}),
         };
         try {
+          // Enqueue the auto-roadmap as a pending sibling job — the queue
+          // worker relays it under the analysis-queue cap, just like a
+          // route-submitted roadmap. Do NOT start it inline here, or it would
+          // bypass the concurrency cap.
           await jobRepo.create(db, roadmapId, "roadmap", roadmapRequest, auditId);
-          await jobRepo.updateStatus(db, roadmapId, "running", "Auto-roadmap after analysis");
-          await jobRepo.heartbeat(db, roadmapId);
           console.log(
             `[audit] Auto-chaining roadmap ${roadmapId} for audit ${auditId} ` +
               `(autoRoadmap=true, ${likedSlugs.length}/${result.testIdeas.length} ` +
-              `test ideas auto-liked: ${likedSlugs.join(", ")})`,
+              `test ideas auto-liked: ${likedSlugs.join(", ")}) — enqueued as pending`,
           );
-          startRoadmap(orchestrator, db, appUrl, roadmapId, roadmapRequest);
         } catch (chainErr) {
           const msg = chainErr instanceof Error ? chainErr.message : String(chainErr);
           console.error(`[audit] Auto-roadmap kickoff for audit ${auditId} failed:`, msg);
@@ -132,9 +204,10 @@ export function startAudit(
       }
     })
     .catch(async (err) => {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[audit] Audit ${auditId} failed:`, msg);
-      await jobRepo.fail(db, auditId, msg).catch(() => {});
+      await settleFailedJob(db, auditId, err, "CRO_AUDIT_ANALYSIS_FAILED", {
+        job_id: auditId,
+        url: request.startUrl,
+      });
     });
 }
 
@@ -192,7 +265,13 @@ export function startRoadmap(
   // LLM call with the original analysisId so the console can group
   // crawl→analyze→roadmap calls under one audit timeline.
   runWithLlmContext(
-    { auditId: request.analysisId, jobId: roadmapId, taskName: "roadmap" },
+    {
+      auditId: request.analysisId,
+      jobId: roadmapId,
+      taskName: "roadmap",
+      analysisId: request.analysisId,
+      roadmapId,
+    },
     () =>
       orchestrator.generateRoadmap({
         auditId: request.analysisId,
@@ -207,10 +286,20 @@ export function startRoadmap(
   )
     .then(async (result) => {
       await jobRepo.complete(db, roadmapId, toV1RoadmapShape(result, appUrl));
+      log.info(
+        {
+          event: "CRO_AUDIT_ROADMAP_COMPLETED",
+          roadmap_id: roadmapId,
+          analysis_id: request.analysisId,
+          job_id: roadmapId,
+        },
+        "CRO_AUDIT_ROADMAP_COMPLETED",
+      );
     })
     .catch(async (err) => {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[audit] Roadmap ${roadmapId} failed:`, msg);
-      await jobRepo.fail(db, roadmapId, msg).catch(() => {});
+      await settleFailedJob(db, roadmapId, err, "CRO_AUDIT_ROADMAP_FAILED", {
+        roadmap_id: roadmapId,
+        analysis_id: request.analysisId,
+      });
     });
 }

@@ -22,6 +22,7 @@ import { isAllowedNavigation } from "./url-policy.js";
 import { getRecipe, scoreBranch, scoreCta, branchTier, type PlannedAction } from "./action-recipes.js";
 import { capturePage, type CaptureResult } from "./capture-page.js";
 import { askLlm } from "./llm-fallback.js";
+import { LlmUnavailableError } from "../../../core/errors.js";
 import { escalateToAgent, type Tier2Attempt } from "./agent-escalation.js";
 import { maybeDispatchSubagent } from "../subagents/dispatch.js";
 import type { TranscriptCollector } from "./transcript.js";
@@ -162,6 +163,11 @@ export async function runHeuristicCrawl(
   let iteration = 0;
   let consecutiveStuck = 0;
   let llmCallCount = 0;
+  // Transport-level LLM failures across the whole crawl (unreachable provider),
+  // NOT "no action found". If the crawl ends near-empty with these > 0, it was
+  // broken by an LLM outage — surface it so the job queue can retry with backoff.
+  let crawlLlmErrors = 0;
+  let lastCrawlLlmError: string | undefined;
   let agentCallCount = 0;
   let subagentDispatchCount = 0;
   let lastCaptureIteration = 0;
@@ -617,6 +623,8 @@ export async function runHeuristicCrawl(
         transcript: opts.transcript, iteration,
       });
       llmCallCount += t2.attempts.length;
+      crawlLlmErrors += t2.llmErrors;
+      if (t2.lastLlmError) lastCrawlLlmError = t2.lastLlmError;
       tier2Attempts = t2.attempts;
 
       if (t2.isTerminal || pspSensor.hasEvidence()) {
@@ -914,9 +922,49 @@ export async function runHeuristicCrawl(
 
   pspSensor.detach();
 
+  const pagesCaptured = session.getPages().length;
+  const lastUrl = page.url();
+  const terminalsFound = session.getStats().terminalsFound;
+
+  // Why did the loop stop? Computed from end state rather than labelling every
+  // break site — enough to answer "where did the crawl cut off and why".
+  //   llm_unavailable → the navigation LLM hard-failed (post-retry) at least once
+  //   max_iterations  → hit the iteration budget
+  //   reached_terminal→ found a checkout/payment/signup and wrapped up
+  //   no_more_actions → genuine dead-end: nothing left to click, branches exhausted
+  const endReason =
+    crawlLlmErrors > 0
+      ? "llm_unavailable"
+      : iteration >= maxIterations
+        ? "max_iterations"
+        : terminalsFound > 0
+          ? "reached_terminal"
+          : "no_more_actions";
+
+  // Always log where/why the crawl ended. Goes through the pino child, so it
+  // carries the ambient analysis_id / url correlation from the audit run.
   logger.info(
-    `Heuristic crawl done: ${iteration} iterations, ${llmCallCount} LLM calls, ${agentCallCount} agent calls, ${session.getPages().length} pages captured`,
+    `Crawl ended: reason=${endReason} at iteration ${iteration}/${maxIterations}, ` +
+      `lastUrl=${lastUrl}, pages=${pagesCaptured}, terminals=${terminalsFound}, ` +
+      `llmCalls=${llmCallCount}, agentCalls=${agentCallCount}, llmErrors=${crawlLlmErrors}` +
+      (lastCrawlLlmError ? `, lastLlmError="${lastCrawlLlmError}"` : ""),
   );
+
+  // Error-driven failure: if the navigation LLM was unreachable at any point
+  // (a hard failure that survived the client's own retries — healthy crawls
+  // record ZERO of these), the crawl is unreliable regardless of how many
+  // pages it happened to grab. Fail loudly (typed, retryable) so the job queue
+  // reschedules with backoff instead of shipping a possibly-truncated crawl.
+  // A crawl that ends with NO errors is accepted as-is — a genuine 1-page site
+  // is a valid result, not a failure.
+  if (crawlLlmErrors > 0) {
+    throw new LlmUnavailableError(
+      `Crawl aborted at iteration ${iteration} (${endReason}): ${crawlLlmErrors} LLM transport ` +
+        `failure(s), ${pagesCaptured} page(s) captured, lastUrl=${lastUrl}` +
+        (lastCrawlLlmError ? ` — last error: ${lastCrawlLlmError}` : ""),
+      crawlLlmErrors,
+    );
+  }
 }
 
 // ─── Tier 2 re-consult chain ───
@@ -966,6 +1014,10 @@ interface Tier2ChainResult {
   readonly madeProgress: boolean;
   readonly isTerminal: boolean;
   readonly attempts: readonly Tier2Attempt[];
+  /** Count of attempts where the LLM call itself failed (unreachable), not just "no action". */
+  readonly llmErrors: number;
+  /** Most recent LLM transport error message, for the cutoff log. */
+  readonly lastLlmError?: string;
 }
 
 /**
@@ -994,6 +1046,11 @@ async function runTier2Chain(opts: {
   const attempts: Tier2Attempt[] = [...opts.priorAttempts];
   const baselineUrl = page.url();
   const baselineSnapshot = opts.snapshot;
+  // Count attempts where the LLM was unreachable (transport/capacity failure)
+  // vs. genuinely returned "no actions". The crawl loop uses this to tell a
+  // broken crawl apart from a real dead-end.
+  let llmErrors = 0;
+  let lastLlmError: string | undefined;
 
   for (let i = 0; i < MAX_TIER2_ATTEMPTS; i++) {
     // Build context string from all prior attempts
@@ -1021,8 +1078,13 @@ async function runTier2Chain(opts: {
     );
     t2Entry?.finish();
 
+    if (llmResult.llmError) {
+      llmErrors++;
+      lastLlmError = llmResult.llmError;
+    }
+
     if (llmResult.isTerminal) {
-      return { isTerminal: true, madeProgress: false, attempts };
+      return { isTerminal: true, madeProgress: false, attempts, llmErrors, lastLlmError };
     }
 
     if (llmResult.actions.length === 0) {
@@ -1033,12 +1095,12 @@ async function runTier2Chain(opts: {
           await page.waitForURL((url) => url.toString() !== baselineUrl, { timeout: 10_000 });
           logger.info(`[iter ${iteration}] Tier 2 chain: loading page redirected → ${page.url()}`);
           await settlePage(page, { logger });
-          return { madeProgress: true, isTerminal: false, attempts };
+          return { madeProgress: true, isTerminal: false, attempts, llmErrors, lastLlmError };
         } catch {
           // URL didn't change — check if headings changed (SPA transition)
           const postWaitSnap = await extractPageSnapshot(page);
           if (isSignificantChange(baselineSnapshot, postWaitSnap, baselineUrl, page.url(), null, logger)) {
-            return { madeProgress: true, isTerminal: false, attempts };
+            return { madeProgress: true, isTerminal: false, attempts, llmErrors, lastLlmError };
           }
           // Still no change — continue retrying
         }
@@ -1088,7 +1150,7 @@ async function runTier2Chain(opts: {
         logger.info(`[iter ${iteration}] Tier 2 chain: overlay detected: ${overlay.type}`);
       }
       await dismissPopups(page);
-      return { madeProgress: true, isTerminal: false, attempts };
+      return { madeProgress: true, isTerminal: false, attempts, llmErrors, lastLlmError };
     }
 
     // Fill+click retry: submit button may be disabled until React processes
@@ -1116,7 +1178,7 @@ async function runTier2Chain(opts: {
         }
       }
       if (retryWorked) {
-        return { madeProgress: true, isTerminal: false, attempts };
+        return { madeProgress: true, isTerminal: false, attempts, llmErrors, lastLlmError };
       }
     }
 
@@ -1130,7 +1192,7 @@ async function runTier2Chain(opts: {
     );
   }
 
-  return { madeProgress: false, isTerminal: false, attempts };
+  return { madeProgress: false, isTerminal: false, attempts, llmErrors, lastLlmError };
 }
 
 // ─── Helpers ───
