@@ -14,6 +14,7 @@ import { ScreenshotStore, resolveRunId } from "../storage/screenshot-store.js";
 import { runHeuristicCrawl } from "../crawler/heuristic-crawl-loop.js";
 import { TranscriptCollector } from "../crawler/transcript.js";
 import { setTestEmail } from "../crawler/field-matcher.js";
+import { resolveExplicitMode } from "../mode/detect-mode.js";
 import type { CrawlerLogger } from "../types.js";
 
 /**
@@ -130,6 +131,7 @@ export function createCrawlFunnelStep(options?: {
           maxDurationMs: input.maxDurationMs,
           enoughPages: input.enoughPages,
           transcript,
+          modeOverride: resolveExplicitMode(input.mode),
         });
 
         // Save transcript alongside manifest

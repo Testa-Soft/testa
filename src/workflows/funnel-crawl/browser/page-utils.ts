@@ -9,19 +9,51 @@ import type {
 
 // ─── Constants ───
 
-// Cookie/consent-SCOPED close selectors only. Deliberately NOT generic
-// ([class*="close"], [class*="modal"] [class*="close"], etc.) — those also
-// close CONVERSION dialogs (e.g. an email-capture / "Get Flight Deals" modal
-// that opens after a CTA click), which we must capture, not dismiss. Cookie
-// banners are cleared here; everything else is left for the crawl to handle.
 const POPUP_CLOSE_SELECTORS: readonly string[] = [
+  // Generic ARIA / class patterns
+  '[aria-label="close" i]',
+  '[aria-label="Close"]',
+  '[aria-label*="dismiss" i]',
+  '[aria-label*="no thanks" i]',
+  "button.close",
+  "#close",
+  '[class*="dismiss"]',
+  '[class*="close-button"]',
+  '[class*="closeButton"]',
   '[class*="cookie"] button',
+  '[class*="banner"] button',
   '[class*="consent"] button',
-  '[class*="privacy"] button',
   '[id*="cookie"] button',
   '[id*="consent"] button',
-  'button[id*="cookie"]',
-  'button[id*="consent"]',
+  'button[id*="accept"]',
+  'button[id*="reject"]',
+  '[class*="modal"] [class*="close"]',
+  '[class*="overlay"] [class*="close"]',
+  '[class*="privacy"] button',
+  // Vendor-specific patterns for popup builders common on Shopify and
+  // ecommerce sites. Each vendor uses idiosyncratic class/id naming;
+  // these patterns cover the dismiss elements without affecting the rest
+  // of the page. See R-popup-expansion regression entry when added.
+  '[data-testid="modalCloseBtn"]',         // Klaviyo modal forms
+  '[class*="klaviyo"] [aria-label*="close" i]',
+  ".klaviyo-form .needsclick.kl-private-reset-css-Xuajs1",
+  "#privy-x",                              // Privy: dedicated close id
+  ".privy-bar-close",                      // Privy bar
+  '[class*="privy"] [class*="close"]',
+  '[id*="om-close"]',                      // OptiMonk
+  '[class*="om-close"]',
+  '[class*="om-element-close"]',
+  '[id*="wisepops"] [class*="close"]',     // WisePops
+  '[id^="ju_"][id*="close"]',              // Justuno
+  '[class*="ju-close"]',
+  '[class*="attn-no-thanks"]',             // Attentive
+  '[class*="attn-close"]',
+  '[class*="sumo-"][class*="close"]',      // Sumo
+  '[class*="newsletter-popup"] [class*="close"]',
+  '[class*="promo-modal"] [class*="close"]',
+  '[class*="discount-popup"] [class*="close"]',
+  // Last-resort: an icon-only ✕ / × button with no other tell. Match by
+  // visible text via Playwright's :text-is filter at click time below.
 ];
 
 const ACCEPT_LABELS: readonly string[] = [
@@ -55,6 +87,26 @@ const ACCEPT_LABELS: readonly string[] = [
   "Zaakceptuj",     // PL: Accept
   "Souhlasím",      // CZ: I agree
   "Elfogadom",      // HU: I accept
+  // Promo/lead-capture popup dismiss labels (Klaviyo/Privy/etc.).
+  // Order matters only inasmuch as we stop at the first visible match;
+  // these go after cookie labels so cookie banners win when present.
+  "No thanks",
+  "No, thanks",
+  "No Thanks",
+  "Maybe later",
+  "Maybe Later",
+  "Not now",
+  "Not Now",
+  "Skip",
+  "Skip this",
+  "Close",
+  "Dismiss",
+  "I'll pass",
+  "Continue shopping",
+  "Continue without",
+  "×",
+  "✕",
+  "X",
 ];
 
 // ─── URL Validation ───
@@ -126,16 +178,15 @@ export async function dismissPopups(page: Page): Promise<void> {
     .catch(() => {});
   await page.waitForTimeout(300);
 
-  // Strategy 4: Force-remove known COOKIE-CONSENT SDK containers only.
-  // NOTE: we intentionally do NOT press Escape, nor force-remove generic
-  // [class*="modal"]/[class*="overlay"]/[class*="login"] containers — those
-  // also close conversion dialogs (email capture, checkout modals, the
-  // "Get Flight Deals" dialog) that the crawl must capture. Login/signup
-  // pages are handled by detectAuthPage (capture-not-submit), not by nuking
-  // their markup here.
+  // Strategy 4: Press Escape to dismiss modal dialogs
+  await page.keyboard.press("Escape").catch(() => {});
+  await page.waitForTimeout(300);
+
+  // Strategy 5: Force-remove known overlay containers
   await page
     .evaluate(() => {
-      const cookieSdkSelectors = [
+      const overlaySelectors = [
+        // Cookie/consent banners (existing)
         "#onetrust-consent-sdk",
         "#onetrust-banner-sdk",
         "#CybotCookiebotDialog",
@@ -143,10 +194,48 @@ export async function dismissPopups(page: Page): Promise<void> {
         '[class*="cookie-banner"]',
         '[id*="gdpr"]',
         ".cc-window",
+        '[class*="modal"][class*="login"]',
+        '[class*="modal"][class*="auth"]',
+        '[class*="modal"][class*="register"]',
+        // Promo/lead-capture popup containers (Phase 2 expansion).
+        // Removing the container kills the overlay entirely so subsequent
+        // clicks reach the underlying page. Keep this list narrow to
+        // vendor markers and explicit promo classes — generic patterns
+        // like `[class*="popup"]` would risk killing cart-drawer popups.
+        '[class*="klaviyo-form"]',
+        '[id*="klaviyo"]',
+        '[id*="privy-"]',
+        '[class*="privy-"]',
+        '[id*="om-"]',
+        '[class*="om-element-wrapper"]',
+        '[id*="wisepops"]',
+        '[id*="wp_"]',
+        '[id^="ju_"]',
+        '[class*="ju_modal"]',
+        '[class*="attn-"]',
+        '[class*="sumo-"][class*="modal"]',
+        '[class*="newsletter-popup"]',
+        '[class*="promo-modal"]',
+        '[class*="discount-popup"]',
+        '[class*="scratch-card"]',
+        '[class*="spin-wheel"]',
+        '[class*="spinwheel"]',
       ];
-      for (const sel of cookieSdkSelectors) {
+      for (const sel of overlaySelectors) {
         document.querySelectorAll(sel).forEach((el) => el.remove());
       }
+
+      document
+        .querySelectorAll('[class*="overlay"], [class*="backdrop"]')
+        .forEach((el) => {
+          const style = window.getComputedStyle(el as Element);
+          if (
+            (style.position === "fixed" || style.position === "absolute") &&
+            parseInt(style.zIndex || "0", 10) > 100
+          ) {
+            el.remove();
+          }
+        });
     })
     .catch(() => {});
 }
@@ -164,19 +253,20 @@ export async function extractPageSnapshot(page: Page): Promise<PageSnapshot> {
 
     const buildSelector = (el: Element): string => {
       const htmlEl = el as HTMLElement;
-      // Read id via getAttribute, NOT the .id property: a form/element with a
-      // child control named "id" clobbers the property (it returns the element,
-      // not a string), which crashed buildSelector with "id.replace is not a
-      // function" on Shopify product pages. getAttribute always returns a string.
-      const idAttr = htmlEl.getAttribute("id");
-      if (idAttr) {
+      // SVG elements expose `.id` as an SVGAnimatedString, not a string —
+      // calling `.replace()` on that throws. Read via the attribute and
+      // coerce defensively so both HTML and SVG flow through the same
+      // selector logic. (Was the noreo.lt crawl-blocker before this fix.)
+      const rawId = htmlEl.getAttribute("id");
+      const idStr = typeof rawId === "string" ? rawId : "";
+      if (idStr) {
         // Simple IDs: use fast #id form
-        if (/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(idAttr)) {
-          return `#${idAttr}`;
+        if (/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(idStr)) {
+          return `#${idStr}`;
         }
         // IDs with special chars (spaces, ?, %, etc.): use attribute selector
         // to avoid CSS ident escaping that downstream Node.js code can't parse
-        return `[id="${idAttr.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`;
+        return `[id="${idStr.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`;
       }
 
       const dataTestId =
@@ -230,22 +320,6 @@ export async function extractPageSnapshot(page: Page): Promise<PageSnapshot> {
       return rect.top < window.innerHeight;
     };
 
-    // Page region: the closest structural ancestor decides. Header/footer/nav
-    // are "site chrome" (secondary navigation); everything else is "main"
-    // page content. Used to prioritize main-content CTAs over chrome links.
-    const regionOf = (el: Element): "header" | "footer" | "nav" | "main" => {
-      let cur: Element | null = el;
-      while (cur && cur !== document.body) {
-        const tag = cur.tagName ? cur.tagName.toLowerCase() : "";
-        const role = cur.getAttribute ? cur.getAttribute("role") : null;
-        if (tag === "header" || role === "banner") return "header";
-        if (tag === "footer" || role === "contentinfo") return "footer";
-        if (tag === "nav" || role === "navigation") return "nav";
-        cur = cur.parentElement;
-      }
-      return "main";
-    };
-
     const isVisible = (node: Element): boolean => {
       const style = window.getComputedStyle(node);
       if (
@@ -267,7 +341,10 @@ export async function extractPageSnapshot(page: Page): Promise<PageSnapshot> {
       .filter(Boolean)
       .slice(0, 10);
 
-    const bodyText = (document.body.innerText || "").slice(0, 800);
+    // document.body can be transiently null during page navigation
+    // (e.g. immediately after a click that triggers a hard reload).
+    // Guard defensively — the snapshot is best-effort.
+    const bodyText = (document.body?.innerText || "").slice(0, 800);
 
     const interactiveSelectors = [
       "button",
@@ -301,7 +378,6 @@ export async function extractPageSnapshot(page: Page): Promise<PageSnapshot> {
       required: boolean;
       selector: string;
       aboveFold: boolean;
-      region: "header" | "footer" | "nav" | "main";
       _priority: number;
     }
     const candidates: RawCandidate[] = [];
@@ -347,7 +423,6 @@ export async function extractPageSnapshot(page: Page): Promise<PageSnapshot> {
         required,
         selector: buildSelector(node),
         aboveFold,
-        region: regionOf(node),
         _priority: (isCTA ? -2000 : 0) + (aboveFold ? 0 : 1000) + (text ? 0 : 500),
       });
     };
@@ -359,7 +434,8 @@ export async function extractPageSnapshot(page: Page): Promise<PageSnapshot> {
       }
     }
 
-    const allElements = document.body.querySelectorAll("*");
+    // Guard for transiently-null body (page navigation in progress).
+    const allElements = document.body?.querySelectorAll("*") ?? [];
     for (const node of allElements) {
       if (seen.has(node)) continue;
       const style = window.getComputedStyle(node);
@@ -517,7 +593,8 @@ export async function extractPageSnapshot(page: Page): Promise<PageSnapshot> {
 
 export async function triggerAnimations(page: Page): Promise<void> {
   await page.evaluate(async () => {
-    const scrollHeight = document.body.scrollHeight;
+    const scrollHeight = document.body?.scrollHeight ?? 0;
+    if (scrollHeight === 0) return;
     const viewportHeight = window.innerHeight;
     const step = Math.floor(viewportHeight * 0.7);
 

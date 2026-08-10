@@ -39,6 +39,7 @@ import { VisualAnalyst, type VisualAnalystObservation } from "./agents/visual-an
 import { TestSynthesizer } from "./agents/test-synthesizer.js";
 import { InsightsAggregator, type InsightsResult } from "./agents/insights-aggregator.js";
 import { CompetitiveResearcher, type CompetitiveResult } from "./agents/competitive-researcher.js";
+import { competitivePartialSchema } from "./roadmap/service.js";
 import { DecisionTreeBuilder, type DecisionTreeResult } from "./agents/decision-tree-builder.js";
 import { validateRoadmapCompleteness } from "./shared/roadmap-validator.js";
 import { matchTestsToSections } from "./shared/section-matcher.js";
@@ -74,6 +75,12 @@ export interface AuditOptions {
   readonly webhookSecret?: string;
   /** Apify-shaped `crawler-complete` webhook fired after the manifest write. */
   readonly screenshotsWebhookUrl?: string;
+  /**
+   * Webhook fired as soon as the competitive-research agent settles —
+   * mid-analysis, ahead of the analysis-complete webhook. Best-effort:
+   * a failure here never affects the audit.
+   */
+  readonly competitorsWebhookUrl?: string;
   /** If provided, task records will be created under this job ID. */
   readonly jobId?: string;
   /**
@@ -347,7 +354,7 @@ export class AuditOrchestrator {
     };
 
     // Define triggers — declarative rules for when agents start
-    const triggers = this.buildTriggers(state, runId);
+    const triggers = this.buildTriggers(state, runId, opts, auditId);
 
     // Phase A: Set up visual analyst + onPageCaptured callback
     const visualAnalyst = new VisualAnalyst(this.anthropic);
@@ -1217,7 +1224,12 @@ export class AuditOrchestrator {
    * Build declarative agent triggers. Each trigger defines a precondition
    * and an agent to fire when the precondition is met.
    */
-  private buildTriggers(state: AuditState, resolvedRunId: string): AgentTrigger[] {
+  private buildTriggers(
+    state: AuditState,
+    resolvedRunId: string,
+    opts: AuditOptions,
+    auditId: string,
+  ): AgentTrigger[] {
     const competitiveResearcher = new CompetitiveResearcher(this.anthropic);
     const insightsAggregator = new InsightsAggregator(this.anthropic);
     const testSynthesizer = new TestSynthesizer(this.anthropic);
@@ -1239,6 +1251,20 @@ export class AuditOrchestrator {
         ),
         onComplete: async (result) => {
           await this.updateAnalysisField(state.analysisId, "competitive", result);
+
+          // Notify downstream (crobot -> Klaviyo) the moment competitors
+          // are known. Deliberately fired AFTER the DB write so a webhook
+          // consumer that immediately re-reads the audit sees the same
+          // data. Not awaited and never throws — a marketing side-channel
+          // must not delay or fail the analysis pipeline.
+          if (opts.competitorsWebhookUrl) {
+            void this.fireCompetitorsIdentifiedWebhook(
+              opts.competitorsWebhookUrl,
+              opts.webhookSecret,
+              { auditId, analysisId: state.analysisId, runId: resolvedRunId },
+              result,
+            );
+          }
         },
       },
       {
@@ -1690,6 +1716,57 @@ export class AuditOrchestrator {
       event: "crawler-complete",
       screenshots,
       count: screenshots.length,
+    });
+  }
+
+  /**
+   * Fire the `competitors-identified` webhook as soon as competitive
+   * research settles. Projects each competitor down to the fields a
+   * downstream marketing consumer needs — the full benchmark block still
+   * ships authoritatively in `audit.roadmap.complete`, so duplicating it
+   * here would only add payload weight and a second source of truth.
+   *
+   * Competitors with no resolvable homepage are sent with `website: null`
+   * rather than dropped: the name alone is still segmentable.
+   *
+   * Takes `unknown` because the trigger contract erases the agent's
+   * return type. The payload is re-validated here rather than cast — this
+   * is LLM output crossing a service boundary, and a malformed
+   * competitive block must produce no webhook, not a corrupt one.
+   */
+  private async fireCompetitorsIdentifiedWebhook(
+    webhookUrl: string,
+    webhookSecret: string | undefined,
+    ids: { auditId: string; analysisId: string; runId: string },
+    competitive: unknown,
+  ): Promise<void> {
+    const parsed = competitivePartialSchema.safeParse(competitive);
+
+    if (!parsed.success) {
+      this.logger.warning(
+        "[webhook] Competitive result failed validation — skipping competitors-identified",
+      );
+      return;
+    }
+
+    const competitors = parsed.data.competitivePositioning.competitors
+      .filter((c) => c.name.trim() !== "")
+      .map((c) => ({
+        id: c.id,
+        name: c.name.trim(),
+        website: c.website.trim() !== "" ? c.website.trim() : null,
+      }));
+
+    if (competitors.length === 0) {
+      this.logger.info("[webhook] No named competitors — skipping competitors-identified");
+      return;
+    }
+
+    await this.fireAuditWebhook(webhookUrl, webhookSecret, {
+      event: "audit.competitors.identified",
+      ...ids,
+      competitors,
+      count: competitors.length,
     });
   }
 

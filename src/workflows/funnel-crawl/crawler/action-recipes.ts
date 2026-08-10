@@ -1,6 +1,8 @@
 import type { PageSnapshot } from "../types.js";
 import type { PageClassification } from "./page-classifier.js";
 import { matchField, getTestEmail } from "./field-matcher.js";
+import { getPolicyForMode } from "../mode/policy.js";
+import type { Mode } from "../mode/types.js";
 
 export interface PlannedAction {
   readonly type: "click" | "fill";
@@ -12,87 +14,24 @@ export interface PlannedAction {
 
 // ─── CTA priority scoring ───
 
-/**
- * Auth (login / signup / register) text. These are conversion dead-ends —
- * signup forms gate on captcha/email-verification and login needs existing
- * credentials — so they are deprioritized everywhere: ranked at the bottom
- * of on-page CTA selection AND deferred to the bottom of the branch stack.
- * They are NOT dropped (invariant #10): the signup/login state is still
- * captured, just explored last, after the purchase path.
- */
-const AUTH_TEXT_RE =
-  /\b(sign\s*up|signup|register|create\s*(an?\s*|your\s*)?account|log\s*in|login|sign\s*in)\b/i;
-
-/** Clear purchase-intent CTAs. Promoted to the main tier even when they
- *  live in the header/footer (the "BUY NOW" exception). */
-const BUY_NOW_RE =
-  /\b(buy\s*now|purchase|check\s*?out|add\s*to\s*cart|complete\s*purchase|place\s*order)\b/i;
-
-/**
- * Conversion-intent URL paths — a LANGUAGE-AGNOSTIC signal that a link leads
- * toward purchase/checkout. Elevates a link to the primary tier regardless of
- * its anchor text, so non-English storefronts (e.g. a Lithuanian Shopify whose
- * "Apsipirkti dabar" / collection links score 0 on English CTA text) still get
- * their commerce path followed instead of starving in the secondary pool.
- * Note: signup/login paths are intentionally excluded — they stay deferred.
- */
-const CONVERSION_URL_RE =
-  /\/(cart|checkout|basket|products?|collections?|shop|store|buy|order|subscribe|pricing|plans?)(\/|$|\?)/i;
-
-/** Extract the pathname from an absolute or root-relative href. */
-function hrefPathname(href: string): string {
-  try {
-    return new URL(href).pathname;
-  } catch {
-    return href.startsWith("/") ? (href.split(/[?#]/)[0] ?? "") : "";
-  }
-}
-
-// ─── Branch tier score bands (higher = explored first by the DFS stack) ───
-// ONLY main-content CTAs (and promoted header/footer CTAs) are "primary".
-// Every other navigational link — content links AND header/footer/nav —
-// collapses into a single low SECONDARY pool that is hard-capped and explored
-// sparingly (see MAX_SECONDARY_BRANCHES in the crawl loop). This is the
-// "as few new directions as possible" rule: follow the conversion CTA path,
-// don't spider every in-content link (SEO link-farms, footer nav, etc.).
-/** Forward CTA in main page content, or a promoted header/footer CTA. */
-const TIER_MAIN_CTA = 1000;
-/** Any other navigational link (content or chrome) — capped + sparse. */
-const TIER_SECONDARY = 100;
-/** Login/signup/register — deferred to near-last (capture-not-submit). */
-const TIER_AUTH = 10;
-/** Score used for auth text in on-page CTA selection (findBestCta). */
-const AUTH_CTA_SCORE = 3;
-
-/** Branch tier of a score, for crawl-loop budgeting. */
-export type BranchTier = "primary" | "secondary" | "auth";
-export function branchTier(score: number): BranchTier {
-  if (score >= TIER_MAIN_CTA) return "primary";
-  if (score <= TIER_AUTH) return "auth";
-  return "secondary";
-}
-
 const CTA_PRIORITY: ReadonlyArray<readonly [RegExp, number]> = [
   [/\b(buy\s*now|purchase|checkout)\b/i, 100],
-  [/\bsubscribe\b/i, 90],
+  [/\b(subscribe|sign\s*up|register|create\s*account)\b/i, 90],
   [/\b(start\s*quiz|take\s*the\s*quiz|begin|get\s*started)\b/i, 85],
   [/\b(get\s*my\s*(plan|results?)|see\s*(my\s*)?(results?|plan))\b/i, 78],
   [/\b(add\s*to\s*cart|shop\s*now)\b/i, 75],
   [/\b(continue|next|proceed)\b/i, 60],
   [/\b(try\s*(it\s*)?free|free\s*trial|start\s*free)\b/i, 70],
   [/\b(learn\s*more|see\s*more|read\s*more)\b/i, 20],
-  // Auth CTAs rank below every genuine conversion CTA — only chosen when
-  // nothing else forward exists. Must stay LAST (scoreCta returns first match).
-  [AUTH_TEXT_RE, AUTH_CTA_SCORE],
 ];
 
 const CONTINUE_NEXT_RE = /^(continue|next|proceed|go|submit)$/i;
 const DISMISS_RE = /^(continue|got\s*it|ok|i\s*understand|dismiss|close|next)$/i;
 
 // ─── Negative-filter link scoring ───
-
-const EXCLUDE_LINK_TEXT_RE =
-  /\b(faq|help|blog|terms|privacy|careers|sitemap|contact\s*us|cookie|imprint|about\s*us)\b/i;
+// Mode-specific text exclusion lives in mode/policy.ts (Phase 3). The
+// HREF exclusion list below is universal — social, mailto, tel never
+// belong in branch exploration regardless of site mode.
 
 const EXCLUDE_HREF_RE =
   /facebook\.com|twitter\.com|x\.com|instagram\.com|linkedin\.com|youtube\.com|tiktok\.com|mailto:|tel:/i;
@@ -101,84 +40,89 @@ const LANGUAGE_SELECTOR_RE = /^[A-Z]{2,3}$/;
 
 /**
  * Score a CTA button text for priority. Higher = more likely to lead to
- * payment/signup. Returns 0 for unrecognized text.
+ * the mode-specific conversion goal. Returns 0 for unrecognized text.
+ *
+ * Mode-aware: ecommerce mode prefers add-to-cart/shop/account; landing
+ * prefers pricing/demo/signup; funnel keeps the universal priority list.
+ * Mode-specific boosts are checked BEFORE the universal list — the first
+ * match wins.
+ *
+ * Defaults to funnel mode for backward compatibility with callers that
+ * predate Phase 3.
  */
-export function scoreCta(text: string): number {
+export function scoreCta(text: string, mode: Mode = "funnel"): number {
+  const policy = getPolicyForMode(mode);
+  for (const [pattern, score] of policy.extraCtaPriority) {
+    if (pattern.test(text)) return score;
+  }
   for (const [pattern, score] of CTA_PRIORITY) {
     if (pattern.test(text)) return score;
   }
   return 0;
 }
 
-export interface BranchCandidate {
-  readonly text: string;
-  readonly href: string | null;
-  /** Page region the element lives in. Undefined is treated as "main". */
-  readonly region?: "header" | "footer" | "nav" | "main";
-  /** True when this same text appears as a CTA in the main content —
-   *  promotes a header/footer CTA into the main tier. */
-  readonly repeatedInMain?: boolean;
-}
-
 /**
- * Conversion-first, region-aware branch score. Higher = explored first by
- * the depth-first stack. Tiers:
+ * Score a link for branch discovery using mode-specific negative filters.
+ * Funnel mode excludes about/blog/faq/contact (current behavior). Storefront
+ * modes (ecommerce, landing) keep those — they are real templates worth
+ * capturing for the audit.
  *
- *   main-content CTA (or promoted header CTA)  →  TIER_MAIN_CTA + ctaScore
- *   other main-content navigation link          →  TIER_MAIN_OTHER
- *   header/footer/nav link                       →  TIER_SECONDARY
- *   login/signup/register                        →  TIER_AUTH (deferred)
- *   noise (blog/FAQ/social/lang) / non-direction →  0 (never followed)
+ * Everything that survives the filter gets a baseline score of 10 OR the
+ * CTA score (whichever is higher).
  *
- * Header/footer CTAs are lifted into the main tier ONLY when they are a clear
- * BUY-NOW CTA or repeat a main-content CTA. A clickable that is neither a link
- * (no href) nor a recognized CTA is NOT a navigational direction (e.g. an
- * accordion/carousel toggle) and scores 0 — keeping the crawl from branching
- * on every in-page widget.
+ * Defaults to funnel mode for backward compatibility.
  */
-export function scoreBranch(input: BranchCandidate): number {
-  const t = input.text.trim();
-  if (!t) return 0;
-  if (input.href && EXCLUDE_HREF_RE.test(input.href)) return 0;
-  if (LANGUAGE_SELECTOR_RE.test(t)) return 0;
+export function scoreLink(
+  text: string,
+  href: string | null,
+  mode: Mode = "funnel",
+): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
 
-  // Auth deferred to near-last regardless of region (we capture, never submit).
-  if (AUTH_TEXT_RE.test(t)) return TIER_AUTH;
+  const policy = getPolicyForMode(mode);
+  // Negative filters — exclude noise (mode-specific)
+  if (policy.excludeLinkTextRe.test(trimmed)) return 0;
+  if (href && EXCLUDE_HREF_RE.test(href)) return 0;
+  if (LANGUAGE_SELECTOR_RE.test(trimmed)) return 0;
 
-  // Negative filters — exclude noise
-  if (EXCLUDE_LINK_TEXT_RE.test(t)) return 0;
-
-  // Language-agnostic conversion-intent URL → primary tier (handles non-English
-  // storefronts whose CTA text isn't recognized). Checked before text scoring.
-  if (input.href && CONVERSION_URL_RE.test(hrefPathname(input.href))) {
-    return TIER_MAIN_CTA;
-  }
-
-  const cta = scoreCta(t); // 0..100
-  const hasHref = Boolean(input.href);
-
-  // Not a navigational direction: no link target AND not a recognized CTA.
-  if (!hasHref && cta === 0) return 0;
-
-  const inMain = input.region === undefined || input.region === "main";
-  const promoted = BUY_NOW_RE.test(t) || (input.repeatedInMain ?? false);
-
-  // PRIMARY only when it's an actual CTA in main content (or a promoted
-  // header/footer CTA). Non-CTA links — even in main content — are secondary.
-  if (cta > 0 && (inMain || promoted)) {
-    return TIER_MAIN_CTA + cta;
-  }
-  return TIER_SECONDARY;
+  // Baseline score for everything that passes filters
+  const ctaScore = scoreCta(trimmed, mode);
+  return Math.max(10, ctaScore);
 }
+
+// ─── Ecommerce buy-walk vocabulary ───
+// Phase 4 (partial). In ecommerce mode we want to deterministically walk
+// the conversion path: product page → add-to-cart → cart drawer/page →
+// checkout. The LLM can usually navigate the storefront, but it often
+// forgets the critical add-to-cart step before going to /cart — and on
+// most ecommerce sites the checkout button is HIDDEN until the cart has
+// items. So we promote these actions to Tier-1 when mode === "ecommerce".
+
+const CHECKOUT_BUTTON_TEXT_RE =
+  /\b(checkout|proceed\s*to\s*checkout|complete\s*purchase|go\s*to\s*checkout|complete\s*order|place\s*order)\b|atsiskaityti|zur\s*kasse|pasar\s*por\s*caja|pagar\s*ahora/i;
+
+const ADD_TO_CART_TEXT_RE =
+  /\b(add\s*to\s*cart|add\s*to\s*bag|buy\s*now|purchase\s*now)\b|į\s*krep[sš]elį|krep[sš]elis|pirkti|in\s*den\s*warenkorb|ajouter\s*au\s*panier|añadir\s*al\s*carrito/i;
 
 /**
  * Get a recipe of deterministic actions for a classified page.
+ * In ecommerce mode, the buy-walk takes priority over the page-type
+ * recipe — clicking checkout (if visible) or add-to-cart (if visible)
+ * is always the highest-value action.
+ *
  * Returns empty array for "unknown" type — triggers LLM fallback.
  */
 export function getRecipe(
   snapshot: PageSnapshot,
   classification: PageClassification,
+  mode: Mode = "funnel",
 ): readonly PlannedAction[] {
+  if (mode === "ecommerce") {
+    const buyAction = getEcommerceBuyAction(snapshot);
+    if (buyAction.length > 0) return buyAction;
+  }
+
   switch (classification.pageType) {
     case "quiz":
       return getQuizRecipe(snapshot, classification);
@@ -657,4 +601,60 @@ export function findBestCta(
   }
 
   return best ? { selector: best.selector, text: best.text } : null;
+}
+
+// ─── Ecommerce buy-walk recipe ───
+
+/**
+ * Find the highest-priority deterministic buy-walk action on the current
+ * page. Order:
+ *   1. Checkout / "Atsiskaityti" / etc. — exits the cart toward payment.
+ *   2. Add-to-cart / "Pirkti" / etc.    — required before cart shows a
+ *      checkout button on most sites.
+ *
+ * Both are matched against `<button>`, `<a>`, and the Shopify-canonical
+ * `<button name="add">` pattern. Returns a single-action recipe so the
+ * existing executor handles execution + progress detection.
+ */
+function getEcommerceBuyAction(snapshot: PageSnapshot): readonly PlannedAction[] {
+  // 1. Checkout button (highest priority — terminates the funnel).
+  for (const el of snapshot.elements) {
+    if (el.tag !== "button" && el.tag !== "a") continue;
+    if (!el.text) continue;
+    if (CHECKOUT_BUTTON_TEXT_RE.test(el.text)) {
+      return [
+        {
+          type: "click",
+          selector: el.selector,
+          label: el.text,
+        },
+      ];
+    }
+  }
+
+  // 2. Add-to-cart button — fires the populate-cart step the buy-walk needs.
+  //    Shopify pattern: <button name="add"> inside <form action="/cart/add">.
+  for (const el of snapshot.elements) {
+    if (el.tag !== "button" && el.tag !== "a") continue;
+    if (el.text && ADD_TO_CART_TEXT_RE.test(el.text)) {
+      return [
+        {
+          type: "click",
+          selector: el.selector,
+          label: el.text,
+        },
+      ];
+    }
+    if (el.tag === "button" && el.name === "add") {
+      return [
+        {
+          type: "click",
+          selector: el.selector,
+          label: el.text || "Add to cart",
+        },
+      ];
+    }
+  }
+
+  return [];
 }

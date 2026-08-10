@@ -148,6 +148,7 @@ export function createAuditRoutes(db: Db, appUrl: string): Hono {
       webhookUrl: meta.webhookUrl,
       webhookSecret: meta.webhookSecret,
       screenshotsWebhookUrl: meta.screenshotsWebhookUrl,
+      competitorsWebhookUrl: meta.competitorsWebhookUrl,
       // Inherit autoRoadmap from the original audit — if it ran with
       // auto-roadmap, the re-analysis should too.
       autoRoadmap: meta.autoRoadmap ?? false,

@@ -4,13 +4,24 @@ import type { CrawlerLogger } from "../types.js";
 import type { CrawlSession } from "./crawl-session.js";
 import type { ScreenshotStore } from "../storage/screenshot-store.js";
 import { createBrowserTools, type BrowserToolContext } from "../tools/index.js";
-import { buildCrawlerSystemPrompt } from "../agent-prompt.js";
+import {
+  buildCrawlerSystemPrompt,
+  buildCrawlerSystemPromptForMode,
+} from "../agent-prompt.js";
 import { getPrompt, hasOverride } from "../../../cro/console/prompt-registry.js";
+import type { Mode } from "../mode/types.js";
 
 const AGENT_MAX_ROUNDS = 3;
 
-/** Hard timeout for a single agent escalation call (ms). */
-const AGENT_TIMEOUT_MS = 15_000;
+/**
+ * Hard timeout for a single agent escalation call (ms). Bumped 15→25s
+ * after perfectbody.me/v2 hit the timeout on its very first escalation —
+ * the agent had time to try one selector and one fallback, neither
+ * worked, and the timeout killed it before it could try a third
+ * approach. 25s gives room for ~3 tool-call rounds (snapshot + click +
+ * verify) instead of just 1-2.
+ */
+const AGENT_TIMEOUT_MS = 25_000;
 
 export interface Tier2Attempt {
   readonly actionSummary: string;
@@ -33,19 +44,12 @@ export interface AgentEscalationOptions {
   readonly onRound?: (event: RoundCompleteEvent) => void;
   readonly tier2Attempts?: readonly Tier2Attempt[];
   /**
-   * Override the agent system prompt (used by specialized subagents — see
-   * `subagents/`). When omitted, the canonical crawler prompt (or its console
-   * override) is used, preserving generic Tier-3 behavior exactly.
+   * Detected/forced site mode. When set, picks the per-mode Tier-3
+   * prompt (focused on the buy walk for ecommerce, breadth scan for
+   * landing, funnel walk for funnel). When undefined, falls back to
+   * the legacy mega-prompt.
    */
-  readonly systemPrompt?: string;
-  /** Override the per-call task prompt. When omitted, the generic Tier-3 prompt is built. */
-  readonly taskPrompt?: string;
-  /** Override the agent-loop round budget. Defaults to AGENT_MAX_ROUNDS. */
-  readonly maxRounds?: number;
-  /** Override the hard per-call timeout (ms). Defaults to AGENT_TIMEOUT_MS. */
-  readonly timeoutMs?: number;
-  /** Label for log lines (e.g. a subagent id). Defaults to "agent". */
-  readonly label?: string;
+  readonly mode?: Mode;
 }
 
 /**
@@ -59,10 +63,7 @@ export interface AgentEscalationOptions {
 export async function escalateToAgent(
   options: AgentEscalationOptions,
 ): Promise<{ madeProgress: boolean }> {
-  const { claude, page, store, session, logger, config, url, failedActions, tier2Attempts } = options;
-  const label = options.label ?? "Agent";
-  const maxRounds = options.maxRounds ?? AGENT_MAX_ROUNDS;
-  const timeoutMs = options.timeoutMs ?? AGENT_TIMEOUT_MS;
+  const { claude, page, store, session, logger, config, url, failedActions, tier2Attempts, mode } = options;
 
   const urlBefore = page.url();
   const pageCountBefore = session.getPages().length;
@@ -74,29 +75,26 @@ export async function escalateToAgent(
 
     const visitedUrls = session.getVisitedUrls().slice(-10);
 
-    const prompt =
-      options.taskPrompt ??
-      buildAgentPrompt(url, failedActions, visitedUrls, tier2Attempts);
-
-    // A subagent supplies its own specialized system prompt; otherwise use the
-    // console override (when colleagues have tuned crawler.system) or the
-    // canonical builder — generic Tier-3 behavior is unchanged.
-    const system =
-      options.systemPrompt ??
-      (hasOverride("crawler.system")
-        ? getPrompt("crawler.system")
-        : buildCrawlerSystemPrompt());
+    const prompt = buildAgentPrompt(url, failedActions, visitedUrls, tier2Attempts);
 
     await Promise.race([
       claude.complete(prompt, {
-        system,
+        // Resolution order:
+        //   1. Console registry override (operator-tuned `crawler.system`)
+        //   2. Per-mode prompt when a mode is known (Phase 3F)
+        //   3. Legacy consolidated prompt
+        system: hasOverride("crawler.system")
+          ? getPrompt("crawler.system")
+          : mode !== undefined
+            ? buildCrawlerSystemPromptForMode(mode)
+            : buildCrawlerSystemPrompt(),
         tools,
-        maxRounds,
+        maxRounds: AGENT_MAX_ROUNDS,
         maxTokens: 4096,
         onRound: options.onRound,
       }),
       new Promise<never>((_resolve, reject) => {
-        timeoutId = setTimeout(() => reject(new Error(`${label} timeout`)), timeoutMs);
+        timeoutId = setTimeout(() => reject(new Error("Agent timeout")), AGENT_TIMEOUT_MS);
       }),
     ]);
   } catch (err) {
@@ -104,7 +102,7 @@ export async function escalateToAgent(
     // have made progress before running out of rounds. Log the error
     // but fall through to the progress check below.
     const msg = err instanceof Error ? err.message : String(err);
-    logger.warning(`${label} escalation error: ${msg}`);
+    logger.warning(`Agent escalation error: ${msg}`);
   } finally {
     if (timeoutId !== null) clearTimeout(timeoutId);
   }
@@ -114,7 +112,7 @@ export async function escalateToAgent(
   const madeProgress = urlAfter !== urlBefore || pageCountAfter > pageCountBefore;
 
   logger.info(
-    `${label} escalation result: madeProgress=${madeProgress} (url: ${urlBefore} → ${urlAfter}, pages: ${pageCountBefore} → ${pageCountAfter})`,
+    `Agent escalation result: madeProgress=${madeProgress} (url: ${urlBefore} → ${urlAfter}, pages: ${pageCountBefore} → ${pageCountAfter})`,
   );
 
   return { madeProgress };

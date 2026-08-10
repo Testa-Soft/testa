@@ -46,14 +46,15 @@ export async function detectSections(page: Page): Promise<SectionInfo[]> {
 
     const buildSelector = (el: Element): string => {
       const htmlEl = el as HTMLElement;
-      // getAttribute, not .id — a control named "id" clobbers the property and
-      // makes .replace throw (crashes on Shopify product pages). See page-utils.
-      const idAttr = htmlEl.getAttribute("id");
-      if (idAttr) {
-        if (/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(idAttr)) {
-          return `#${idAttr}`;
+      // SVG elements expose `.id` as an SVGAnimatedString, not a string —
+      // read via attribute + coerce. (Mirror of page-utils.ts fix.)
+      const rawId = htmlEl.getAttribute("id");
+      const idStr = typeof rawId === "string" ? rawId : "";
+      if (idStr) {
+        if (/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(idStr)) {
+          return `#${idStr}`;
         }
-        return `[id="${idAttr.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`;
+        return `[id="${idStr.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`;
       }
 
       const dataTestId =
@@ -148,7 +149,7 @@ export async function detectSections(page: Page): Promise<SectionInfo[]> {
 
     const docHeight = Math.max(
       document.documentElement.scrollHeight,
-      document.body.scrollHeight,
+      document.body?.scrollHeight ?? 0,
       document.documentElement.clientHeight,
     );
     const viewportWidth = Math.max(

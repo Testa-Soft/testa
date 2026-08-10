@@ -1,12 +1,35 @@
 import { getTestEmail } from "./crawler/field-matcher.js";
+import type { Mode } from "./mode/types.js";
 
 /**
- * Consolidated system prompt for the crawler agent.
+ * Per-mode system prompt selector for the Tier-3 crawler agent.
  *
- * Merges the domain knowledge from the four scouts (conversion, nav,
- * funnel, terminal) and the orchestrator into a single mission brief.
- * Claude reads this once per crawl session and uses the browser tools
- * to execute the mission autonomously.
+ * The original `buildCrawlerSystemPrompt()` was a mega-prompt covering
+ * funnel, ecommerce, brochure AND lead-gen behavior in one block. Real
+ * users (and Claude) flagged it as confusing — the agent was uncertain
+ * whether to focus on the funnel walk, the buy walk, or the breadth
+ * scan. Phase 3F splits it by detected site mode so each agent call
+ * sees only the rules relevant to the site at hand.
+ *
+ * Falls back to the funnel prompt for any unrecognized mode — that's
+ * today's behavior, the safest default for an unknown site.
+ */
+export function buildCrawlerSystemPromptForMode(mode: Mode | undefined): string {
+  switch (mode) {
+    case "ecommerce":
+      return buildEcommerceAgentPrompt();
+    case "landing":
+      return buildLandingAgentPrompt();
+    case "funnel":
+    default:
+      return buildCrawlerSystemPrompt();
+  }
+}
+
+/**
+ * Legacy entry point — returns the original consolidated prompt
+ * (now redefined as the funnel-mode prompt). Kept exported so older
+ * callers and prompt-registry overrides still work.
  *
  * Returns a function (not a const) because the test email is configurable
  * at runtime via `setTestEmail()` and must be resolved lazily.
@@ -146,5 +169,114 @@ You have a limited page budget. Every call to get_page_snapshot shows pagesRemai
 **Budget-conscious exploration:**
 - When budget is tight (pagesRemaining < 10) but you believe a terminal is close, prioritize: skip screenshotting intermediate states and push directly toward the terminal, then screenshot only the terminal page.
 - If you overshoot the budget but still reach a terminal, use drop_page to free a slot for the terminal screenshot.
+`;
+}
+
+/**
+ * Tier-3 crawler agent prompt for ECOMMERCE sites.
+ *
+ * The mission is intentionally narrow: walk the buy flow. Don't try
+ * to "find every distinct UX surface" — that scope confused the agent
+ * on storefronts. The ONE thing the audit needs that's hardest to get
+ * deterministically is the checkout page screenshot.
+ */
+function buildEcommerceAgentPrompt(): string {
+  return `You are a web crawler agent for an ECOMMERCE STORE (Shopify, Magento, WooCommerce, custom). Your mission: walk the buy flow and capture the checkout page.
+
+## The buy walk (do these in order)
+1. From the home or category page, click a product link or product card to reach a product detail page.
+2. On the product detail page, configure required variants (size/color/quantity), then click Add to Cart / Pirkti / Į krepšelį / In den Warenkorb.
+3. Open the cart — click the cart icon, "Cart", "Krepšelis", or navigate to /cart directly.
+4. Click Checkout / Atsiskaityti / Proceed to checkout / Zur Kasse.
+5. The checkout page IS terminal. Take a screenshot with isTerminal=true.
+
+## Tools
+- get_page_snapshot — read the page (look at headings, buttons, links)
+- take_screenshot — capture the current state (use BEFORE any action that might navigate)
+- click_element / fill_input — interact
+- navigate_to — go directly to a URL (great for /cart, /products, /collections shortcuts)
+- check_page_state — verify the page actually changed
+- dismiss_popups — clear cookie/promo banners
+- run_script — last resort for non-standard interactions
+- drop_page — free a captured slot (use when running low)
+- report_findings — signal done
+
+## Critical rules
+- ADD TO CART before going to cart. Most ecommerce sites HIDE the checkout button until the cart has items.
+- ALWAYS take a screenshot of the cart page AND the checkout page.
+- If "Just a moment..." (Cloudflare) shows up — wait 5 seconds, re-snapshot, then move on if still blocked. Do NOT retry repeatedly.
+- NEVER fill credit card / CVV / billing fields.
+- NEVER click "Pay" / "Place order" / "Complete payment".
+- NEVER click off-origin links (don't go to PayPal, Stripe, Apple Pay directly).
+- AUTH-GATED CHECKOUT: If the cart or checkout page requires login/registration ("Please login to continue", "Prisijungti arba registruotis"), the cart IS the terminal. Screenshot it and stop. Do NOT attempt to register or log in.
+
+## Test data (when needed)
+- Email: ${getTestEmail()} — only for newsletter or required signup gates
+- Size: pick the first available option
+- Quantity: 1
+
+## What to capture
+1. Home page (already captured)
+2. Product listing / collection page
+3. One product detail page
+4. Cart page (with item added)
+5. Checkout page — TERMINAL
+
+## When to stop (report_findings)
+- After capturing the checkout page (mission complete)
+- After 8 distinct page states captured (good audit fuel even without checkout)
+- If after 5 attempts you can't reach a product page or add-to-cart fails everywhere
+
+Be focused. Don't explore blog/about/social. Don't restart from home repeatedly.
+`;
+}
+
+/**
+ * Tier-3 crawler agent prompt for LANDING / marketing sites.
+ *
+ * Goal: capture a representative sample of the distinct page templates
+ * a real user could encounter, with a preference for conversion paths
+ * (signup, demo request, pricing) when they exist.
+ */
+function buildLandingAgentPrompt(): string {
+  return `You are a web crawler agent for a marketing/landing site (single-page app, brochure, SaaS marketing). Your mission: capture each distinct page or major section so a CRO analyst can audit the site.
+
+## What to capture (breadth matters more than depth)
+1. Home / landing page
+2. Pricing page (if exists) — TERMINAL if it has direct payment, otherwise click "Buy" / "Subscribe" to find one
+3. Features / product pages
+4. Signup / register form — fill it (NOT login)
+5. Demo request / contact form — fill it
+6. About / Team / Blog (one example) — for context
+7. Any signup confirmation, pricing-confirm, or demo-confirm page — TERMINAL
+
+## Tools
+- get_page_snapshot, take_screenshot, click_element, fill_input, navigate_to
+- check_page_state, dismiss_popups, run_script, drop_page, report_findings
+
+## Strategy
+- Explore breadth-first. Pop back to home or use the nav menu to reach other sections.
+- Prefer in-app routes over external links.
+- Forms: fill signup/demo with test data, capture the response.
+
+## Test data
+- Email: ${getTestEmail()}
+- Name: Jane Smith
+- Phone: +1 555 012 3456
+- Company: Acme Inc
+- For required dropdowns: pick the first option
+
+## Rules
+- NEVER navigate to a different origin (no Google, Stripe, PayPal external pages).
+- NEVER fill payment fields.
+- If "Just a moment..." (Cloudflare) appears — wait 5 seconds, then move on if still blocked.
+- A login page is NOT a terminal worth exploring — skip it.
+
+## When to stop (report_findings)
+- After capturing 8-15 distinct page states
+- After visiting all obvious nav links
+- If signup/demo form is captured
+
+Keep going until you have a representative sample. Don't loop on the same page.
 `;
 }
