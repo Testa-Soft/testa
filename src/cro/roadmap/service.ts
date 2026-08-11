@@ -68,6 +68,9 @@ const roadmapZodSchema = z.object({
   id: z.string(),
   summary: z.string(),
   totalRevenueImpact: z.string(),
+  // Objective-driven metric tile. Optional: reports predating these fields must still parse.
+  primaryMetricLabel: z.string().optional(),
+  primaryMetricValue: z.string().optional(),
   rpvImprovement: z.string(),
   heuristicAnalysis: z.object({
     usability: z.string(),
@@ -84,6 +87,9 @@ const roadmapZodSchema = z.object({
   designSystemInsights: z.string(),
   copywritingInsights: z.string(),
   businessModelAnalysis: z.string(),
+  // Optional: reports generated before these fields existed must still parse.
+  keyFinding: z.string().optional(),
+  insightsSummary: z.string().optional(),
   holisticStrategy: z.array(
     z.object({
       id: z.string(),
@@ -144,6 +150,9 @@ export const decisionTreePartialSchema = z.object({
   id: z.string(),
   summary: z.string(),
   totalRevenueImpact: z.string(),
+  // Objective-driven metric tile. Optional: reports predating these fields must still parse.
+  primaryMetricLabel: z.string().optional(),
+  primaryMetricValue: z.string().optional(),
   rpvImprovement: z.string(),
   decisionTree: z.object({
     rootNodeId: z.string(),
@@ -192,6 +201,9 @@ export const insightsPartialSchema = z.object({
   designSystemInsights: z.string(),
   copywritingInsights: z.string(),
   businessModelAnalysis: z.string(),
+  // Optional: insight objects cached before these fields existed must still parse.
+  keyFinding: z.string().optional(),
+  insightsSummary: z.string().optional(),
 }).passthrough();
 
 export const competitivePartialSchema = z.object({
@@ -228,6 +240,9 @@ export const treeStructureSchema = z.object({
   id: z.string(),
   summary: z.string(),
   totalRevenueImpact: z.string(),
+  // Objective-driven metric tile. Optional: reports predating these fields must still parse.
+  primaryMetricLabel: z.string().optional(),
+  primaryMetricValue: z.string().optional(),
   rpvImprovement: z.string(),
   decisionTree: z.object({
     rootNodeId: z.string(),
@@ -315,11 +330,35 @@ export const nodeBranchesSchema = z.object({
   inconclusive: branchContentSchema,
 }).passthrough();
 
+// ── Shared field descriptions ──
+// These fields appear in three different schema hints. Defining the text once
+// keeps them from drifting apart, which is how `summary` ended up as a bare
+// "string" and started ignoring the Primary Objective.
+
+/** Roadmap-level summary. Unconstrained, it drifts to whichever KPI the context mentions. */
+const SUMMARY_FIELD_HINT =
+  "2-3 sentences on what this roadmap targets, stated in the Primary Objective's own metric (increase-sales → sales / conversion rate; increase-aov → average order value; increase-ltv → lifetime value; lead-generation → lead volume; reduce-cart-abandonment → cart completion). NEVER name a KPI other than the Primary Objective's — an AOV summary on a conversion-rate audit is wrong.";
+
+/** Business-level outcome. Money only, so it never duplicates the objective metric tile. */
+const REVENUE_IMPACT_FIELD_HINT =
+  "concise phrase, max 60 chars. MONEY ONLY (e.g. '+$10-25K MRR', '+€4-11K/mo') — except for a lead-generation objective, where lead volume replaces money ('+300-600 leads/mo'). Never a conversion-rate percentage: that goes in primaryMetricValue.";
+
+const PRIMARY_METRIC_LABEL_FIELD_HINT =
+  "tile label for the Primary Objective's own metric. Exactly one of: 'Conversion Rate Lift' (increase-sales), 'AOV Improvement' (increase-aov), 'Abandonment Reduction' (reduce-cart-abandonment), 'LTV Improvement' (increase-ltv), 'Cost per Lead' (lead-generation), 'RPV Improvement' (anything else). Verbatim.";
+
+const PRIMARY_METRIC_VALUE_FIELD_HINT =
+  "range + unit for the metric named in primaryMetricLabel (e.g. '+3-7% CR', '+€5-15 AOV', '-4-9 pp', '-15-30% CPL'). No prose.";
+
+const RPV_FIELD_HINT =
+  "legacy fallback field, still required. Concise phrase, max 60 chars (e.g. '+$0.40-0.90'). No prose paragraphs.";
+
 export const TREE_STRUCTURE_SCHEMA_HINT = `{
   "id": "string",
-  "summary": "string",
-  "totalRevenueImpact": "concise phrase, max 60 chars (e.g. '+$10–25K MRR' or 'roughly +5–8% revenue lift'). No prose paragraphs.",
-  "rpvImprovement": "concise phrase, max 60 chars (e.g. '+$0.40–0.90 RPV' or 'roughly +3–6% RPV lift'). No prose paragraphs.",
+  "summary": "${SUMMARY_FIELD_HINT}",
+  "totalRevenueImpact": "${REVENUE_IMPACT_FIELD_HINT}",
+  "primaryMetricLabel": "${PRIMARY_METRIC_LABEL_FIELD_HINT}",
+  "primaryMetricValue": "${PRIMARY_METRIC_VALUE_FIELD_HINT}",
+  "rpvImprovement": "${RPV_FIELD_HINT}",
   "decisionTree": {
     "rootNodeId": "string",
     "nodes": [
@@ -372,9 +411,11 @@ export const NODE_BRANCHES_SCHEMA_HINT = `{
 
 export const ROADMAP_SCHEMA_HINT = `{
   "id": "string",
-  "summary": "string",
-  "totalRevenueImpact": "concise phrase, max 60 chars (e.g. '+$10–25K MRR' or 'roughly +5–8% revenue lift'). No prose paragraphs.",
-  "rpvImprovement": "concise phrase, max 60 chars (e.g. '+$0.40–0.90 RPV' or 'roughly +3–6% RPV lift'). No prose paragraphs.",
+  "summary": "${SUMMARY_FIELD_HINT}",
+  "totalRevenueImpact": "${REVENUE_IMPACT_FIELD_HINT}",
+  "primaryMetricLabel": "${PRIMARY_METRIC_LABEL_FIELD_HINT}",
+  "primaryMetricValue": "${PRIMARY_METRIC_VALUE_FIELD_HINT}",
+  "rpvImprovement": "${RPV_FIELD_HINT}",
   "heuristicAnalysis": {
     "usability": "string", "usabilityScore": 0,
     "clarity": "string", "clarityScore": 0,
@@ -423,9 +464,11 @@ export const ROADMAP_SCHEMA_HINT = `{
 
 export const DECISION_TREE_SCHEMA_HINT = `{
   "id": "string",
-  "summary": "string",
-  "totalRevenueImpact": "string",
-  "rpvImprovement": "string",
+  "summary": "${SUMMARY_FIELD_HINT}",
+  "totalRevenueImpact": "${REVENUE_IMPACT_FIELD_HINT}",
+  "primaryMetricLabel": "${PRIMARY_METRIC_LABEL_FIELD_HINT}",
+  "primaryMetricValue": "${PRIMARY_METRIC_VALUE_FIELD_HINT}",
+  "rpvImprovement": "${RPV_FIELD_HINT}",
   "decisionTree": {
     "rootNodeId": "string",
     "nodes": [
@@ -456,7 +499,9 @@ export const INSIGHTS_SCHEMA_HINT = `{
   },
   "designSystemInsights": "string",
   "copywritingInsights": "string",
-  "businessModelAnalysis": "string"
+  "businessModelAnalysis": "string",
+  "keyFinding": "Written LAST. 1-2 sentences naming the single biggest reason this funnel underperforms, grounded in a specific page or element. A funnel PROBLEM — never a description of the roadmap or the plan.",
+  "insightsSummary": "Written LAST. 60-90 words synthesising the four insight fields above into one connected read. Not a list, not a section-by-section restatement."
 }`;
 
 export const COMPETITIVE_SCHEMA_HINT = `{
@@ -609,6 +654,8 @@ export function createRoadmapService(
             designSystemInsights: "Design system insights unavailable — analysis call failed.",
             copywritingInsights: "Copywriting insights unavailable — analysis call failed.",
             businessModelAnalysis: "Business model analysis unavailable — analysis call failed.",
+            keyFinding: "",
+            insightsSummary: "",
           };
         }
       })(),
@@ -719,11 +766,15 @@ ${COMPETITIVE_SCHEMA_HINT}`;
       id: decisionTreeResult.id,
       summary: decisionTreeResult.summary,
       totalRevenueImpact: decisionTreeResult.totalRevenueImpact,
+      primaryMetricLabel: decisionTreeResult.primaryMetricLabel,
+      primaryMetricValue: decisionTreeResult.primaryMetricValue,
       rpvImprovement: decisionTreeResult.rpvImprovement,
       heuristicAnalysis: insightsResult.heuristicAnalysis,
       designSystemInsights: insightsResult.designSystemInsights,
       copywritingInsights: insightsResult.copywritingInsights,
       businessModelAnalysis: insightsResult.businessModelAnalysis,
+      keyFinding: insightsResult.keyFinding,
+      insightsSummary: insightsResult.insightsSummary,
       holisticStrategy: decisionTreeResult.holisticStrategy,
       decisionTree: decisionTreeResult.decisionTree,
       competitivePositioning: competitiveResult.competitivePositioning,

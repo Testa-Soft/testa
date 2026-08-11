@@ -389,8 +389,16 @@ export function buildRoadmapContext(opts: RoadmapPromptInputs): string {
   const impactFormatRule = `IMPACT FIELD FORMAT — strict:
 All numeric impact fields must be written as "value range + metric abbreviation" only.
 No "approx.", no "approximately", no "revenue lift", no prose qualifiers of any kind.
-- \`totalRevenueImpact\`: range + metric unit. Examples: "+7-15% CR", "+$8K-$20K/mo", "+300-600 leads/mo". When no real baseline exists use a short directional range: "low single-digit % CR", "low-$X/mo range".
-- \`rpvImprovement\`: value range only — no "RPV" label (the UI adds it). Examples: "+$0.70-$1.50", "+$0.20-$0.80". When no baseline: "low-$X range".
+- \`totalRevenueImpact\`: MONEY ONLY — the business-level revenue outcome. Examples: "+$8K-$20K/mo", "+€4K-11K/mo". The single exception is a lead-generation objective, where lead volume replaces money: "+300-600 leads/mo". NEVER put a conversion-rate percentage here — that belongs in \`primaryMetricValue\` below, and duplicating it wastes one of only two metric tiles. When no real baseline exists use a short directional money range: "low-$X/mo range".
+- \`primaryMetricLabel\` + \`primaryMetricValue\`: the Primary Objective's OWN metric, rendered as a labelled tile beside revenue. Pick the row matching the Primary Objective stated in the inputs below:
+    - increase-sales           → label "Conversion Rate Lift"    value "+3-7% CR"
+    - increase-aov             → label "AOV Improvement"         value "+€5-15 AOV"
+    - reduce-cart-abandonment  → label "Abandonment Reduction"   value "-4-9 pp"
+    - increase-ltv             → label "LTV Improvement"         value "+$18-40 LTV"
+    - lead-generation          → label "Cost per Lead"           value "-15-30% CPL"
+    - anything else / unclear  → label "RPV Improvement"         value "+$0.30-$0.85"
+  Use the label text verbatim. The value is a range + unit only, no prose. When no baseline exists give a directional range in the same unit.
+- \`rpvImprovement\`: legacy field, still required. Value range only — no "RPV" label. Examples: "+$0.70-$1.50", "+$0.20-$0.80". When no baseline: "low-$X range".
 - \`estimatedConversionUplift\` per node: express the uplift in terms of the Primary Objective metric — NOT always CR. Match the unit to the goal: CR objective → "+3-8%"; AOV objective → "+€5-15 AOV"; leads objective → "+50-100 leads/mo"; RPV/LTV/retention → match that metric. Value range + unit only, no prose.
 - \`estimatedRevenueImpact\` per node: value + unit only. Examples: "+$1K-$3K/mo", "+150 leads/mo". When no baseline: "low-$X/mo range".
 Never write sentences in these fields. Number + unit only.`;
@@ -614,6 +622,11 @@ TASK:
 2. DESIGN SYSTEM INSIGHTS: Brief analysis of visual hierarchy and conversion impact (3-4 sentences).
 3. COPYWRITING INSIGHTS: Brief analysis of value prop clarity and persuasive elements (3-4 sentences).
 4. BUSINESS MODEL ANALYSIS: Brief analysis of growth levers beyond A/B testing (3-4 sentences).
+
+Write tasks 5 and 6 LAST, after 1-4 above — they distil that work, they do not preface it.
+
+5. KEY FINDING: 1-2 sentences naming the single biggest reason this funnel underperforms — the one focal point a practitioner should walk away with. Ground it in a specific page, step, or element you observed. This must describe a PROBLEM WITH THE FUNNEL. Do NOT describe the roadmap, the plan, or what will be tested — that belongs elsewhere in the report and duplicating it here makes this field useless.
+6. INSIGHTS SUMMARY: One short paragraph (60-90 words) synthesising your heuristic, design, copywriting and business-model findings above into a single connected read — what the funnel's weaknesses add up to. Not a list, not a restatement of each section in turn.
 
 Keep each field concise. Respond with structured JSON only.`;
 }

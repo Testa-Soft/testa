@@ -202,11 +202,26 @@ export interface RoadmapResult {
   readonly id: string;
   readonly summary: string;
   readonly totalRevenueImpact: string;
+  /**
+   * Label + value for the Primary Objective's own metric tile (e.g.
+   * "Conversion Rate Lift" / "+3-7% CR"). Optional: reports predating these
+   * fields fall back to the `rpvImprovement` pair in the frontend.
+   */
+  readonly primaryMetricLabel?: string;
+  readonly primaryMetricValue?: string;
   readonly rpvImprovement: string;
   readonly heuristicAnalysis: HeuristicAnalysis;
   readonly designSystemInsights: string;
   readonly copywritingInsights: string;
   readonly businessModelAnalysis: string;
+  /**
+   * The single biggest reason the funnel underperforms — a funnel problem, not a
+   * description of the roadmap. Optional: absent on reports generated before this
+   * field existed, which the frontend backfills from `overall_assessment`.
+   */
+  readonly keyFinding?: string;
+  /** Synthesis of the heuristic / design / copy / business findings above. Optional for the same reason. */
+  readonly insightsSummary?: string;
   readonly holisticStrategy: readonly HolisticStrategyItem[];
   readonly decisionTree: {
     readonly rootNodeId: string;

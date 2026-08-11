@@ -231,6 +231,8 @@ export class DecisionTreeBuilder {
       id: structure.id,
       summary: structure.summary,
       totalRevenueImpact: structure.totalRevenueImpact,
+      primaryMetricLabel: structure.primaryMetricLabel,
+      primaryMetricValue: structure.primaryMetricValue,
       rpvImprovement: structure.rpvImprovement,
       decisionTree: {
         rootNodeId: structure.decisionTree.rootNodeId,
