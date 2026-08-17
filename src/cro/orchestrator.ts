@@ -1253,16 +1253,41 @@ export class AuditOrchestrator {
     return taskId;
   }
 
+  /**
+   * Retry a task-status DB write before giving up. Task-close writes
+   * (complete/fail) are fire-and-forget, and a single transient Neon blip
+   * used to leave the task a zombie `running` forever — worst case the
+   * background variation task, whose image gen succeeds but whose status
+   * write is lost, so the console reports it running indefinitely. A bounded
+   * retry lets a transient failure self-heal.
+   */
+  private async retryTaskWrite(
+    write: () => Promise<void>,
+    taskId: string,
+    op: string,
+  ): Promise<void> {
+    const delays = [500, 1500, 4000];
+    for (let attempt = 0; attempt <= delays.length; attempt++) {
+      try {
+        await write();
+        return;
+      } catch (err) {
+        const last = attempt === delays.length;
+        this.logger.error(
+          `[task-tracking] ${op} write failed for ${taskId} (attempt ${attempt + 1}/${delays.length + 1})${last ? " — giving up (task may show as running)" : ""}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        if (last) return;
+        await new Promise((r) => setTimeout(r, delays[attempt] ?? 1000));
+      }
+    }
+  }
+
   private completeTask(taskId: string | undefined, metadata?: Record<string, unknown>): void {
     if (!taskId) return;
     const pending = this.pendingTaskCreates.get(taskId) ?? Promise.resolve();
-    pending
-      .then(() => taskRepo.complete(this.db, taskId, metadata))
-      .catch((err) => {
-        this.logger.error(
-          `[task-tracking] complete failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      });
+    void pending.then(() =>
+      this.retryTaskWrite(() => taskRepo.complete(this.db, taskId, metadata), taskId, "complete"),
+    );
   }
 
   private failTask(
@@ -1272,13 +1297,9 @@ export class AuditOrchestrator {
   ): void {
     if (!taskId) return;
     const pending = this.pendingTaskCreates.get(taskId) ?? Promise.resolve();
-    pending
-      .then(() => taskRepo.fail(this.db, taskId, error, metadata))
-      .catch((err) => {
-        this.logger.error(
-          `[task-tracking] fail failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      });
+    void pending.then(() =>
+      this.retryTaskWrite(() => taskRepo.fail(this.db, taskId, error, metadata), taskId, "fail"),
+    );
   }
 
   /**

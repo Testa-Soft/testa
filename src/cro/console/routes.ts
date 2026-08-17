@@ -426,17 +426,25 @@ export function createConsoleRoutes(
           : null;
 
         // effectiveStatus widens the persisted status with two derived states:
-        //   "stale"   — task is running but the job heartbeat has died, OR
-        //              the task has been "running" >> any LLM call activity.
-        //              Likely a crash or upstream timeout that bypassed
-        //              failTask.
+        //   "stale"   — task is running but the parent job already finished
+        //              (its close write was lost), OR the job heartbeat has
+        //              died, OR the task has been "running" >> any LLM call
+        //              activity. Likely a crash/timeout that bypassed failTask
+        //              or a dropped status write (e.g. background variation
+        //              gen finishes but its complete() write blips).
         //   "stuck"   — task is running, job is alive, but no LLM activity
         //              for a while. Could be a long disk-only write or a
         //              real hang — surfaces a yellow warning, not red.
         let effectiveStatus: string = t.status;
         let staleReason: string | null = null;
         if (t.status === "running") {
-          if (jobIsStale) {
+          if (job.status === "complete" || job.status === "failed") {
+            // Zombie: the job is done but this task never got closed — its
+            // complete()/fail() write was lost. The work itself may well have
+            // succeeded (check the logs by roadmap_id); the row just lied.
+            effectiveStatus = "stale";
+            staleReason = `task still 'running' but the audit is '${job.status}' — the task's status write was likely dropped`;
+          } else if (jobIsStale) {
             effectiveStatus = "stale";
             staleReason = heartbeatAgeMs
               ? `audit heartbeat hasn't updated in ${Math.round(heartbeatAgeMs / 1000)}s — orchestrator likely crashed`
