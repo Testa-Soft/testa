@@ -5,7 +5,7 @@
  * analysis pipeline (Gemini ImagePart[]) without transferring images over HTTP.
  */
 
-import { promises as fs } from "node:fs";
+import { promises as fs, existsSync } from "node:fs";
 import path from "node:path";
 import { SCREENSHOT_ROOT } from "../../workflows/funnel-crawl/storage/screenshot-store.js";
 import {
@@ -67,6 +67,48 @@ export async function loadSectionScreenshot(
   absolutePath: string,
 ): Promise<ImagePart> {
   return loadImagePart(absolutePath);
+}
+
+/**
+ * Re-derive a section screenshot's on-disk path in the CURRENT environment.
+ *
+ * The section index persists `screenshotAbsolutePath` baked at crawl time —
+ * e.g. a host path `/Users/…/storage/screenshots/…` that does not exist inside
+ * the container (where the same file lives at `/app/storage/screenshots/…`).
+ * Trusting it caused every section-match image load to ENOENT after a crawl
+ * ran on the host but the roadmap ran in Docker.
+ *
+ * `screenshotPath` is stable across machines: it is relative to the run root
+ * (`pages/…`, per {@link ScreenshotRef.relativePath}). Re-rooting it under the
+ * live `SCREENSHOT_ROOT/{runId}` survives host↔container and machine moves. The
+ * entry's own `runId` is often empty (set at index-build time), so the caller
+ * passes the crawl's runId; we fall back to the entry's when omitted. An
+ * already-API-path (`/screenshots/{runId}/pages/…`) is normalized too. The
+ * stored absolute path is used only when the re-rooted file is absent.
+ */
+export function resolveSectionDiskPath(
+  entry: {
+    readonly screenshotPath: string;
+    readonly screenshotAbsolutePath: string;
+    readonly runId?: string;
+  },
+  runId?: string,
+): string {
+  const effectiveRunId = (runId ?? entry.runId ?? "").trim();
+  const raw = entry.screenshotPath ?? "";
+
+  // Normalize to a path relative to the run root.
+  let rel = raw;
+  const apiMatch = raw.match(/^\/+screenshots\/+[^/]+\/+(.*)$/); // /screenshots/{runId}/pages/…
+  if (apiMatch) {
+    rel = apiMatch[1]!;
+  }
+
+  if (rel !== "" && !path.isAbsolute(rel)) {
+    const rerooted = path.resolve(SCREENSHOT_ROOT, effectiveRunId, rel);
+    if (existsSync(rerooted)) return rerooted;
+  }
+  return entry.screenshotAbsolutePath;
 }
 
 async function loadImagePart(absolutePath: string): Promise<ImagePart> {

@@ -611,12 +611,24 @@ export const taskRepo = {
     }
   },
 
-  async fail(db: Db, id: string, error: string): Promise<void> {
+  async fail(
+    db: Db,
+    id: string,
+    error: string,
+    metadata?: Record<string, unknown>,
+  ): Promise<void> {
     await ensureReady();
-    await db.query(
-      "UPDATE tasks SET status = 'failed', completed_at = NOW(), error = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2",
-      [error, id],
-    );
+    if (metadata) {
+      await db.query(
+        "UPDATE tasks SET status = 'failed', completed_at = NOW(), error = $1, metadata = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3",
+        [error, JSON.stringify(metadata), id],
+      );
+    } else {
+      await db.query(
+        "UPDATE tasks SET status = 'failed', completed_at = NOW(), error = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2",
+        [error, id],
+      );
+    }
   },
 
   async getByJobId(db: Db, jobId: string): Promise<TaskRow[]> {

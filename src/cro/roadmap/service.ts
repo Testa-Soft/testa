@@ -5,9 +5,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
-import { extractJson } from "../../ai/claude-client.js";
-import { withLlmCall } from "../../observability/llm-instrument.js";
-import { callWithRetry } from "../shared/call-with-retry.js";
 import {
   buildRoadmapPrompt,
   buildDecisionTreePrompt,
@@ -20,6 +17,7 @@ import { analysisRepo, roadmapRepo, type Db } from "../shared/db.js";
 import { matchTestsToSections } from "../shared/section-matcher.js";
 import { generateVariationsForMatches, computeVariationUrls } from "../shared/variation-runner.js";
 import { generateWithClaude } from "../shared/claude-cro.js";
+import { generateWithGeminiVertex } from "../../ai/fallback-router.js";
 import {
   formatObservationsAsText,
   buildAnalysisContextText,
@@ -612,88 +610,49 @@ export function createRoadmapService(
         }
       })(),
 
-      // Call C: Competitive positioning via Claude with the web_search tool.
-      // Anthropic runs the search server-side; the model fires 1–3 queries
-      // autonomously and synthesizes results into the required JSON schema.
+      // Call C: Competitive positioning via Gemini-via-Vertex. Previously
+      // used Claude + the server-side web_search tool, but that path is
+      // pinned to the public Anthropic API (web_search isn't available on any
+      // other provider) and 401s at peak hours. Gemini synthesizes competitors
+      // from its knowledge + the observations. Same schema — downstream code
+      // is unchanged. (Mirrors the CompetitiveResearcher agent.)
       (async () => {
         if (cached?.competitive) {
           console.log("[CRO:roadmap:parallel] Call C: Using cached competitive (skipped)");
           return cached.competitive;
         }
-        console.log("[CRO:roadmap:parallel] Call C: Competitive positioning (web_search)...");
+        console.log("[CRO:roadmap:parallel] Call C: Competitive positioning (Gemini)...");
         const callStart = Date.now();
         const corePrompt = buildCompetitivePrompt(promptInputs);
+        // No schema block here — generateWithGeminiVertex appends its own from
+        // the schemaHint we pass, so including it would double the instruction.
         const userPrompt = `${corePrompt}
 
-You have a \`web_search\` tool available. Use it 1–3 times to find:
-- 2–4 actual competitors operating in the same vertical
-- Real public information about each competitor's pricing, positioning, or differentiators
-
-After your research, respond with a SINGLE JSON object — no prose before or
-after, no markdown, no code fences — matching this exact schema:
-
-${COMPETITIVE_SCHEMA_HINT}`;
+Identify 2–4 REAL competitors operating in the same vertical, using your
+knowledge of this market plus the observations above. For each competitor:
+- name: the real company/product name
+- website: its real homepage URL if you know it, verbatim; use an empty string
+  if you are unsure — NEVER invent or guess a URL
+- real, factual notes on pricing, positioning, or differentiators; do not
+  fabricate specific numbers or claims you are not confident about`;
         try {
-          const response = await callWithRetry(
-            () =>
-              withLlmCall(
-                {
-                  provider: "claude",
-                  model: MODELS.claudeSonnet,
-                  op: "competitive_research",
-                  promptName: "roadmap.system",
-                  taskName: "competitive-researcher",
-                  input: {
-                    system: ROADMAP_SYSTEM,
-                    prompt: userPrompt,
-                    schemaHint: COMPETITIVE_SCHEMA_HINT,
-                    maxTokens: 4096,
-                    tools: ["web_search"],
-                  },
-                },
-                () =>
-                  anthropic.messages.create({
-                    model: MODELS.claudeSonnet,
-                    max_tokens: 4096,
-                    system: ROADMAP_SYSTEM,
-                    tools: [
-                      {
-                        type: "web_search_20250305",
-                        name: "web_search",
-                        max_uses: 5,
-                      } as unknown as Anthropic.Messages.ToolUnion,
-                    ],
-                    messages: [{ role: "user", content: userPrompt }],
-                  }),
-              ),
-            {
-              label: `claude:roadmap:competitive_research`,
-              timeoutMs: 90_000,
-              maxAttempts: 2,
-              backoffMs: [10_000],
-              logger: { info: () => {}, warning: console.warn, error: console.error },
-            },
-          );
-          const responseText = response.content
-            .filter((b): b is Anthropic.Messages.TextBlock => b.type === "text")
-            .map((b) => b.text)
-            .join("\n");
-          const json = extractJson(responseText);
-          if (!json) {
-            throw new Error("Claude web_search response had no extractable JSON");
-          }
-          const parsed = JSON.parse(json);
-          const validated = competitivePartialSchema.safeParse(parsed);
-          if (!validated.success) {
-            throw new Error(
-              `competitive schema validation failed: ${validated.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`,
-            );
-          }
+          const validated = await generateWithGeminiVertex<
+            z.infer<typeof competitivePartialSchema>
+          >({
+            system: ROADMAP_SYSTEM,
+            prompt: userPrompt,
+            imageParts: [],
+            schema: competitivePartialSchema,
+            schemaHint: COMPETITIVE_SCHEMA_HINT,
+            op: "competitive_research",
+            taskName: "competitive-researcher",
+            promptName: "roadmap.system",
+          });
           console.log(
             `[CRO:roadmap:parallel] Call C done in ${Date.now() - callStart}ms — ` +
-              `competitors=${validated.data.competitivePositioning.competitors.length}`,
+              `competitors=${validated.competitivePositioning.competitors.length}`,
           );
-          return validated.data;
+          return validated;
         } catch (err) {
           console.warn(
             "[CRO:roadmap:parallel] Call C FAILED, using empty placeholder:",
@@ -701,7 +660,7 @@ ${COMPETITIVE_SCHEMA_HINT}`;
           );
           return {
             competitivePositioning: {
-              description: "Competitive analysis unavailable — Claude web_search call failed.",
+              description: "Competitive analysis unavailable — Gemini competitive call failed.",
               competitors: [],
               insight: "Unable to generate competitive insights at this time.",
             },

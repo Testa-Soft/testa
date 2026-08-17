@@ -54,6 +54,15 @@ export interface GenerateWithGeminiOptions<T> {
    * disable the backup retry for a call.
    */
   readonly fallbackModel?: string;
+  /**
+   * Optional observability tags so a Gemini call made on behalf of a specific
+   * CRO step (e.g. competitive-researcher) is attributable in the console
+   * instead of collapsing into a generic `cro.generate`. When unset, behavior
+   * is unchanged. `auditId`/`jobId` are still filled from the ambient context.
+   */
+  readonly op?: string;
+  readonly taskName?: string;
+  readonly promptName?: string;
 }
 
 export function isFallbackEnabled(): boolean {
@@ -146,7 +155,13 @@ async function generateGeminiOnce<T>(
   const response = await callWithRetry(
     () =>
       withLlmCall(
-        { provider: "gemini", model, op: "cro.generate" },
+        {
+          provider: "gemini",
+          model,
+          op: opts.op ?? "cro.generate",
+          ...(opts.taskName ? { taskName: opts.taskName } : {}),
+          ...(opts.promptName ? { promptName: opts.promptName } : {}),
+        },
         () =>
           client.models.generateContent({
             model,
@@ -218,7 +233,13 @@ Return ONLY the fixed JSON. No explanation, no markdown, no code blocks.`;
   const repairResponse = await callWithRetry(
     () =>
       withLlmCall(
-        { provider: "gemini", model, op: "cro.repair" },
+        {
+          provider: "gemini",
+          model,
+          op: opts.op ? `${opts.op}.repair` : "cro.repair",
+          ...(opts.taskName ? { taskName: opts.taskName } : {}),
+          ...(opts.promptName ? { promptName: opts.promptName } : {}),
+        },
         () =>
           client.models.generateContent({
             model,

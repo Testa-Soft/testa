@@ -39,11 +39,15 @@ services:
       # Cross-provider fallback. Default off — flip to "true" during an
       # incident to enable Gemini-via-Vertex when Claude exhausts retries.
       - LLM_FALLBACK_ENABLED=${LLM_FALLBACK_ENABLED:-false}
-      # Top-level CRO provider switch. "claude" (default) keeps the
-      # Anthropic path; "gemini" routes every CRO generateWithClaude
-      # call through Gemini-via-Vertex with no Claude attempt. Use for
-      # A/B comparing the two providers on identical prompts+images.
-      - CRO_LLM_PROVIDER=${CRO_LLM_PROVIDER:-claude}
+      # Top-level CRO provider switch. "gemini" (default) routes every CRO
+      # generateWithClaude call through Gemini-via-Vertex with no Claude
+      # attempt — this is the intended provider (the public Anthropic API
+      # 401s at peak hours and competitive-research's web_search can't run
+      # on Bedrock anyway). Set to "claude" only to A/B back to Anthropic.
+      # Both env names are honored (config.ts reads CRO_PROVIDER first, then
+      # CRO_LLM_PROVIDER); passing both keeps .env and compose in agreement.
+      - CRO_PROVIDER=${CRO_PROVIDER:-gemini}
+      - CRO_LLM_PROVIDER=${CRO_LLM_PROVIDER:-gemini}
       # Override the Gemini model used when CRO_LLM_PROVIDER=gemini (or
       # when fallback fires). Default gemini-2.5-flash is light — bump
       # to gemini-2.5-pro / gemini-3-* for richer multimodal reasoning.

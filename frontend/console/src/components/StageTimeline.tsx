@@ -100,6 +100,7 @@ export function StageTimeline({
       {sorted.map((t) => {
         const calls = callsByTask[t.name] ?? 0;
         const active = selectedTask === t.name;
+        const webhook = parseWebhookMeta(t.metadata);
         const isLive =
           t.effectiveStatus === "running" || t.effectiveStatus === "stuck";
 
@@ -182,6 +183,36 @@ export function StageTimeline({
                   </span>
                 )}
               </div>
+              {webhook && (
+                <div className="mt-1 ml-7 text-xs">
+                  <span
+                    className={cn(
+                      "font-medium",
+                      webhook.delivered ? "text-green-700" : "text-red-700",
+                    )}
+                  >
+                    {webhook.delivered ? "✓ delivered" : "✗ not delivered"}
+                  </span>
+                  {webhook.event && (
+                    <span className="text-slate-500"> · {webhook.event}</span>
+                  )}
+                  {webhook.httpStatus != null && (
+                    <span className="text-slate-500">
+                      {" "}
+                      · HTTP {webhook.httpStatus}
+                    </span>
+                  )}
+                  {webhook.durationMs != null && (
+                    <span className="text-slate-400">
+                      {" "}
+                      · {formatDuration(webhook.durationMs)}
+                    </span>
+                  )}
+                  {webhook.url && (
+                    <div className="text-slate-400 break-all">{webhook.url}</div>
+                  )}
+                </div>
+              )}
               {t.staleReason && (
                 <div
                   className={cn(
@@ -207,6 +238,41 @@ export function StageTimeline({
       })}
     </ol>
   );
+}
+
+interface WebhookMeta {
+  delivered: boolean;
+  event: string | null;
+  httpStatus: number | null;
+  durationMs: number | null;
+  url: string | null;
+}
+
+/**
+ * Parse a task's `metadata` JSON string into a webhook outcome, if it is one.
+ * The orchestrator's `recordWebhookOutcome` stamps `{kind:"webhook", event,
+ * url, delivered, httpStatus, durationMs}` on BOTH success and failure, so the
+ * console can show exactly what happened to the delivery — not just a pill.
+ * Returns null for non-webhook tasks or unparseable metadata.
+ */
+function parseWebhookMeta(metadata: string | null): WebhookMeta | null {
+  if (!metadata) return null;
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(metadata) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (parsed["kind"] !== "webhook") return null;
+  return {
+    delivered: parsed["delivered"] === true,
+    event: typeof parsed["event"] === "string" ? parsed["event"] : null,
+    httpStatus:
+      typeof parsed["httpStatus"] === "number" ? parsed["httpStatus"] : null,
+    durationMs:
+      typeof parsed["durationMs"] === "number" ? parsed["durationMs"] : null,
+    url: typeof parsed["url"] === "string" ? parsed["url"] : null,
+  };
 }
 
 function formatRelativeTime(now: number, iso: string): string {

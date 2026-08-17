@@ -42,7 +42,8 @@ import { CompetitiveResearcher, type CompetitiveResult } from "./agents/competit
 import { competitivePartialSchema } from "./roadmap/service.js";
 import { DecisionTreeBuilder, type DecisionTreeResult } from "./agents/decision-tree-builder.js";
 import { validateRoadmapCompleteness } from "./shared/roadmap-validator.js";
-import { matchTestsToSections } from "./shared/section-matcher.js";
+import { matchTestsToSections, type SectionMatch } from "./shared/section-matcher.js";
+import { matchNodesToSectionsMultimodal, type SectionChoice } from "./shared/section-matcher-llm.js";
 import { generateVariationsForMatches, computeVariationUrls } from "./shared/variation-runner.js";
 import { addSlugsToTestIdeas, generateSlug, parseRangeToNumber } from "./shared/utils.js";
 import { computeCrawlAreaStats } from "./shared/crawl-area-stats.js";
@@ -53,7 +54,7 @@ import { TASK_NAMES } from "./shared/types.js";
 import { generateWithClaude } from "./shared/claude-cro.js";
 import { batchObservationSchema, OBSERVATION_SCHEMA_HINT, type BatchObservation } from "./shared/batch-analysis.js";
 import { buildObservationPrompt } from "./shared/prompts.js";
-import { loadImagePartsForSynthesis, loadImagePartsForRunId } from "./shared/screenshot-loader.js";
+import { loadImagePartsForSynthesis, loadImagePartsForRunId, loadSectionScreenshot, resolveSectionDiskPath } from "./shared/screenshot-loader.js";
 import { getPrompt } from "./console/prompt-registry.js";
 import { runWithLlmContext } from "../observability/llm-context.js";
 
@@ -671,23 +672,19 @@ export class AuditOrchestrator {
     // Fire webhook with test ideas (insights/competitive may still be running)
     if (opts.webhookUrl) {
       const webhookTaskId = this.createAndStartTask(opts.jobId, TASK_NAMES.WEBHOOK_DELIVERY);
-      try {
-        await this.fireAuditWebhook(opts.webhookUrl, opts.webhookSecret, {
-          event: "audit.analysis.complete",
-          auditId,
-          analysisId,
-          runId,
-          testIdeas: analysisResult.testIdeas,
-          criticalFixes: analysisResult.criticalFixes ?? [],
-          crawlAreaStats: state.crawlAreaStats,
-          overallAssessment: analysisResult.overallAssessment,
-          pageCount: state.manifest?.pageCount ?? 0,
-          durationMs,
-        });
-        this.completeTask(webhookTaskId);
-      } catch (err) {
-        this.failTask(webhookTaskId, err instanceof Error ? err.message : String(err));
-      }
+      const outcome = await this.fireAuditWebhook(opts.webhookUrl, opts.webhookSecret, {
+        event: "audit.analysis.complete",
+        auditId,
+        analysisId,
+        runId,
+        testIdeas: analysisResult.testIdeas,
+        criticalFixes: analysisResult.criticalFixes ?? [],
+        crawlAreaStats: state.crawlAreaStats,
+        overallAssessment: analysisResult.overallAssessment,
+        pageCount: state.manifest?.pageCount ?? 0,
+        durationMs,
+      });
+      this.recordWebhookOutcome(webhookTaskId, "audit.analysis.complete", opts.webhookUrl, outcome);
     }
 
     return {
@@ -873,9 +870,62 @@ export class AuditOrchestrator {
       ...(node.targetSectionRole !== undefined ? { targetSectionRole: node.targetSectionRole } : {}),
       ...(node.targetSectionHook !== undefined ? { targetSectionHook: node.targetSectionHook } : {}),
     }));
-    const matches = storedRunId && storedSectionIndex.length > 0
-      ? matchTestsToSections(matchableNodes, storedSectionIndex)
-      : [];
+    // Variation generation is a first-class, visible step: create its task
+    // up-front (even if nothing matches) so the console always shows it, and
+    // record the outcome (matched/skipped/generated) on it.
+    const variationTaskId = this.createAndStartTask(opts.roadmapJobId, TASK_NAMES.VARIATION_GENERATION);
+
+    // Match nodes to section screenshots. PRECISION-FIRST:
+    //   1. Trust only DETERMINISTIC matches (exact page/role/hook, score 999).
+    //   2. Drop the fragile lexical guess — a coincidental match paints the
+    //      WRONG section into a paid variation (refund-worthy).
+    //   3. Multimodal LLM fallback (confidence-gated) for the rest: it SEES
+    //      the candidate section screenshots and only matches when sure; an
+    //      unsure node is SKIPPED, never guessed.
+    let matches: SectionMatch[] = [];
+    let deterministicCount = 0;
+    let llmCount = 0;
+    let skippedCount = 0;
+    if (storedRunId && storedSectionIndex.length > 0) {
+      const deterministic = matchTestsToSections(matchableNodes, storedSectionIndex).filter(
+        (m) => m.score >= 999,
+      );
+      deterministicCount = deterministic.length;
+      const placed = new Set(deterministic.map((m) => m.testSlug));
+      const unmatched = matchableNodes.filter((n) => !placed.has(n.slug));
+
+      let llmMatches: SectionMatch[] = [];
+      if (unmatched.length > 0) {
+        const res = await matchNodesToSectionsMultimodal(unmatched, storedSectionIndex, {
+          generate: (a) =>
+            generateWithClaude<SectionChoice>(this.anthropic, {
+              system:
+                "You are a precise CRO analyst matching A/B test ideas to the exact page section they target, from section screenshots.",
+              prompt: a.prompt,
+              imageParts: a.imageParts,
+              maxTokens: 1024,
+              schema: a.schema,
+              observability: {
+                auditId: opts.auditId,
+                jobId: opts.roadmapJobId,
+                taskName: "section-match",
+                promptName: a.promptName,
+              },
+            }),
+          loadImage: loadSectionScreenshot,
+          resolvePath: (entry) => resolveSectionDiskPath(entry, storedRunId),
+          logger: this.logger,
+        });
+        llmMatches = res.matches;
+        skippedCount = res.skipped.length;
+      }
+      llmCount = llmMatches.length;
+      matches = [...deterministic, ...llmMatches];
+    }
+    this.logger.info(
+      `[section-match] matched ${matches.length}/${matchableNodes.length} nodes ` +
+        `(deterministic=${deterministicCount}, llm=${llmCount}, skipped=${skippedCount})`,
+    );
     const variations = computeVariationUrls(matches, variationRunId, this.appUrl);
 
     // Build a short business context string for Gemini variation prompts
@@ -884,25 +934,38 @@ export class AuditOrchestrator {
       analysisResult.overallAssessment?.slice(0, 300),
     ].filter(Boolean).join(". ");
 
-    // Fire variation image generation in background (non-blocking).
-    // Skipped silently when Gemini isn't configured — no Claude equivalent
-    // for image generation, so the roadmap just lacks variation thumbnails.
+    const variationSummary = {
+      matched: matches.length,
+      deterministic: deterministicCount,
+      llm: llmCount,
+      skipped: skippedCount,
+      variationRunId,
+    };
+
+    // Fire variation image generation in background; record the real outcome
+    // on the (already-visible) variation task.
     if (matches.length > 0 && this.gemini) {
       const gemini = this.gemini;
-      const variationTaskId = this.createAndStartTask(opts.roadmapJobId, TASK_NAMES.VARIATION_GENERATION);
       generateVariationsForMatches(gemini, matches, variationRunId, this.appUrl, geminiBusinessContext || undefined)
         .then((results) => {
           this.logger.info(
             `[roadmap:bg-variations] Complete: ${results.length}/${matches.length} generated`,
           );
-          this.completeTask(variationTaskId);
+          this.completeTask(variationTaskId, { ...variationSummary, generated: results.length });
         })
         .catch((err) => {
           this.logger.error(
             `[roadmap:bg-variations] Failed: ${err instanceof Error ? err.message : String(err)}`,
           );
-          this.failTask(variationTaskId, err instanceof Error ? err.message : String(err));
+          this.failTask(
+            variationTaskId,
+            `variation generation failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
         });
+    } else {
+      const reason = !this.gemini ? "gemini not configured" : "no confident section matches";
+      this.logger.info(`[roadmap:bg-variations] Skipped — ${reason}`);
+      this.completeTask(variationTaskId, { ...variationSummary, generated: 0, reason });
     }
 
     // Merge variation URLs into decision tree nodes
@@ -1099,28 +1162,24 @@ export class AuditOrchestrator {
     // Fire webhook
     if (opts.webhookUrl) {
       const webhookTaskId = this.createAndStartTask(opts.roadmapJobId, TASK_NAMES.WEBHOOK_DELIVERY);
-      try {
-        await this.fireAuditWebhook(opts.webhookUrl, opts.webhookSecret, {
-          event: "audit.roadmap.complete",
-          auditId: opts.auditId,
-          runId: storedRunId,
-          roadmapId,
-          shareUrl: `${this.appUrl}/?roadmap=${roadmapId}`,
-          ...enrichedTree,
-          heuristicAnalysis: insights.heuristicAnalysis,
-          designSystemInsights: insights.designSystemInsights,
-          copywritingInsights: insights.copywritingInsights,
-          businessModelAnalysis: insights.businessModelAnalysis,
-          competitivePositioning: competitive.competitivePositioning,
-          crawlAreaStats: storedCrawlAreaStats,
-          criticalFixes: storedCriticalFixes,
-          variations,
-          durationMs,
-        });
-        this.completeTask(webhookTaskId);
-      } catch (err) {
-        this.failTask(webhookTaskId, err instanceof Error ? err.message : String(err));
-      }
+      const outcome = await this.fireAuditWebhook(opts.webhookUrl, opts.webhookSecret, {
+        event: "audit.roadmap.complete",
+        auditId: opts.auditId,
+        runId: storedRunId,
+        roadmapId,
+        shareUrl: `${this.appUrl}/?roadmap=${roadmapId}`,
+        ...enrichedTree,
+        heuristicAnalysis: insights.heuristicAnalysis,
+        designSystemInsights: insights.designSystemInsights,
+        copywritingInsights: insights.copywritingInsights,
+        businessModelAnalysis: insights.businessModelAnalysis,
+        competitivePositioning: competitive.competitivePositioning,
+        crawlAreaStats: storedCrawlAreaStats,
+        criticalFixes: storedCriticalFixes,
+        variations,
+        durationMs,
+      });
+      this.recordWebhookOutcome(webhookTaskId, "audit.roadmap.complete", opts.webhookUrl, outcome);
     }
 
     return {
@@ -1194,11 +1253,11 @@ export class AuditOrchestrator {
     return taskId;
   }
 
-  private completeTask(taskId: string | undefined): void {
+  private completeTask(taskId: string | undefined, metadata?: Record<string, unknown>): void {
     if (!taskId) return;
     const pending = this.pendingTaskCreates.get(taskId) ?? Promise.resolve();
     pending
-      .then(() => taskRepo.complete(this.db, taskId))
+      .then(() => taskRepo.complete(this.db, taskId, metadata))
       .catch((err) => {
         this.logger.error(
           `[task-tracking] complete failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`,
@@ -1206,16 +1265,63 @@ export class AuditOrchestrator {
       });
   }
 
-  private failTask(taskId: string | undefined, error: string): void {
+  private failTask(
+    taskId: string | undefined,
+    error: string,
+    metadata?: Record<string, unknown>,
+  ): void {
     if (!taskId) return;
     const pending = this.pendingTaskCreates.get(taskId) ?? Promise.resolve();
     pending
-      .then(() => taskRepo.fail(this.db, taskId, error))
+      .then(() => taskRepo.fail(this.db, taskId, error, metadata))
       .catch((err) => {
         this.logger.error(
           `[task-tracking] fail failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`,
         );
       });
+  }
+
+  /**
+   * Record a webhook delivery result on its `webhook-delivery` task so the
+   * operator console shows the truth: on success the task carries
+   * {event, url, httpStatus, durationMs}; on failure the task is marked
+   * FAILED with the status/error + target URL. This replaces the old
+   * always-"complete" behavior that hid rejected/lost deliveries.
+   */
+  private recordWebhookOutcome(
+    taskId: string | undefined,
+    event: string,
+    url: string,
+    outcome: { ok: boolean; status?: number; error?: string; durationMs: number },
+  ): void {
+    // Both branches persist the SAME structured shape as metadata so the
+    // console can render the outcome uniformly (delivered vs not, HTTP status,
+    // target URL, latency) — not just a green/red pill. `delivered` is the
+    // single field the UI keys on.
+    const meta: Record<string, unknown> = {
+      kind: "webhook",
+      event,
+      url,
+      delivered: outcome.ok,
+      httpStatus: outcome.status ?? null,
+      durationMs: outcome.durationMs,
+      ...(outcome.error ? { error: outcome.error } : {}),
+    };
+    if (outcome.ok) {
+      this.logger.info(
+        `[webhook] ✓ recorded ${event} as DELIVERED (HTTP ${outcome.status}) in ${outcome.durationMs}ms → ${url}`,
+      );
+      this.completeTask(taskId, meta);
+    } else {
+      this.logger.error(
+        `[webhook] ✗ recorded ${event} as NOT DELIVERED${outcome.status ? ` (HTTP ${outcome.status})` : ""} → ${url}: ${outcome.error ?? "unknown error"}`,
+      );
+      this.failTask(
+        taskId,
+        `${event} delivery failed${outcome.status ? ` (HTTP ${outcome.status})` : ""}: ${outcome.error ?? "unknown error"} → ${url}`,
+        meta,
+      );
+    }
   }
 
   // ── Trigger system ──
@@ -1263,6 +1369,7 @@ export class AuditOrchestrator {
               opts.webhookSecret,
               { auditId, analysisId: state.analysisId, runId: resolvedRunId },
               result,
+              opts.jobId,
             );
           }
         },
@@ -1739,6 +1846,7 @@ export class AuditOrchestrator {
     webhookSecret: string | undefined,
     ids: { auditId: string; analysisId: string; runId: string },
     competitive: unknown,
+    jobId?: string,
   ): Promise<void> {
     const parsed = competitivePartialSchema.safeParse(competitive);
 
@@ -1762,19 +1870,33 @@ export class AuditOrchestrator {
       return;
     }
 
-    await this.fireAuditWebhook(webhookUrl, webhookSecret, {
+    // Own webhook-delivery task so this mid-analysis delivery is visible in
+    // the console with its real outcome (created only once we're actually
+    // firing — skipped cases above leave no dangling task).
+    const taskId = this.createAndStartTask(jobId, TASK_NAMES.WEBHOOK_DELIVERY);
+    const outcome = await this.fireAuditWebhook(webhookUrl, webhookSecret, {
       event: "audit.competitors.identified",
       ...ids,
       competitors,
       count: competitors.length,
     });
+    this.recordWebhookOutcome(taskId, "audit.competitors.identified", webhookUrl, outcome);
   }
 
+  /**
+   * Deliver a webhook and RETURN the real outcome (never throws). Callers
+   * record this on the `webhook-delivery` task so the operator console shows
+   * exactly what happened — HTTP status, target URL, latency, or the failure
+   * reason — instead of a meaningless "complete". A non-2xx or a transport
+   * error is a FAILED delivery, and the caller marks the task failed with the
+   * reason (so a lost webhook like a 502 during a downstream restart is
+   * loud + visible, not silently swallowed).
+   */
   private async fireAuditWebhook(
     webhookUrl: string,
     webhookSecret: string | undefined,
     payload: Record<string, unknown>,
-  ): Promise<void> {
+  ): Promise<{ ok: boolean; status?: number; error?: string; durationMs: number }> {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
     };
@@ -1782,26 +1904,41 @@ export class AuditOrchestrator {
       headers["X-Webhook-Secret"] = webhookSecret;
     }
 
+    const started = Date.now();
     try {
-      this.logger.info(`[webhook] Firing ${payload.event} to ${webhookUrl}`);
+      // Log secret PRESENCE + length (never the value) — a missing/short
+      // secret is the usual cause of a crobot 401 on the webhook endpoint.
+      const secretInfo = webhookSecret
+        ? `secret=present(len ${webhookSecret.length})`
+        : "secret=ABSENT";
+      this.logger.info(`[webhook] Firing ${payload.event} → ${webhookUrl} [${secretInfo}]`);
       const response = await fetch(webhookUrl, {
         method: "POST",
         headers,
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(30_000),
       });
+      const durationMs = Date.now() - started;
 
       if (response.ok) {
-        this.logger.info(`[webhook] Delivered (${response.status})`);
-      } else {
-        this.logger.error(
-          `[webhook] ${response.status}: ${await response.text().catch(() => "(no body)")}`,
+        this.logger.info(
+          `[webhook] ${payload.event} delivered → HTTP ${response.status} in ${durationMs}ms`,
         );
+        return { ok: true, status: response.status, durationMs };
       }
-    } catch (err) {
+
+      const body = (await response.text().catch(() => "(no body)")).slice(0, 300);
       this.logger.error(
-        `[webhook] Delivery failed: ${err instanceof Error ? err.message : String(err)}`,
+        `[webhook] ${payload.event} REJECTED → HTTP ${response.status} in ${durationMs}ms: ${body}`,
       );
+      return { ok: false, status: response.status, error: `HTTP ${response.status}: ${body}`, durationMs };
+    } catch (err) {
+      const durationMs = Date.now() - started;
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.error(
+        `[webhook] ${payload.event} FAILED to deliver → ${webhookUrl} after ${durationMs}ms: ${msg}`,
+      );
+      return { ok: false, error: msg, durationMs };
     }
   }
 }
