@@ -3,6 +3,7 @@
  */
 
 import { z } from "zod";
+import { WebsiteUrlSchema } from "../../shared/url.js";
 
 // ── Crawl area stats ──
 
@@ -335,7 +336,12 @@ export interface CroConfig {
 // audit and roadmap route handlers and AuditOptions / RoadmapGenerationOptions.
 
 export const AuditRequestSchema = z.object({
-  startUrl: z.string(),
+  /**
+   * Accepts incomplete input (`example.com`, `www.example.com/quiz`) and
+   * normalizes to a full URL, so what lands in jobs.metadata — and what the
+   * recovery sweep replays — is always navigable.
+   */
+  startUrl: WebsiteUrlSchema,
   runId: z.string().optional(),
   name: z.string().optional(),
   maxPages: z.number().optional(),

@@ -191,8 +191,10 @@ function NewAuditForm({ onStarted }: { onStarted: (id: string) => void }) {
           required
           value={startUrl}
           onChange={setStartUrl}
-          placeholder="https://example.com"
-          type="url"
+          placeholder="example.com"
+          // Deliberately not type="url": native validation would reject a bare
+          // domain. The backend normalizes incomplete input to a full URL.
+          type="text"
         />
         <Field
           label="Name (optional)"

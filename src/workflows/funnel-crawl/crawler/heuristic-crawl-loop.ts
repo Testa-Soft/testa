@@ -23,6 +23,7 @@ import {
   maybeCapturePromoOverlay,
 } from "./popup-capture.js";
 import { classifyPage } from "./page-classifier.js";
+import { normalizeWebsiteUrl } from "../../../shared/url.js";
 import { getRecipe, scoreLink, type PlannedAction } from "./action-recipes.js";
 import { capturePage, type CaptureResult } from "./capture-page.js";
 import { askLlm } from "./llm-fallback.js";
@@ -136,9 +137,12 @@ interface BranchEntry {
  * pops a branch or terminates.
  */
 export async function runHeuristicCrawl(
-  startUrl: string,
+  rawStartUrl: string,
   opts: HeuristicCrawlOptions,
 ): Promise<void> {
+  // Accept incomplete input (`example.com`, `www.example.com/quiz`) — the
+  // rest of the loop, and every same-site check, works off the completed URL.
+  const startUrl = normalizeWebsiteUrl(rawStartUrl, "startUrl");
   const {
     page,
     store,
