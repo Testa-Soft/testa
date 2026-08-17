@@ -24,6 +24,15 @@ services:
       # through Vertex (isolated GCP quota). Falls back to direct Gemini
       # API when unset.
       - GEMINI_VERTEX_API_KEY=${GEMINI_VERTEX_API_KEY}
+      # Vertex-SA (service-account) mode. When GOOGLE_VERTEX_PROJECT is set it
+      # takes precedence over the Express key above → full Model Garden + your
+      # project's quota. GOOGLE_VERTEX_SA_JSON is the base64 of the SA key
+      # JSON (materialized to a temp key file at boot). Leave all unset to
+      # stay on Express. NOTE: env NAMES must be GOOGLE_VERTEX_* — the app
+      # does NOT read GOOGLE_CLOUD_PROJECT_ID / GEMINI_VERTEX_API_KEY_V2.
+      - GOOGLE_VERTEX_PROJECT=${GOOGLE_VERTEX_PROJECT:-}
+      - GOOGLE_VERTEX_SA_JSON=${GOOGLE_VERTEX_SA_JSON:-}
+      - GOOGLE_VERTEX_LOCATION=${GOOGLE_VERTEX_LOCATION:-}
       # Anthropic provider routing for Sonnet analytical paths. Bedrock
       # routes through AWS-isolated quota in BEDROCK_REGION (default
       # eu-central-1). Haiku call sites pin "direct" internally.
