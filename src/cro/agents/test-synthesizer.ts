@@ -21,7 +21,7 @@ import {
   ANALYSIS_SCHEMA_HINT,
 } from "../analysis/service.js";
 import { addSlugsToTestIdeas } from "../shared/utils.js";
-import { MODELS } from "../../config.js";
+import { MODELS, CRO } from "../../config.js";
 
 /**
  * Optional analysis context the synthesizer can incorporate when it
@@ -103,6 +103,7 @@ export class TestSynthesizer {
     }
 
     const images = imageParts ?? [];
+    const thinkingBudget = CRO.synthesisThinkingBudget;
     console.log(
       `[CRO:test-synthesizer] Synthesizing from ${observations.length} page observations` +
         (context?.insights ? " + insights" : "") +
@@ -110,7 +111,8 @@ export class TestSynthesizer {
         (context?.baseline?.baselineConversionRatePct !== undefined
           ? ` + baselineCR=${context.baseline.baselineConversionRatePct.toFixed(2)}%`
           : "") +
-        (images.length > 0 ? ` + ${images.length} screenshots (multimodal)` : ""),
+        (images.length > 0 ? ` + ${images.length} screenshots (multimodal)` : "") +
+        (thinkingBudget > 0 ? ` + extended-thinking(budget=${thinkingBudget})` : ""),
     );
     const start = Date.now();
 
@@ -128,6 +130,14 @@ export class TestSynthesizer {
       schemaHint: ANALYSIS_SCHEMA_HINT,
       normalize: normalizeAnalysisResponse,
       observability: { promptName: SYNTHESIS_PROMPT_NAME, taskName: "test-synthesizer" },
+      // Extended thinking — enabled when CRO_SYNTHESIS_THINKING_BUDGET > 0.
+      // The model reasons internally before generating ideas, which produces
+      // more non-obvious, higher-signal hypotheses (the structural advantage
+      // Gemini's ThinkingLevel.MINIMAL mode has over our standard generation).
+      // Requires LLM_PROVIDER=direct; leave unset on Bedrock.
+      ...(thinkingBudget > 0
+        ? { extendedThinking: { budgetTokens: thinkingBudget } }
+        : {}),
     });
 
     const analysis: AnalysisResult = {

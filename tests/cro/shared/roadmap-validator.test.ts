@@ -66,6 +66,20 @@ describe("validateRoadmapCompleteness", () => {
     expect(result.issues).toHaveLength(0);
   });
 
+  it("passes when analysis.conclusion is absent — the field was retired", () => {
+    // `summary` now carries the takeaway, so the model is no longer asked for a
+    // conclusion. Re-adding a presence check here would fail every newly
+    // generated branch and trigger a pointless retry.
+    const r = makeValidResult();
+    for (const branch of Object.values(r.decisionTree.nodes[0]!.branches)) {
+      delete (branch as { analysis?: { conclusion?: string } }).analysis?.conclusion;
+    }
+
+    const result = validateRoadmapCompleteness(r);
+    expect(result.valid).toBe(true);
+    expect(result.issues).toHaveLength(0);
+  });
+
   it("flags a missing analysis object", () => {
     const r = makeValidResult();
     // @ts-expect-error — intentionally invalid shape

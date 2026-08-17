@@ -100,12 +100,19 @@ export interface BranchAnalysisInsight {
 export interface BranchAnalysis {
   /** Outcome heading — e.g. "Why It Would Win" / "Why It Would Lose" / "Why It Would Be Inconclusive". */
   readonly outcome: string;
-  /** Opening paragraph: the "why" of the outcome. */
+  /**
+   * Short synthesis of `insights` — the single most important reason for the
+   * outcome. Generated after the insights and sized to match one of them, so
+   * it renders as a peer card rather than a wall of text.
+   */
   readonly summary: string;
   /** 1–4 named insights, each a labeled paragraph. */
   readonly insights: readonly BranchAnalysisInsight[];
-  /** Wrap-up paragraph stating the core takeaway. */
-  readonly conclusion: string;
+  /**
+   * Retired — `summary` now carries the takeaway. Still present on audits
+   * generated before that change, so consumers must treat it as optional.
+   */
+  readonly conclusion?: string;
 }
 
 /** Suggested next test to run, presented when this outcome resolves. */
@@ -197,11 +204,26 @@ export interface RoadmapResult {
   readonly id: string;
   readonly summary: string;
   readonly totalRevenueImpact: string;
+  /**
+   * Label + value for the Primary Objective's own metric tile (e.g.
+   * "Conversion Rate Lift" / "+3-7% CR"). Optional: reports predating these
+   * fields fall back to the `rpvImprovement` pair in the frontend.
+   */
+  readonly primaryMetricLabel?: string;
+  readonly primaryMetricValue?: string;
   readonly rpvImprovement: string;
   readonly heuristicAnalysis: HeuristicAnalysis;
   readonly designSystemInsights: string;
   readonly copywritingInsights: string;
   readonly businessModelAnalysis: string;
+  /**
+   * The single biggest reason the funnel underperforms — a funnel problem, not a
+   * description of the roadmap. Optional: absent on reports generated before this
+   * field existed, which the frontend backfills from `overall_assessment`.
+   */
+  readonly keyFinding?: string;
+  /** Synthesis of the heuristic / design / copy / business findings above. Optional for the same reason. */
+  readonly insightsSummary?: string;
   readonly holisticStrategy: readonly HolisticStrategyItem[];
   readonly decisionTree: {
     readonly rootNodeId: string;

@@ -23,6 +23,7 @@ import {
   buildAnalysisContextText,
 } from "../shared/batch-analysis.js";
 import { validateRoadmapCompleteness } from "../shared/roadmap-validator.js";
+import { loadImagePartsForRunId } from "../shared/screenshot-loader.js";
 import { MODELS } from "../../config.js";
 import type { SectionIndexEntry } from "../../workflows/funnel-crawl/schemas.js";
 import type {
@@ -30,6 +31,7 @@ import type {
   RoadmapVariation,
   RoadmapOptions,
   TestIdea,
+  ImagePart,
 } from "../shared/types.js";
 
 /**
@@ -47,7 +49,9 @@ const branchSchema = z.object({
     outcome: z.string(),
     summary: z.string(),
     insights: z.array(z.object({ title: z.string(), body: z.string() })).default([]),
-    conclusion: z.string(),
+    // Retired field — no longer requested from the model. Kept optional so
+    // pre-existing audits that stored a conclusion still parse on read.
+    conclusion: z.string().optional(),
   }).optional(),
   nextTest: z.object({
     bridge: z.string().optional(),
@@ -62,6 +66,9 @@ const roadmapZodSchema = z.object({
   id: z.string(),
   summary: z.string(),
   totalRevenueImpact: z.string(),
+  // Objective-driven metric tile. Optional: reports predating these fields must still parse.
+  primaryMetricLabel: z.string().optional(),
+  primaryMetricValue: z.string().optional(),
   rpvImprovement: z.string(),
   heuristicAnalysis: z.object({
     usability: z.string(),
@@ -78,6 +85,9 @@ const roadmapZodSchema = z.object({
   designSystemInsights: z.string(),
   copywritingInsights: z.string(),
   businessModelAnalysis: z.string(),
+  // Optional: reports generated before these fields existed must still parse.
+  keyFinding: z.string().optional(),
+  insightsSummary: z.string().optional(),
   holisticStrategy: z.array(
     z.object({
       id: z.string(),
@@ -143,6 +153,9 @@ export const decisionTreePartialSchema = z.object({
   id: z.string(),
   summary: z.string(),
   totalRevenueImpact: z.string(),
+  // Objective-driven metric tile. Optional: reports predating these fields must still parse.
+  primaryMetricLabel: z.string().optional(),
+  primaryMetricValue: z.string().optional(),
   rpvImprovement: z.string(),
   decisionTree: z.object({
     rootNodeId: z.string(),
@@ -191,6 +204,9 @@ export const insightsPartialSchema = z.object({
   designSystemInsights: z.string(),
   copywritingInsights: z.string(),
   businessModelAnalysis: z.string(),
+  // Optional: insight objects cached before these fields existed must still parse.
+  keyFinding: z.string().optional(),
+  insightsSummary: z.string().optional(),
 }).passthrough();
 
 export const competitivePartialSchema = z.object({
@@ -232,6 +248,9 @@ export const treeStructureSchema = z.object({
   id: z.string(),
   summary: z.string(),
   totalRevenueImpact: z.string(),
+  // Objective-driven metric tile. Optional: reports predating these fields must still parse.
+  primaryMetricLabel: z.string().optional(),
+  primaryMetricValue: z.string().optional(),
   rpvImprovement: z.string(),
   decisionTree: z.object({
     rootNodeId: z.string(),
@@ -289,7 +308,9 @@ const branchContentSchema = z.object({
     outcome: z.string(),
     summary: z.string(),
     insights: z.array(branchInsightSchema).default([]),
-    conclusion: z.string(),
+    // Retired field — no longer requested from the model. Kept optional so
+    // pre-existing audits that stored a conclusion still parse on read.
+    conclusion: z.string().optional(),
   }),
   nextTest: z.object({
     bridge: z.string().optional(),
@@ -317,11 +338,35 @@ export const nodeBranchesSchema = z.object({
   inconclusive: branchContentSchema,
 }).passthrough();
 
+// ── Shared field descriptions ──
+// These fields appear in three different schema hints. Defining the text once
+// keeps them from drifting apart, which is how `summary` ended up as a bare
+// "string" and started ignoring the Primary Objective.
+
+/** Roadmap-level summary. Unconstrained, it drifts to whichever KPI the context mentions. */
+const SUMMARY_FIELD_HINT =
+  "2-3 sentences on what this roadmap targets, stated in the Primary Objective's own metric (increase-sales → sales / conversion rate; increase-aov → average order value; increase-ltv → lifetime value; lead-generation → lead volume; reduce-cart-abandonment → cart completion). NEVER name a KPI other than the Primary Objective's — an AOV summary on a conversion-rate audit is wrong.";
+
+/** Business-level outcome. Money only, so it never duplicates the objective metric tile. */
+const REVENUE_IMPACT_FIELD_HINT =
+  "concise phrase, max 60 chars. MONEY ONLY (e.g. '+$10-25K MRR', '+€4-11K/mo') — except for a lead-generation objective, where lead volume replaces money ('+300-600 leads/mo'). Never a conversion-rate percentage: that goes in primaryMetricValue.";
+
+const PRIMARY_METRIC_LABEL_FIELD_HINT =
+  "tile label for the Primary Objective's own metric. Exactly one of: 'Conversion Rate Lift' (increase-sales), 'AOV Improvement' (increase-aov), 'Abandonment Reduction' (reduce-cart-abandonment), 'LTV Improvement' (increase-ltv), 'Cost per Lead' (lead-generation), 'RPV Improvement' (anything else). Verbatim.";
+
+const PRIMARY_METRIC_VALUE_FIELD_HINT =
+  "range + unit for the metric named in primaryMetricLabel (e.g. '+3-7% CR', '+€5-15 AOV', '-4-9 pp', '-15-30% CPL'). No prose.";
+
+const RPV_FIELD_HINT =
+  "legacy fallback field, still required. Concise phrase, max 60 chars (e.g. '+$0.40-0.90'). No prose paragraphs.";
+
 export const TREE_STRUCTURE_SCHEMA_HINT = `{
   "id": "string",
-  "summary": "string",
-  "totalRevenueImpact": "concise phrase, max 60 chars (e.g. '+$10–25K MRR' or 'roughly +5–8% revenue lift'). No prose paragraphs.",
-  "rpvImprovement": "concise phrase, max 60 chars (e.g. '+$0.40–0.90 RPV' or 'roughly +3–6% RPV lift'). No prose paragraphs.",
+  "summary": "${SUMMARY_FIELD_HINT}",
+  "totalRevenueImpact": "${REVENUE_IMPACT_FIELD_HINT}",
+  "primaryMetricLabel": "${PRIMARY_METRIC_LABEL_FIELD_HINT}",
+  "primaryMetricValue": "${PRIMARY_METRIC_VALUE_FIELD_HINT}",
+  "rpvImprovement": "${RPV_FIELD_HINT}",
   "decisionTree": {
     "rootNodeId": "string",
     "nodes": [
@@ -353,11 +398,10 @@ export const NODE_BRANCHES_SCHEMA_HINT = `{
   "win": {
     "analysis": {
       "outcome": "Why It Would Win",
-      "summary": "Cohesive expert paragraph (250–350 words). Predict WHY this hypothesis is likely to win given the actual screenshots + business context. Name the specific page elements, copy, and on-page evidence that support this prediction. Avoid generic CRO platitudes.",
       "insights": [
         { "title": "Short psych/UX factor (3–6 words)", "body": "One paragraph explaining a specific behavioral / pricing / trust / friction mechanism that contributed. Reference the actual site." }
       ],
-      "conclusion": "1–2 sentence takeaway. The 'so what' of the analysis."
+      "summary": "Written LAST, after the insights above. 40–60 words distilling those insights into the single most important reason this outcome happens. Name the specific page element or mechanism that drives it. Not a restatement of every insight — the one that matters."
     },
     "recommendation": "Multi-channel exploitation plan (250–350 words). How to take this test outcome and amplify it across the business. MUST be structured as numbered sections with bolded sub-headings: (1) Email Marketing — 2 specific tactics with concrete examples; (2) Paid Ads (Meta / Google) — 2 specific tactics; (3) On-Site & Product — 2 specific tactics; (4) Post-Purchase / Lifecycle — 1–2 tactics. Each tactic gets 2–3 sentences of technical detail.",
     "nextTest": {
@@ -375,9 +419,11 @@ export const NODE_BRANCHES_SCHEMA_HINT = `{
 
 export const ROADMAP_SCHEMA_HINT = `{
   "id": "string",
-  "summary": "string",
-  "totalRevenueImpact": "concise phrase, max 60 chars (e.g. '+$10–25K MRR' or 'roughly +5–8% revenue lift'). No prose paragraphs.",
-  "rpvImprovement": "concise phrase, max 60 chars (e.g. '+$0.40–0.90 RPV' or 'roughly +3–6% RPV lift'). No prose paragraphs.",
+  "summary": "${SUMMARY_FIELD_HINT}",
+  "totalRevenueImpact": "${REVENUE_IMPACT_FIELD_HINT}",
+  "primaryMetricLabel": "${PRIMARY_METRIC_LABEL_FIELD_HINT}",
+  "primaryMetricValue": "${PRIMARY_METRIC_VALUE_FIELD_HINT}",
+  "rpvImprovement": "${RPV_FIELD_HINT}",
   "heuristicAnalysis": {
     "usability": "string", "usabilityScore": 0,
     "clarity": "string", "clarityScore": 0,
@@ -427,9 +473,11 @@ export const ROADMAP_SCHEMA_HINT = `{
 
 export const DECISION_TREE_SCHEMA_HINT = `{
   "id": "string",
-  "summary": "string",
-  "totalRevenueImpact": "string",
-  "rpvImprovement": "string",
+  "summary": "${SUMMARY_FIELD_HINT}",
+  "totalRevenueImpact": "${REVENUE_IMPACT_FIELD_HINT}",
+  "primaryMetricLabel": "${PRIMARY_METRIC_LABEL_FIELD_HINT}",
+  "primaryMetricValue": "${PRIMARY_METRIC_VALUE_FIELD_HINT}",
+  "rpvImprovement": "${RPV_FIELD_HINT}",
   "decisionTree": {
     "rootNodeId": "string",
     "nodes": [
@@ -460,7 +508,9 @@ export const INSIGHTS_SCHEMA_HINT = `{
   },
   "designSystemInsights": "string",
   "copywritingInsights": "string",
-  "businessModelAnalysis": "string"
+  "businessModelAnalysis": "string",
+  "keyFinding": "Written LAST. 1-2 sentences naming the single biggest reason this funnel underperforms, grounded in a specific page or element. A funnel PROBLEM — never a description of the roadmap or the plan.",
+  "insightsSummary": "Written LAST. 60-90 words synthesising the four insight fields above into one connected read. Not a list, not a section-by-section restatement."
 }`;
 
 export const COMPETITIVE_SCHEMA_HINT = `{
@@ -533,27 +583,35 @@ export function createRoadmapService(
       readonly insights?: z.infer<typeof insightsPartialSchema>;
       readonly competitive?: z.infer<typeof competitivePartialSchema>;
     },
+    imageParts: readonly ImagePart[] = [],
   ): Promise<RoadmapResult> {
     const skippedCalls: string[] = [];
     if (cached?.insights) skippedCalls.push("B (insights — cached)");
     if (cached?.competitive) skippedCalls.push("C (competitive — cached)");
     const callCount = 3 - skippedCalls.length;
     console.log(
-      `>>> STARTING PARALLEL AI ROADMAP GENERATION (${callCount} calls, text-only)` +
+      `>>> STARTING PARALLEL AI ROADMAP GENERATION (${callCount} calls` +
+        (imageParts.length > 0 ? `, ${imageParts.length} screenshots` : ", text-only") +
+        `)` +
         (skippedCalls.length > 0 ? ` — skipping: ${skippedCalls.join(", ")}` : ""),
     );
     const startTime = Date.now();
 
     const [decisionTreeResult, insightsResult, competitiveResult] = await Promise.all([
-      // Call A: Decision tree + holistic strategy (heaviest — Haiku for speed)
+      // Call A: Decision tree + holistic strategy — receives screenshots so the
+      // model can reason about the actual pages when generating branch
+      // interpretations and new test ideas, instead of just text summaries.
       (async () => {
-        console.log("[CRO:roadmap:parallel] Call A: Decision tree + holistic strategy...");
+        console.log(
+          `[CRO:roadmap:parallel] Call A: Decision tree + holistic strategy` +
+            (imageParts.length > 0 ? ` + ${imageParts.length} screenshots` : "") + `...`,
+        );
         const callStart = Date.now();
         const r = await generateWithClaude(anthropic!, {
           model: MODELS.claudeHaiku,
           system: ROADMAP_SYSTEM,
           prompt: buildDecisionTreePrompt(promptInputs),
-          imageParts: [],
+          imageParts,
           maxTokens: 16384,
           schema: decisionTreePartialSchema,
           schemaHint: DECISION_TREE_SCHEMA_HINT,
@@ -606,6 +664,8 @@ export function createRoadmapService(
             designSystemInsights: "Design system insights unavailable — analysis call failed.",
             copywritingInsights: "Copywriting insights unavailable — analysis call failed.",
             businessModelAnalysis: "Business model analysis unavailable — analysis call failed.",
+            keyFinding: "",
+            insightsSummary: "",
           };
         }
       })(),
@@ -677,11 +737,15 @@ knowledge of this market plus the observations above. For each competitor:
       id: decisionTreeResult.id,
       summary: decisionTreeResult.summary,
       totalRevenueImpact: decisionTreeResult.totalRevenueImpact,
+      primaryMetricLabel: decisionTreeResult.primaryMetricLabel,
+      primaryMetricValue: decisionTreeResult.primaryMetricValue,
       rpvImprovement: decisionTreeResult.rpvImprovement,
       heuristicAnalysis: insightsResult.heuristicAnalysis,
       designSystemInsights: insightsResult.designSystemInsights,
       copywritingInsights: insightsResult.copywritingInsights,
       businessModelAnalysis: insightsResult.businessModelAnalysis,
+      keyFinding: insightsResult.keyFinding,
+      insightsSummary: insightsResult.insightsSummary,
       holisticStrategy: decisionTreeResult.holisticStrategy,
       decisionTree: decisionTreeResult.decisionTree,
       competitivePositioning: competitiveResult.competitivePositioning,
@@ -737,7 +801,7 @@ knowledge of this market plus the observations above. For each competitor:
         baselineCR,
         observationsText,
       };
-      roadmapResult = await generateRoadmapParallel(promptInputs, cached);
+      roadmapResult = await generateRoadmapParallel(promptInputs, cached, opts.imageParts);
     } else {
       // Single-call path — used when we don't have batched observations
       // (e.g. legacy upload flow or small audits that fell through the
@@ -890,11 +954,29 @@ knowledge of this market plus the observations above. For each competitor:
         );
       }
 
+      // Load screenshots for the roadmap's decision-tree call — same curated
+      // set the synthesizer used. Best-effort: empty array falls back cleanly
+      // to text-only so a missing manifest never blocks roadmap generation.
+      let roadmapImageParts: readonly ImagePart[] = [];
+      if (storedRunId) {
+        try {
+          roadmapImageParts = await loadImagePartsForRunId(storedRunId);
+          console.log(
+            `[CRO:roadmap:fromAnalysis] Loaded ${roadmapImageParts.length} screenshots for roadmap (runId=${storedRunId})`,
+          );
+        } catch (err) {
+          console.warn(
+            `[CRO:roadmap:fromAnalysis] Screenshot load failed — proceeding text-only: ` +
+              `${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+
       // Generate roadmap (await this — it's the critical path)
       const roadmapResult = await generateRoadmap(
         {
           selectedTests: resolvedTests,
-          imageParts: [],
+          imageParts: roadmapImageParts,
           objective,
           trafficVolume,
           monthlyTransactions,

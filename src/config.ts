@@ -104,6 +104,19 @@ export const CRO = {
    * becomes a concern.
    */
   retentionHours: numEnv("CRO_RETENTION_HOURS", 720),
+  /**
+   * Extended thinking token budget for the test-synthesizer call.
+   *
+   * When > 0, Claude thinks for up to this many tokens before generating
+   * test ideas — it evaluates and discards obvious options, resulting in
+   * more non-obvious, higher-signal hypotheses. Minimum 1024 (Anthropic
+   * enforced). Recommended: 8000.
+   *
+   * REQUIREMENT: Needs LLM_PROVIDER=direct (Anthropic public API).
+   * Bedrock does not expose the thinking parameter in this SDK version.
+   * Set to 0 (default) to disable and keep the standard generation path.
+   */
+  synthesisThinkingBudget: numEnv("CRO_SYNTHESIS_THINKING_BUDGET", 0),
 } as const;
 
 // ── Cross-provider fallback ──────────────────────────────────────────────────
