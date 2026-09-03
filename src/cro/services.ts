@@ -18,6 +18,7 @@ import type { GoogleGenAI } from "@google/genai";
 import { ScreenshotStore, resolveRunId } from "../workflows/funnel-crawl/storage/screenshot-store.js";
 import { detectSections } from "../workflows/funnel-crawl/browser/sections.js";
 import { captureSectionScreenshots } from "../workflows/funnel-crawl/browser/capture-sections.js";
+import { captureFullPage } from "../workflows/funnel-crawl/browser/page-capture.js";
 import { prepareForScreenshot } from "../workflows/funnel-crawl/browser/page-utils.js";
 import { urlToSlug, labelToSlug } from "../workflows/funnel-crawl/storage/slug.js";
 
@@ -138,9 +139,9 @@ export class CroServices {
         .waitForSelector("h1, h2, h3, h4, p, img, form, button", { timeout: 3000 })
         .catch(() => {});
 
-      // Full-page screenshot
-      const fullBuffer = await page.screenshot({
-        fullPage: true,
+      // Full-page screenshot — see `captureFullPage` for why fixed chrome
+      // has to be relocated before Chromium paints the full document.
+      const fullBuffer = await captureFullPage(page, {
         type: "jpeg",
         quality: 80,
       });

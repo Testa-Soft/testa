@@ -3,6 +3,7 @@ import {
   hashPageContent,
   prepareForScreenshot,
 } from "../browser/page-utils.js";
+import { captureFullPage } from "../browser/page-capture.js";
 import { detectSections } from "../browser/sections.js";
 import { captureSectionScreenshots } from "../browser/capture-sections.js";
 import { urlToSlug, labelToSlug } from "../storage/slug.js";
@@ -77,9 +78,11 @@ export async function capturePage(opts: CapturePageOptions): Promise<CaptureResu
     .waitForSelector("h1, h2, h3, h4, p, img, form, button", { timeout: 3000 })
     .catch(() => {});
 
-  // Full-page screenshot
-  const fullBuffer = await page.screenshot({
-    fullPage: true,
+  // Full-page screenshot. `captureFullPage` scrolls to the top and parks
+  // bottom-anchored fixed chrome (sticky add-to-cart bars, chat bubbles) on
+  // the document's bottom edge for the duration of the shot, then reverts —
+  // otherwise Chromium paints them at `y = viewportHeight`, mid-document.
+  const fullBuffer = await captureFullPage(page, {
     type: "jpeg",
     quality: 80,
   });

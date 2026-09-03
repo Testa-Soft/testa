@@ -1,6 +1,10 @@
 import type { Page } from "playwright";
 import sharp from "sharp";
 import { prepareForScreenshot } from "./page-utils.js";
+import {
+  restoreFixedOverlays,
+  shiftFixedOverlaysForFullPage,
+} from "./fixed-overlays.js";
 
 /**
  * Full-page screenshot capture + JPEG encoding.
@@ -16,6 +20,35 @@ const DEFAULT_MAX_JPEG_BYTES = 10 * 1024 * 1024; // 10 MB
 const DEFAULT_INITIAL_QUALITY = 85;
 const DEFAULT_MIN_QUALITY = 30;
 const DEFAULT_QUALITY_STEP = 15;
+
+/** Encoding for a full-page capture — lossless PNG or a JPEG at `quality`. */
+export type FullPageEncoding =
+  | { readonly type: "png" }
+  | { readonly type: "jpeg"; readonly quality: number };
+
+/**
+ * Take a full-page screenshot with viewport-fixed chrome relocated to the
+ * document edges, then put the page back exactly as it was.
+ *
+ * Without this, Chromium paints `position: fixed` elements once at their
+ * *viewport* position, so a `bottom: 0` sticky bar lands at
+ * `y = viewportHeight` — mid-document on any page taller than one screen,
+ * occluding real content. See `fixed-overlays.ts` for the full story.
+ *
+ * The restore runs in a `finally` so a screenshot failure can never leave
+ * the live DOM in a capture-only state.
+ */
+export async function captureFullPage(
+  page: Page,
+  encoding: FullPageEncoding,
+): Promise<Buffer> {
+  const shift = await shiftFixedOverlaysForFullPage(page);
+  try {
+    return await page.screenshot({ fullPage: true, ...encoding });
+  } finally {
+    await restoreFixedOverlays(page, shift);
+  }
+}
 
 export interface EncodeFullPageJpegOptions {
   readonly maxBytes?: number;
@@ -33,10 +66,7 @@ export interface EncodeFullPageJpegOptions {
  */
 export async function takeFullPagePng(page: Page): Promise<Buffer> {
   await prepareForScreenshot(page);
-  return page.screenshot({
-    fullPage: true,
-    type: "png",
-  });
+  return captureFullPage(page, { type: "png" });
 }
 
 /**
