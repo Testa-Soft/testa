@@ -19,12 +19,18 @@ import { detectMode, isLegacyModeForced } from "../mode/detect-mode.js";
 import type { Mode } from "../mode/types.js";
 import { getPolicyForMode } from "../mode/policy.js";
 import {
+  runEcommerceCrawl,
+  isEcommerceSubagentEnabled,
+} from "../ecommerce/run-ecommerce-crawl.js";
+import {
   createPopupCaptureContext,
   maybeCapturePromoOverlay,
 } from "./popup-capture.js";
 import { classifyPage } from "./page-classifier.js";
 import { normalizeWebsiteUrl } from "../../../shared/url.js";
 import { getRecipe, scoreLink, type PlannedAction } from "./action-recipes.js";
+import { isAllowedNavigation } from "./url-policy.js";
+import { computeStateKey, RecentStates } from "./state-memory.js";
 import { capturePage, type CaptureResult } from "./capture-page.js";
 import { askLlm } from "./llm-fallback.js";
 import { LlmUnavailableError } from "../../../core/errors.js";
@@ -182,6 +188,24 @@ export async function runHeuristicCrawl(
   let lastRecipeUrl = "";
   let sameRecipeRepeatCount = 0;
 
+  // Bounded state awareness: a rolling window of recent state identities.
+  // Used to tell whether an action actually advanced the crawl (a genuinely
+  // new state) vs. re-produced the same state (e.g. re-clicking a CTA that
+  // reopens the same modal). The modal's own form is captured in the snapshot,
+  // so a snapshot-derived key distinguishes "page" from "page + modal".
+  const recent = new RecentStates();
+  const stateKeyOf = (snap: PageSnapshot, pageUrl: string): string =>
+    computeStateKey({
+      url: pageUrl,
+      labels: snap.elements
+        .filter((e) => e.tag === "button" || e.tag === "a")
+        .map((e) => e.text),
+      overlay: "",
+      formFields: snap.forms.flatMap((f) =>
+        f.fields.map((fd) => `${fd.tag}:${fd.type ?? ""}:${fd.name ?? ""}`),
+      ),
+    });
+
   // Branch exploration stack (depth-first)
   const branchStack: BranchEntry[] = [];
   // Persistent set: every selector ever pushed — prevents re-pushing popped branches
@@ -241,6 +265,32 @@ export async function runHeuristicCrawl(
   // resolvedMode now feeds Phase 3 dials: branch scoring + branch cap.
   // Phase 3 still uses today's LLM prompt for Tier-2/3 (prompt split lands
   // in a follow-up commit). Funnel mode is the no-op baseline.
+
+  // Ecommerce structure-mapping subagent (opt-in, default OFF). When enabled
+  // and the site is an ecommerce storefront, delegate to a dedicated lean
+  // agent loop that maps the shop's page-type structure, then return —
+  // the funnel loop below never runs for these sites. Isolated on purpose so
+  // this cannot regress funnel/landing behavior. See ecommerce/run-ecommerce-crawl.ts.
+  if (resolvedMode === "ecommerce" && isEcommerceSubagentEnabled()) {
+    if (!claude) {
+      logger.warning(
+        "Ecommerce subagent enabled but no ClaudeClient provided — falling back to funnel loop",
+      );
+    } else {
+      logger.info("Delegating to ecommerce structure-mapping subagent");
+      await runEcommerceCrawl(startUrl, {
+        page,
+        store,
+        session,
+        logger,
+        config,
+        claude,
+        maxDurationMs,
+        enoughPages,
+      });
+      return;
+    }
+  }
 
   while (iteration < maxIterations) {
     iteration++;
@@ -328,6 +378,32 @@ export async function runHeuristicCrawl(
 
     const url = page.url();
     logger.info(`[iter ${iteration}] URL: ${url}`);
+
+    // ─── OFF-ORIGIN BACKPEDAL ───
+    // If a click or JS redirect walked us off the site's origin — e.g. a
+    // "Sign up with Google" CTA → accounts.google.com, or "Add to Chrome" →
+    // chromewebstore.google.com — we've left the purchase/signup mainline.
+    // Do NOT capture the third party's page: go back to the last on-origin
+    // page; if that doesn't recover, pop a branch. Part 1 (collectBranches
+    // origin filter) prevents most of these; this catches click/redirect
+    // navigations that bypass branch filtering. Same-site + payment hosts
+    // (isAllowedNavigation) are NOT treated as off-origin.
+    if (!isAllowedNavigation(url, startUrl)) {
+      logger.warning(
+        `[iter ${iteration}] Off-origin deviation (${url}) — backpedaling to mainline`,
+      );
+      await page
+        .goBack({ waitUntil: "domcontentloaded", timeout: 15_000 })
+        .catch(() => {});
+      await waitForSettle(page, config.waitAfterClick);
+      if (!isAllowedNavigation(page.url(), startUrl)) {
+        if (!(await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls))) {
+          logger.info("No on-origin branches left after off-origin deviation — ending crawl");
+          break;
+        }
+      }
+      continue;
+    }
 
     // ─── PROMO OVERLAY OPPORTUNISTIC CAPTURE ───
     // Capture mid-crawl popups (entered modal, promo overlay appearing
@@ -526,6 +602,7 @@ export async function runHeuristicCrawl(
 
     if (captureResult.captured) {
       lastCaptureIteration = iteration;
+      recent.push(stateKeyOf(snapshot, url));
       logger.info(
         `[iter ${iteration}] Captured page ${captureResult.pageSeq}: ${captureResult.title}`,
       );
@@ -618,7 +695,7 @@ export async function runHeuristicCrawl(
       const skipBranches =
         resolvedMode === "funnel" && classification.pageType === "quiz";
       if (!skipBranches) {
-        collectBranches(snapshot, url, actions, branchStack, everStackedSelectors, session, logger, resolvedMode);
+        collectBranches(snapshot, url, actions, branchStack, everStackedSelectors, session, logger, resolvedMode, startUrl);
       }
 
       // ─── SAME-RECIPE LOOP DETECTION ───
@@ -665,20 +742,28 @@ export async function runHeuristicCrawl(
 
           const urlAfter = page.url();
           const snapshotAfter = await extractPageSnapshot(page);
-          const diff = snapshotDiff(snapshotBefore, snapshotAfter);
           const overlay = await detectOverlay(page);
 
-          const pageChanged =
-            urlBefore !== urlAfter || diff.structureChanged || overlay !== null;
+          // Progress = a genuinely NEW state, not merely "something looks
+          // different". Re-clicking a CTA that reopens the same modal yields
+          // the same stateKey → NOT progress, so the action doesn't reset the
+          // stuck counter and the branch is allowed to die (freeing the loop
+          // to try the other progression, e.g. filling the modal's form).
+          const beforeKey = stateKeyOf(snapshotBefore, urlBefore);
+          const afterKey = stateKeyOf(snapshotAfter, urlAfter);
+          const advanced =
+            afterKey !== beforeKey && recent.classify(afterKey) === "advanced";
 
-          if (pageChanged) {
+          if (advanced) {
             if (overlay) {
               logger.info(`[iter ${iteration}] Overlay detected: ${overlay.type}`);
             }
+            recent.push(afterKey);
             await dismissPopups(page);
             consecutiveStuck = 0;
             continue; // Progress! Next iteration captures the new state
           }
+          logger.info(`[iter ${iteration}] No new state after action (re-click/no-op) — not progress`);
 
           // Fill+click with no page change: submit button may still be disabled
           const hadFill = actions.some((a) => a.type === "fill");
@@ -1016,18 +1101,30 @@ async function runTier2Chain(opts: {
       if (llmResult.pageType === "loading") {
         logger.info(`[iter ${iteration}] Tier 2 chain: loading page detected — waiting for auto-redirect`);
         try {
-          await page.waitForURL((url) => url.toString() !== baselineUrl, { timeout: 10_000 });
+          await page.waitForURL((url) => url.toString() !== baselineUrl, { timeout: 15_000 });
           logger.info(`[iter ${iteration}] Tier 2 chain: loading page redirected → ${page.url()}`);
           await waitForSettle(page, config.waitAfterClick);
           await preparePageForCrawling(page);
           return { madeProgress: true, isTerminal: false, attempts, llmErrors, lastLlmError };
         } catch {
-          // URL didn't change — check if headings changed (SPA transition)
-          const postWaitSnap = await extractPageSnapshot(page);
-          if (isSignificantChange(baselineSnapshot, postWaitSnap, baselineUrl, page.url(), null, logger)) {
-            return { madeProgress: true, isTerminal: false, attempts, llmErrors, lastLlmError };
+          // URL didn't change within the budget — an async loader can resolve
+          // to an in-place (SPA) transition instead of a navigation. Poll the
+          // DOM a few times for a state change (heading/overlay/form appearing)
+          // rather than giving up after a single check.
+          for (let poll = 0; poll < 4; poll++) {
+            await page.waitForTimeout(2500);
+            const postWaitSnap = await extractPageSnapshot(page);
+            if (
+              page.url() !== baselineUrl ||
+              isSignificantChange(baselineSnapshot, postWaitSnap, baselineUrl, page.url(), null, logger)
+            ) {
+              logger.info(`[iter ${iteration}] Tier 2 chain: loader resolved after ${(poll + 1) * 2.5}s`);
+              await waitForSettle(page, config.waitAfterClick);
+              await preparePageForCrawling(page);
+              return { madeProgress: true, isTerminal: false, attempts, llmErrors, lastLlmError };
+            }
           }
-          // Still no change — continue retrying
+          // Still no change after polling — fall through to retry.
         }
       }
       attempts.push({
@@ -1223,6 +1320,7 @@ function collectBranches(
   session: CrawlSession,
   logger: CrawlerLogger,
   mode: Mode,
+  startUrl: string,
 ): void {
   const currentSelectors = new Set(currentActions.map((a) => a.selector));
   const currentUrlBase = stripHash(currentUrl);
@@ -1238,6 +1336,14 @@ function collectBranches(
 
     // Skip same-page hash links (e.g. #about, #contact on a single-page site)
     if (el.href && stripHash(el.href) === currentUrlBase && el.href.includes("#")) continue;
+
+    // Never queue an OFF-ORIGIN CTA as a branch. `snapshot.links` is already
+    // same-origin filtered, but interactive CTAs (`snapshot.elements`) keep
+    // their off-origin href — e.g. "Add to Chrome" → chromewebstore.google.com,
+    // "Sign up with Google" → accounts.google.com. Following those walks the
+    // crawler off the mainline into a third party's flow (ratepunk wandering).
+    // Same-site + payment hosts (isAllowedNavigation) are still allowed.
+    if (el.href && !isAllowedNavigation(el.href, startUrl)) continue;
 
     const score = scoreLink(el.text, el.href, mode);
     if (score <= 0) continue;
@@ -1259,6 +1365,9 @@ function collectBranches(
     if (everStacked.has(link.selector)) continue;
     // Skip same-page hash links
     if (stripHash(link.href) === currentUrlBase && link.href.includes("#")) continue;
+    // Defense-in-depth: snapshot.links is already same-origin filtered, but
+    // guard against any off-origin href reaching the branch stack.
+    if (!isAllowedNavigation(link.href, startUrl)) continue;
     const score = scoreLink(link.text, link.href, mode);
     if (score <= 0) continue;
     candidates.push({

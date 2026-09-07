@@ -1,7 +1,7 @@
 [
   "checkout /checkouts/",
-  "form /",
-  "product /collections/miego-kaukes",
-  "product /products/noreo-naturalaus-silko-pagalves-uzvalkalas",
+  "form /products/silkine-miego-kepure",
+  "landing /",
+  "landing /products/gilaus-miego-kauke",
   "product /products/silkine-miego-kepure"
 ]

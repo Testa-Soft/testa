@@ -213,6 +213,22 @@ export async function dismissPopups(page: Page): Promise<void> {
         '[class*="scratch-card"]',
         '[class*="spin-wheel"]',
         '[class*="spinwheel"]',
+        // Marketing-popup vendor IFRAMES. These render the promo/email
+        // interstitial inside a (usually cross-origin) iframe, so the
+        // text/close-button strategies above can't reach the button —
+        // removing the iframe element kills the overlay. Scoped to KNOWN
+        // popup vendors by id/src ONLY; NEVER a generic `iframe` rule, which
+        // would nuke checkout / payment (PSP) / embedded-content iframes.
+        "#attentive_creative",
+        'iframe[id*="attentive" i]',
+        'iframe[src*="attn.tv"]',
+        'iframe[src*="klaviyo"]',
+        'iframe[src*="privy"]',
+        'iframe[src*="justuno"]',
+        'iframe[src*="wisepops"]',
+        'iframe[src*="optimonk"]',
+        'iframe[src*="mailmunch"]',
+        'iframe[src*="sumo.com"]',
       ];
       for (const sel of overlaySelectors) {
         document.querySelectorAll(sel).forEach((el) => el.remove());
@@ -231,12 +247,41 @@ export async function dismissPopups(page: Page): Promise<void> {
         });
     })
     .catch(() => {});
+
+  // Strategy 6: Restore body scroll. Full-screen interstitials (esp. iframe
+  // ones like Attentive) lock <body>/<html> overflow to trap the user. If a
+  // lock survives the container removal above, the scroll-through in
+  // prepareForScreenshot can't fire scroll-triggered lazy-load and the page
+  // captures blank below the fold. Reset the common lock mechanisms.
+  // Only undo the actual scroll-lock (overflow) + well-known scroll-lock
+  // classes. Do NOT touch position/height/top or strip generic layout classes
+  // like "fixed" — that broke a quiz funnel's layout so its Next button became
+  // unclickable (bioma 25→2 pages regression; caught by the regression gate).
+  await page
+    .evaluate(() => {
+      for (const el of [document.documentElement, document.body]) {
+        if (!el) continue;
+        const s = (el as HTMLElement).style;
+        if (s.overflow === "hidden") s.overflow = "";
+        if (s.overflowY === "hidden") s.overflowY = "";
+        (el as HTMLElement).classList.remove(
+          "no-scroll",
+          "noscroll",
+          "modal-open",
+          "overflow-hidden",
+          "scroll-lock",
+          "scroll-locked",
+        );
+      }
+    })
+    .catch(() => {});
 }
 
 // ─── Page Snapshot Extraction (for LLM) ───
 
 export async function extractPageSnapshot(page: Page): Promise<PageSnapshot> {
-  return page.evaluate(() => {
+  const evaluateSnapshot = (): Promise<PageSnapshot> =>
+    page.evaluate(() => {
     const MAX = 40;
 
     const getVisibleText = (el: Element): string => {
@@ -580,6 +625,25 @@ export async function extractPageSnapshot(page: Page): Promise<PageSnapshot> {
 
     return { title, headings, bodyText, elements, forms, links, linkStats };
   }) as Promise<PageSnapshot>;
+
+  // Defensive: a `page.evaluate` run while the page is mid-navigation throws
+  // "Execution context was destroyed, most likely because of a navigation"
+  // (also "Target closed"). This is a transient race on redirecting pages
+  // (e.g. an auth page that bounces to /dashboard). Not all call sites guard
+  // it, so guarding here makes EVERY snapshot redirect-safe: wait for the
+  // navigation to settle, then retry once. A second failure propagates (the
+  // call sites that do wrap this still get their own recovery).
+  try {
+    return await evaluateSnapshot();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/execution context was destroyed|target closed|because of a navigation/i.test(msg)) {
+      throw err;
+    }
+    await page.waitForLoadState("domcontentloaded").catch(() => {});
+    await page.waitForTimeout(800);
+    return await evaluateSnapshot();
+  }
 }
 
 // ─── Trigger Lazy Content & Animations ───
@@ -855,10 +919,21 @@ export async function prepareForScreenshot(page: Page): Promise<void> {
         doc.offsetHeight,
         document.body?.scrollHeight ?? 0,
       );
-      const steps = Math.min(40, Math.ceil(totalHeight / stepHeight));
+      // Full-viewport steps with a per-step dwell so IntersectionObserver-based
+      // lazy content (product carousels, image/video bands) has time to fetch
+      // AND paint before we scroll past it — 50ms was too fast and left tall
+      // content pages blank. Bounded by a hard TOTAL-time cap so this stays
+      // cheap on short pages (quiz steps) and can't blow the crawl's wall-clock
+      // budget on very tall pages (a long quiz funnel was pushed past its
+      // budget and lost its checkout terminal — regression-caught). Scroll
+      // position is restored below, so interaction is unaffected (R15).
+      const SCROLL_BUDGET_MS = 5000;
+      const deadline = Date.now() + SCROLL_BUDGET_MS;
+      const steps = Math.min(60, Math.ceil(totalHeight / stepHeight));
       for (let i = 0; i <= steps; i++) {
         window.scrollTo(0, i * stepHeight);
-        await new Promise((r) => setTimeout(r, 50));
+        await new Promise((r) => setTimeout(r, 130));
+        if (Date.now() > deadline) break;
       }
       window.scrollTo(0, savedScrollTop);
     })

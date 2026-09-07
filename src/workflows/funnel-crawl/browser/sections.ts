@@ -221,6 +221,25 @@ export async function detectSections(page: Page): Promise<SectionInfo[]> {
       document.querySelectorAll(tag).forEach(tryAdd);
     }
 
+    // A bare <div> counts as a distinct section ONLY if it carries real
+    // identity — a heading, an aria-label, or a human-authored id. Anonymous
+    // layout-wrapper divs were the source of the "div" / "section_part_2/3/4"
+    // over-segmentation noise (25 incoherent sections on a long page). Real
+    // unlabeled sections still come through as <section>/<article>/landmarks
+    // in Passes 1–2, which are added unconditionally.
+    const hasIdentity = (el: Element): boolean => {
+      if (findHeading(el)) return true;
+      const aria = el.getAttribute("aria-label");
+      if (aria && aria.trim().length > 0) return true;
+      const id = (el.getAttribute("id") || "").trim();
+      // Authored id (has letters, not too long, not a hash) — skip
+      // framework-generated hashes like "a1b2c3d4e5f6...".
+      if (id && /[a-zA-Z]/.test(id) && id.length <= 40 && !/^[0-9a-f]{16,}$/i.test(id)) {
+        return true;
+      }
+      return false;
+    };
+
     // Pass 3: Large visually distinct divs (top-down by depth so ancestors
     // are visited first and nested ones skip via the ancestor check).
     const divCandidates = Array.from(
@@ -231,7 +250,8 @@ export async function detectSections(page: Page): Promise<SectionInfo[]> {
         return (
           rect.width >= viewportWidth * MIN_WIDTH_FRACTION &&
           rect.height >= MIN_HEIGHT &&
-          rect.height < docHeight * MAX_HEIGHT_FRACTION_OF_DOC
+          rect.height < docHeight * MAX_HEIGHT_FRACTION_OF_DOC &&
+          hasIdentity(el)
         );
       })
       .sort((a, b) => depthOf(a) - depthOf(b));

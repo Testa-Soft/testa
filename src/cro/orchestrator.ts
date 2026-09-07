@@ -23,6 +23,7 @@ import type { ClaudeClient } from "../ai/claude-client.js";
 import { CrawlSession, type CrawlSessionOptions } from "../workflows/funnel-crawl/crawler/crawl-session.js";
 import { ScreenshotStore, resolveRunId, SCREENSHOT_ROOT } from "../workflows/funnel-crawl/storage/screenshot-store.js";
 import { runHeuristicCrawl } from "../workflows/funnel-crawl/crawler/heuristic-crawl-loop.js";
+import { buildBrowserContextOptions } from "../workflows/funnel-crawl/browser/context-options.js";
 import { TranscriptCollector } from "../workflows/funnel-crawl/crawler/transcript.js";
 import { setTestEmail } from "../workflows/funnel-crawl/crawler/field-matcher.js";
 import { dedupePages } from "../workflows/funnel-crawl/dedup/dedupe-pages.js";
@@ -451,10 +452,9 @@ export class AuditOrchestrator {
 
     let manifest: FunnelCrawlOutput;
     try {
-      const browserContext = await browser.newContext({
-        viewport: { width: viewportWidth, height: viewportHeight },
-        ignoreHTTPSErrors: true,
-      });
+      const browserContext = await browser.newContext(
+        buildBrowserContextOptions({ viewportWidth, viewportHeight }),
+      );
       const page = await browserContext.newPage();
 
       // Polyfill esbuild helpers (see crawler-invariants.md R6)

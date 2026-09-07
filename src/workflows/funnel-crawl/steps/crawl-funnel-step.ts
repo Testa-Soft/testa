@@ -15,6 +15,7 @@ import { runHeuristicCrawl } from "../crawler/heuristic-crawl-loop.js";
 import { TranscriptCollector } from "../crawler/transcript.js";
 import { setTestEmail } from "../crawler/field-matcher.js";
 import { resolveExplicitMode } from "../mode/detect-mode.js";
+import { buildBrowserContextOptions } from "../browser/context-options.js";
 import type { CrawlerLogger } from "../types.js";
 
 /**
@@ -91,10 +92,9 @@ export function createCrawlFunnelStep(options?: {
       });
 
       try {
-        const browserContext = await browser.newContext({
-          viewport: { width: viewportWidth, height: viewportHeight },
-          ignoreHTTPSErrors: true,
-        });
+        const browserContext = await browser.newContext(
+          buildBrowserContextOptions({ viewportWidth, viewportHeight }),
+        );
         const page = await browserContext.newPage();
 
         // Polyfill esbuild's __name and __defProp helpers in the browser
