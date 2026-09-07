@@ -335,6 +335,8 @@ export interface RoadmapPromptInputs {
   readonly selectedTests: readonly { name: string; hypothesis: string }[];
   /** All available test ideas (including selected). Used to fill roadmap to 6+ nodes. */
   readonly allTests?: readonly { name: string; hypothesis: string }[];
+  /** Ideas the operator explicitly rejected — must never appear as nodes or fillers. */
+  readonly dislikedTests?: readonly { name: string; hypothesis: string }[];
   readonly objective: string;
   readonly trafficVolume: string;
   readonly monthlyTransactions: string;
@@ -357,7 +359,10 @@ export interface RoadmapPromptInputs {
 
 export function buildRoadmapContext(opts: RoadmapPromptInputs): string {
   const likedNames = new Set(opts.selectedTests.map((t) => t.name));
-  const remainingTests = (opts.allTests ?? []).filter((t) => !likedNames.has(t.name));
+  const dislikedNames = new Set((opts.dislikedTests ?? []).map((t) => t.name));
+  const remainingTests = (opts.allTests ?? []).filter(
+    (t) => !likedNames.has(t.name) && !dislikedNames.has(t.name),
+  );
 
   let testsBlock = `- User's Preferred Tests (MUST include all of these — these are the ones the operator explicitly wants to deepen): ${opts.selectedTests.map((t) => `\n  - ${t.name}: ${t.hypothesis}`).join("")}`;
   if (remainingTests.length > 0) {
@@ -368,6 +373,15 @@ export function buildRoadmapContext(opts: RoadmapPromptInputs): string {
     // the liked area is exhausted of strong ideas, an adjacent area is
     // better than a weak forced variant. Quality > quantity.
     testsBlock += `\n- (No additional candidate tests provided — the operator picked the above subset deliberately. PREFER fillers that build on the same focus areas, target funnel surfaces, or mechanism families as the User's Preferred Tests — close-cousin variants and natural follow-ups. But don't force it: if you can't find more genuinely strong ideas in those areas, returning fewer total nodes is better than padding with weak forced variants. An adjacent funnel surface is fine when the creative move there is genuinely stronger than yet another variant on the same surface.)`;
+  }
+
+  // The operator explicitly rejected these ideas. Surface them as a hard
+  // negative constraint so neither the fill pool nor a regenerated filler
+  // can reintroduce them (or a close variant).
+  if ((opts.dislikedTests ?? []).length > 0) {
+    testsBlock += `\n- REJECTED Tests (the operator explicitly disliked these — NEVER include them as nodes, and do NOT generate close variants or the same underlying idea under a different name): ${opts
+      .dislikedTests!.map((t) => `\n  - ${t.name}: ${t.hypothesis}`)
+      .join("")}`;
   }
 
   const insightsBlock =

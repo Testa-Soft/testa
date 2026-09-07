@@ -535,6 +535,7 @@ export interface RoadmapService {
     analysisId: string;
     likedIdeaNames?: string[];
     likedSlugs?: string[];
+    dislikedSlugs?: string[];
     objective?: string;
     trafficVolume?: string;
     monthlyTransactions?: string;
@@ -795,6 +796,7 @@ knowledge of this market plus the observations above. For each competitor:
       );
       const promptInputs: RoadmapPromptInputs = {
         selectedTests: opts.selectedTests,
+        dislikedTests: opts.dislikedTests,
         objective: opts.objective,
         trafficVolume: opts.trafficVolume,
         monthlyTransactions: opts.monthlyTransactions,
@@ -905,6 +907,22 @@ knowledge of this market plus the observations above. For each competitor:
           resolvedTests.map((t) => `"${t.slug ?? t.name}"`).join(", "),
       );
 
+      // Ideas the operator explicitly rejected — matched the same way as
+      // likedSlugs so the ids line up. Passed to the roadmap prompt as a hard
+      // negative constraint so padding can't reintroduce them.
+      const dislikedTests: TestIdea[] =
+        opts.dislikedSlugs &&
+        Array.isArray(opts.dislikedSlugs) &&
+        opts.dislikedSlugs.length > 0
+          ? testIdeas.filter((t) => opts.dislikedSlugs!.includes(t.slug))
+          : [];
+      if (dislikedTests.length > 0) {
+        console.log(
+          `[CRO:roadmap:fromAnalysis] Excluding ${dislikedTests.length} disliked test(s): ` +
+            dislikedTests.map((t) => `"${t.slug ?? t.name}"`).join(", "),
+        );
+      }
+
       // Always build text context for the parallel roadmap path (no images needed)
       let observationsText: string;
       if (storedObservations && Array.isArray(storedObservations) && storedObservations.length > 0) {
@@ -976,6 +994,7 @@ knowledge of this market plus the observations above. For each competitor:
       const roadmapResult = await generateRoadmap(
         {
           selectedTests: resolvedTests,
+          dislikedTests,
           imageParts: roadmapImageParts,
           objective,
           trafficVolume,

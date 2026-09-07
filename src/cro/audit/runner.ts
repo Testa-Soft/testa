@@ -276,6 +276,7 @@ export function startRoadmap(
       orchestrator.generateRoadmap({
         auditId: request.analysisId,
         likedSlugs: request.likedSlugs,
+        dislikedSlugs: request.dislikedSlugs,
         objective: request.objective,
         trafficVolume: request.trafficVolume,
         monthlyTransactions: request.monthlyTransactions,

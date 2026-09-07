@@ -86,6 +86,12 @@ export class DecisionTreeBuilder {
      * the manifest-read + sharp-compression cost N times.
      */
     screenshots: readonly ImagePart[] = [],
+    /**
+     * Ideas the operator explicitly rejected. Surfaced to every roadmap
+     * prompt (via buildRoadmapContext) as a hard negative constraint so a
+     * regenerated filler can't reintroduce a disliked idea or a close variant.
+     */
+    dislikedTests?: readonly { readonly name: string; readonly hypothesis: string }[],
   ): Promise<DecisionTreeResult> {
     console.log(
       `[CRO:decision-tree-builder] Building from ${selectedTests.length} liked tests ` +
@@ -99,6 +105,7 @@ export class DecisionTreeBuilder {
     const promptInputs: RoadmapPromptInputs = {
       selectedTests,
       allTests,
+      dislikedTests,
       objective: businessContext.objective,
       trafficVolume: businessContext.trafficVolume,
       monthlyTransactions: businessContext.monthlyTransactions,

@@ -112,6 +112,8 @@ export interface AuditAnalysisResult {
 export interface RoadmapGenerationOptions {
   readonly auditId: string;
   readonly likedSlugs: readonly string[];
+  /** Ideas the operator explicitly rejected — never padded into the roadmap. */
+  readonly dislikedSlugs?: readonly string[];
   readonly objective?: string;
   readonly trafficVolume?: string;
   readonly monthlyTransactions?: string;
@@ -758,6 +760,22 @@ export class AuditOrchestrator {
     // Legacy path (no likes at all) keeps the old "use everything" behavior.
     const treePool = likedSet.size > 0 ? selectedTests : allTests;
 
+    // Ideas the operator explicitly rejected — matched the same way as
+    // likedSlugs (by slug OR id) so crobot's ids line up. Passed to the tree
+    // builder as a hard negative constraint so a regenerated filler can't
+    // reintroduce a rejected idea.
+    const dislikedSet = new Set(opts.dislikedSlugs ?? []);
+    const dislikedTests =
+      dislikedSet.size > 0
+        ? allTests.filter((t) => dislikedSet.has(t.slug!) || dislikedSet.has(t.id))
+        : [];
+    if (dislikedTests.length > 0) {
+      this.logger.info(
+        `[roadmap] ${dislikedTests.length} disliked idea(s) passed as rejected constraint: ` +
+          dislikedTests.map((t) => t.slug ?? t.name).join(", "),
+      );
+    }
+
     this.logger.info(
       `Selected ${selectedTests.length}/${allTests.length} tests for roadmap` +
         (likedSet.size > 0
@@ -854,6 +872,7 @@ export class AuditOrchestrator {
         ...(storedCompetitive ? { competitive: storedCompetitive } : {}),
       },
       roadmapScreenshots,
+      dislikedTests,
     );
 
     this.completeTask(decisionTreeTaskId);

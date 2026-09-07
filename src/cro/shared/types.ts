@@ -243,6 +243,8 @@ export interface RoadmapResult {
 
 export interface RoadmapOptions {
   readonly selectedTests: readonly TestIdea[];
+  /** Ideas the operator explicitly rejected — never padded into the roadmap. */
+  readonly dislikedTests?: readonly TestIdea[];
   readonly imageParts: readonly ImagePart[];
   readonly objective: string;
   readonly trafficVolume: string;
@@ -394,6 +396,8 @@ export const RoadmapRequestSchema = z.object({
   auditId: z.string(),
   analysisId: z.string(),
   likedSlugs: z.array(z.string()),
+  /** Ideas the operator explicitly rejected — excluded from roadmap padding. */
+  dislikedSlugs: z.array(z.string()).optional(),
   objective: z.string().optional(),
   trafficVolume: z.string().optional(),
   monthlyTransactions: z.string().optional(),

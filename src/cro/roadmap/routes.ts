@@ -19,6 +19,8 @@ export function createRoadmapRoutes(service: RoadmapService): Hono {
         likedIdeaNames,
         likedSlugs,
         selectedTests,
+        dislikedSlugs,
+        dislikedTests,
         images,
         objective,
         trafficVolume,
@@ -30,10 +32,13 @@ export function createRoadmapRoutes(service: RoadmapService): Hono {
         // Mode 1: from stored analysis
         // crobot sends selectedTests[] — map to likedSlugs for filtering
         const resolvedSlugs = selectedTests ?? likedSlugs;
+        // crobot sends dislikedTests[] (ids) — accept either alias.
+        const resolvedDislikedSlugs = dislikedTests ?? dislikedSlugs;
         const result = await service.generateFromAnalysis({
           analysisId,
           likedIdeaNames,
           likedSlugs: resolvedSlugs,
+          dislikedSlugs: resolvedDislikedSlugs,
           objective,
           trafficVolume,
           monthlyTransactions,
