@@ -44,6 +44,26 @@ const GOTO_TIMEOUT_MS = 20_000;
 /** Default tool-call round ceiling. Higher than the experiment's 30 — a few
  * storefronts (deep nav) needed more rounds to reach cart/checkout. */
 const DEFAULT_MAX_ROUNDS = 40;
+/** Cap on how many visited paths we echo back in `progress.visited`. */
+const VISITED_LIST_CAP = 40;
+/**
+ * Per-type capture budget — a few of each repeating type is useful variety, but
+ * we never want to spider a whole catalog. Enforced tool-side (prompt alone is
+ * unreliable, per the empty-cart guardrail lesson). Types not listed here are
+ * left to structural-hash dedup (home/cart/search/checkout are naturally
+ * singular).
+ */
+const CAPTURE_BUDGET = {
+  product: 5,
+  category: 3,
+} as const;
+
+/** Classify a capture as a budgeted repeating type, or null (uncapped). */
+function budgetedCaptureType(url: string, reason: string): keyof typeof CAPTURE_BUDGET | null {
+  if (/\/products?\//i.test(url) || /\bproduct\b/i.test(reason)) return "product";
+  if (/\/collections?\//i.test(url) || /\b(categor|collection)/i.test(reason)) return "category";
+  return null;
+}
 
 export interface RunEcommerceCrawlOptions {
   readonly page: Page;
@@ -84,6 +104,14 @@ const cleanPageType = (reason: string): string =>
 
 export interface MapProgress {
   readonly visitedCount: number;
+  /**
+   * Compact list of page paths already visited (goto'd or clicked into) — so
+   * the model can avoid re-visiting when choosing what to open next. A NUMBER
+   * alone (visitedCount) wasn't enough: the model kept re-hitting the same
+   * category/product URLs because it had no crisp memory of where it had been.
+   * Pathname-only for compactness, capped (see VISITED_LIST_CAP).
+   */
+  readonly visited: readonly string[];
   /** Distinct page-type labels captured so far (from the model's own labels). */
   readonly capturedTypes: readonly string[];
   /**
@@ -112,7 +140,19 @@ export const computeProgress = (
   const stillSuggested = guide.filter(
     (t) => !capturedLabels.some((l) => l.toLowerCase().includes(t.toLowerCase())),
   );
-  return { visitedCount: visited.size, capturedTypes, stillSuggested };
+  // Compact pathname list, most-recent last (Set preserves insertion order),
+  // capped so a long crawl doesn't bloat every tool result.
+  const toPath = (u: string): string => {
+    try {
+      return new URL(u).pathname || u;
+    } catch {
+      return u;
+    }
+  };
+  const allPaths = [...new Set([...visited].map(toPath))];
+  const visitedList =
+    allPaths.length > VISITED_LIST_CAP ? allPaths.slice(-VISITED_LIST_CAP) : allPaths;
+  return { visitedCount: visited.size, visited: visitedList, capturedTypes, stillSuggested };
 };
 
 /**
@@ -146,6 +186,9 @@ export async function runEcommerceCrawl(
   // or forget which target types remain.
   const visited = new Set<string>();
   const capturedLabels: string[] = [];
+  // Per-type capture counts, enforced against CAPTURE_BUDGET so we allow a few
+  // products/categories but never spider the whole catalog.
+  const captureCounts: Record<string, number> = {};
 
   // Bot-wall detection. Sites like pigu.lt load their home then serve a
   // Cloudflare "verify you are human" challenge on every subpage. Without
@@ -334,6 +377,77 @@ export async function runEcommerceCrawl(
 
   tools.register(
     createPluginTool({
+      name: "add_to_cart",
+      description:
+        "On a product page, deterministically select a first variant (size/colour/scent) if required and click the add-to-cart button. Use this before viewing the cart so the cart shows a real product. Returns whether an item was added.",
+      inputSchema: z.object({}),
+      async execute() {
+        const budget = overBudget();
+        if (budget) return { added: false, reason: `${budget} — call finish now` };
+        // 1. Select a first variant option so the add button isn't disabled.
+        //    Structural, platform-agnostic: <select> variant pickers, and
+        //    unchecked radio option groups (Shopify/most themes).
+        await page
+          .evaluate(() => {
+            for (const sel of Array.from(
+              document.querySelectorAll<HTMLSelectElement>("select"),
+            )) {
+              const opts = Array.from(sel.options).filter((o) => !o.disabled && o.value);
+              if (opts.length && sel.selectedIndex <= 0 && opts[0]) {
+                sel.value = opts[0].value;
+                sel.dispatchEvent(new Event("change", { bubbles: true }));
+              }
+            }
+            const groups = new Map<string, HTMLInputElement[]>();
+            for (const r of Array.from(
+              document.querySelectorAll<HTMLInputElement>('input[type="radio"]'),
+            )) {
+              const g = groups.get(r.name) ?? [];
+              g.push(r);
+              groups.set(r.name, g);
+            }
+            for (const [, radios] of groups) {
+              if (!radios.some((r) => r.checked) && radios[0]) radios[0].click();
+            }
+          })
+          .catch(() => {});
+        await page.waitForTimeout(400);
+        // 2. Click the add-to-cart control — structural selectors first, then
+        //    localized text, then a bare "add".
+        const candidates = [
+          'form[action*="/cart/add"] button[type="submit"]',
+          'button[name="add"]',
+          '[class*="add-to-cart" i]',
+          '[class*="add-to-bag" i]',
+          '[id*="AddToCart" i]',
+        ];
+        let clicked = false;
+        for (const sel of candidates) {
+          const el = page.locator(sel).first();
+          if (await el.count().then((n) => n > 0).catch(() => false)) {
+            if (await el.click({ timeout: 4000 }).then(() => true).catch(() => false)) {
+              clicked = true;
+              break;
+            }
+          }
+        }
+        if (!clicked) {
+          const byText = page
+            .getByRole("button", { name: /add to (cart|bag|basket)/i })
+            .or(page.getByRole("button", { name: /^\s*add\s*$/i }))
+            .first();
+          clicked = await byText.click({ timeout: 4000 }).then(() => true).catch(() => false);
+        }
+        if (!clicked) return { added: false, reason: "no add-to-cart control found/clickable" };
+        await page.waitForTimeout(config.waitAfterClick);
+        logger.info(`[ecommerce] add_to_cart clicked @ ${page.url()}`);
+        return { added: true, note: "Item added. Now goto the cart page to screenshot it populated." };
+      },
+    }),
+  );
+
+  tools.register(
+    createPluginTool({
       name: "screenshot",
       description:
         "Capture a full-page screenshot of the current page as a distinct shop page type. Near-duplicate page states are de-duplicated automatically.",
@@ -345,6 +459,32 @@ export async function runEcommerceCrawl(
       async execute({ reason }) {
         const budget = overBudget();
         if (budget) return { saved: false, reason: `${budget} — call finish now` };
+        // Per-type capture budget: allow a few products/categories, then decline
+        // further captures of that type and steer to other page types or finish.
+        const capType = budgetedCaptureType(page.url(), reason);
+        if (capType && (captureCounts[capType] ?? 0) >= CAPTURE_BUDGET[capType]) {
+          return {
+            saved: false,
+            reason: `already captured ${captureCounts[capType]} ${capType} pages (budget reached) — do not capture more of this type; move to a DIFFERENT page type or finish`,
+            progress: computeProgress(visited, capturedLabels, opts.expectedPageTypes),
+          };
+        }
+        // A populated cart (product + variant) is the richer artifact, but the
+        // cart page is a distinct structural type worth capturing even when
+        // empty — skipping it entirely (as we used to) loses an easy, valuable
+        // page on shops where add-to-cart can't complete. So: detect an empty
+        // cart, capture it anyway, and nudge the model to populate it if it
+        // can. Dedup keeps both an empty and a later populated capture.
+        const looksLikeCart = /\/cart\b/i.test(page.url()) || /\bcart\b|\bbasket\b|\bbag\b/i.test(reason);
+        const emptyCart = looksLikeCart
+          ? await page
+              .evaluate(() =>
+                /your (cart|bag|basket) is (currently )?empty|cart is empty/i.test(
+                  document.body?.innerText || "",
+                ),
+              )
+              .catch(() => false)
+          : false;
         const res = await capturePage({
           page,
           store,
@@ -365,11 +505,16 @@ export async function runEcommerceCrawl(
           };
         }
         capturedLabels.push(reason);
-        logger.info(`[ecommerce] captured #${res.pageSeq} "${reason}" @ ${res.url}`);
+        if (capType) captureCounts[capType] = (captureCounts[capType] ?? 0) + 1;
+        logger.info(
+          `[ecommerce] captured #${res.pageSeq} "${reason}"${emptyCart ? " (EMPTY cart)" : ""} @ ${res.url}`,
+        );
         return {
           saved: true,
           pageSeq: res.pageSeq,
-          note: "New distinct page captured.",
+          note: emptyCart
+            ? "Captured the cart page (currently EMPTY). For a richer capture, goto a product, call add_to_cart, then revisit the cart — but the cart page is now recorded either way, so do not get stuck retrying."
+            : "New distinct page captured.",
           progress: computeProgress(visited, capturedLabels, opts.expectedPageTypes),
         };
       },
@@ -403,6 +548,9 @@ export async function runEcommerceCrawl(
     logger.error(`[ecommerce] agent loop ended with error: ${reason}`);
   }
 
+  // NOTE: legal/policy page pruning is applied POST-HOC at the shared crawl
+  // readout (crawl-funnel-step + cro/orchestrator) via filterOutLegalPages, so
+  // it covers every crawl mode uniformly — not here.
   const captured = session.getPages().length;
   logger.info(
     `[ecommerce] structure map complete: ${captured} pages${state.summary ? ` — ${state.summary.slice(0, 160)}` : " (no summary)"}`,

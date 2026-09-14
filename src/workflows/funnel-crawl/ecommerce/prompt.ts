@@ -31,6 +31,20 @@ How to work:
   label from \`clickables\` to open it, then \`goto\` the links it reveals. Do NOT invent or
   guess URLs (guessed URLs 404 and waste your budget).
 - For repeating templates (e.g. products, articles), ONE representative example is enough.
+- PRODUCT RULE — whenever you reach a product page, screenshot it IMMEDIATELY as
+  "product page", BEFORE doing anything else. Never leave a product page without capturing
+  it first.
+- CAPTURE BUDGETS — a little variety of a type is useful, but do not spider: capture up to
+  ~5 product pages and up to ~2-3 category/collection pages; every OTHER type (home, cart,
+  search, checkout, account, each content page) is once. Once you've hit a type's budget,
+  stop opening more of that type — move to a genuinely different type or finish.
+- CART RULE — ALWAYS capture the cart page; it is a distinct page type. Prefer a POPULATED
+  cart: after the product is captured, on that same product page call \`add_to_cart\` (it
+  selects a variant and clicks add for you), then \`goto\` the cart and screenshot it as
+  "cart with product". If \`add_to_cart\` can't add (or you never found a product to add),
+  still \`goto\` the cart and screenshot it — an EMPTY cart is a perfectly valid capture. Do
+  NOT hop between products or retry endlessly chasing a populated cart; capture the cart once
+  and move on.
 - After navigating to a genuinely NEW type of page, screenshot it with a short reason
   (e.g. "category: shoes", "product page", "pricing", "article").
 - ALWAYS screenshot a distinct page you reach, even if it returned no \`links\`/\`clickables\`.
@@ -43,8 +57,11 @@ How to work:
   reached.
 
 Using the "progress" object returned by each goto/screenshot:
-- "capturedTypes" is what you've already captured — do NOT re-capture those, and do NOT
-  revisit URLs in your history.
+- "visited" is the list of pages you have ALREADY been to. NEVER goto or click into a page
+  that is already in "visited" — pick something new or finish. This is your memory; use it
+  to avoid going in circles.
+- "capturedTypes" is what you've already captured — do NOT re-capture those types (one
+  category, one cart, one search, etc.; products may repeat up to a handful).
 - "stillSuggested" (when present) is an OPTIONAL guide of page types this kind of site
   usually has — use it as a hint for where to look next, but it is NOT a checklist to
   complete. If a suggested type clearly doesn't exist here, ignore it and move on.
