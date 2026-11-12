@@ -25,9 +25,10 @@ primary_region = 'fra'
 [http_service]
   internal_port = 3000
   force_https = true
-  auto_stop_machines = 'off'
+  # Unused for now (Nov 2026), so it sleeps until someone opens it.
+  auto_stop_machines = 'stop'
   auto_start_machines = true
-  min_machines_running = 1
+  min_machines_running = 0
   processes = ['app']
 
   [http_service.concurrency]
@@ -43,5 +44,7 @@ primary_region = 'fra'
     path = '/health'
 
 [[vm]]
-  size = 'performance-2x'
-  memory = '4gb'
+  # Small while it is unused. Back to performance-2x / 4gb for real crawling
+  # work - Chromium needs the memory.
+  size = 'shared-cpu-1x'
+  memory = '1gb'
