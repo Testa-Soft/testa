@@ -58,3 +58,6 @@ next-env.d.ts
 
 # Agent worktrees (tasks/orchestration)
 /.worktrees
+
+# Rendered by deploy/production/edge.sh (holds production KV ids)
+.wrangler.production.toml

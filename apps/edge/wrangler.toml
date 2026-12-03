@@ -64,4 +64,26 @@ new_sqlite_classes = ["BatchBuffer"]
 
 [env.production]
 name = "testa-edge"
-vars = { ENVIRONMENT = "production" }
+vars = { ENVIRONMENT = "production", TRACKING_HOST = "https://new.testa-soft.tech", COOKIE_FALLBACK_DOMAIN = ".testa-soft.tech" }
+routes = [{ pattern = "edge.testa-soft.tech", custom_domain = true }]
+
+# Deploy with deploy/production/edge.sh: it fills the KV ids in from
+# ~/.config/testa-production/edge.env (production ids are not committed).
+# INGEST_ORIGIN_URL is deliberately unset: production has no event pipeline
+# yet, so /track is acknowledged and the events are dropped (src/ingest.ts).
+[[env.production.kv_namespaces]]
+binding = "KV_PROJECT_CONFIG"
+id = "PLACEHOLDER_PRODUCTION_PROJECT_CONFIG"
+
+[[env.production.kv_namespaces]]
+binding = "KV_INTEGRATION_BUNDLES"
+id = "PLACEHOLDER_PRODUCTION_BUNDLES"
+
+[[env.production.durable_objects.bindings]]
+name = "BATCH_BUFFER"
+class_name = "BatchBuffer"
+
+# SQLite-backed, like staging: the account rejects new KV-backed DO namespaces.
+[[env.production.migrations]]
+tag = "v1"
+new_sqlite_classes = ["BatchBuffer"]

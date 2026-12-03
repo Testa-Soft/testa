@@ -15,11 +15,18 @@ import type { Env } from './types.ts';
  *                      NOT retry — the events would just keep failing.
  *   - 5xx / network    THROW. Caller's exp-backoff alarm path retries.
  *
- * Empty `events` is a no-op.
+ * Empty `events` is a no-op. So is an unset `INGEST_ORIGIN_URL`: an
+ * environment with no event pipeline behind it (production today) serves the
+ * pixel and acknowledges `/track`, and the events are dropped here instead of
+ * being retried forever against nothing.
  */
 
 export async function forwardBatch(events: readonly EnrichedEvent[], env: Env): Promise<void> {
   if (events.length === 0) return;
+  if (!env.INGEST_ORIGIN_URL) {
+    console.warn(`[ingest] no INGEST_ORIGIN_URL: dropped ${events.length} event(s)`);
+    return;
+  }
 
   const batch: IngestBatch = {
     signed_at: Date.now(),

@@ -152,3 +152,21 @@ describe('forwardBatch — failure paths', () => {
     );
   });
 });
+
+describe('forwardBatch — no ingest origin configured', () => {
+  it('drops the batch without calling out, and does not throw (no retry)', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await expect(
+        forwardBatch([makeEvent(1), makeEvent(2)], { ...makeEnv(), INGEST_ORIGIN_URL: '' }),
+      ).resolves.toBeUndefined();
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('dropped 2 event(s)'));
+    } finally {
+      warn.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+});
