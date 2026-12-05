@@ -1,6 +1,5 @@
 packages:
   - 'apps/*'
+  - 'apps/agent/frontend/*'
   - 'packages/*'
   - 'demo/*'
-  # A.1 temporary exclusion; removed in A.2
-  - '!apps/agent'

@@ -1,5 +1,5 @@
 {
-  "name": "testa-agent",
+  "name": "@testa-platform/agent",
   "version": "0.1.0",
   "description": "Multi-workflow AI agent framework powered by Claude",
   "type": "module",
@@ -13,7 +13,7 @@
     "dev:serve": "tsx src/index.ts serve",
     "test": "vitest run",
     "test:watch": "vitest",
-    "lint": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
     "clean": "rm -rf dist"
   },
   "engines": {
@@ -48,10 +48,5 @@
     "typescript": "^6.0.2",
     "vitest": "^4.1.4"
   },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild",
-      "sharp"
-    ]
-  }
+  "private": true
 }

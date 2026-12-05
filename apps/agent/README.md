@@ -8,15 +8,15 @@ strategic roadmap. Runs as a CLI, a REST API, or off webhook triggers.
 
 ```bash
 # 1. Prerequisites
-node --version    # ≥ 20
-pnpm --version    # ≥ 9
-# If you don't have pnpm:
-npm install -g pnpm
+node --version    # ≥ 22
+pnpm --version    # 10.x (pinned by the root `packageManager`)
+corepack enable   # picks the pinned pnpm automatically
 
-# 2. Clone + install
-git clone git@github.com:bagdaddy/testa-ai.git testa-agent
-cd testa-agent
+# 2. Clone the monorepo + install (this app lives in apps/agent)
+git clone git@github.com:Testa-Soft/testa.git testa-platform
+cd testa-platform
 pnpm install
+cd apps/agent
 
 # 3. Playwright (one-time, only needed for the funnel-crawl workflow)
 npx playwright install chromium
@@ -87,9 +87,21 @@ curl -X POST http://localhost:3000/api/audit/aud_2bxk7Lxp4n2K/roadmap \
 ```bash
 pnpm test                 # vitest run, all tests once
 pnpm test --watch         # watch mode
-pnpm lint                 # tsc --noEmit (typecheck only — no eslint yet)
+pnpm typecheck            # tsc --noEmit (was `pnpm lint` before the monorepo move)
 pnpm build                # compile to dist/
 ```
+
+## Environment
+
+Copy the example env file to `.env` (in `apps/agent/`). Key groups:
+
+| Group | Vars | Notes |
+|---|---|---|
+| Database | `DATABASE_URL` | **Required.** Postgres connection string. Append `?sslmode=disable` for a local plain Postgres; managed providers (Neon) need TLS, which is the default. |
+| LLM providers | `ANTHROPIC_API_KEY`, `GEMINI_API_KEY_NEW`, `GEMINI_VERTEX_API_KEY`, `GOOGLE_VERTEX_*`, `LLM_PROVIDER`, `BEDROCK_REGION`, `AWS_*` | Which are needed depends on `CRO_PROVIDER`. Never put real keys in tests. |
+| CRO | `CRO_API_KEY`, `CRO_PROVIDER` / `CRO_LLM_PROVIDER`, `CRO_RETENTION_HOURS`, `CRO_MAX_PAGES_DEFAULT`, `CRO_VIEWPORT_WIDTH` / `CRO_VIEWPORT_HEIGHT`, `CRO_DEDUP_HASH_THRESHOLD`, `CRO_SYNTHESIS_THINKING_BUDGET` | `CRO_API_KEY` gates the CRO API. |
+| Paths | `SCREENSHOT_ROOT`, `VARIATION_ROOT`, `UI_DIST_DIR`, `CONSOLE_DIST_DIR`, `LOG_FILE` | Default to `/app/storage/...` and `/app/frontend/*/dist` in the container. |
+| Observability | `DD_API_KEY`, `DD_SITE`, `DD_SERVICE`, `DD_ENV`, `DD_VERSION` | Datadog stays dormant when `DD_API_KEY` is unset. |
 
 ## Architecture in one screen
 
