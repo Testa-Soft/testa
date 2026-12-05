@@ -26,6 +26,13 @@ Orchestrated from one session using dev-harness agents (implementer → reviewer
 
 (updated after each wave)
 
+- **Wave 1 started (3 implementers, in parallel):**
+  - testa-agent move A.0–A.5 (testa-platform worktree; testa-agent repo gets `wip/pre-monorepo` branch + `pre-monorepo` tag).
+  - Collector site model (PS) + data quality (DQ): task files, gated 90-day TTL, normalizer, rollups, `/site/*`, `/data-quality/*`.
+  - crobot Insights domain C.1–C.3 in worktree `~/projects/crobot-agent-insights` (branch `feat/agent-insights` from `staging`).
+- Specs added: `docs/prds/008-contracts.md`, `docs/prds/008-taxonomy-and-scoring.md`, task files `tasks/phase-B/*` (agent workflows) and `tasks/phase-C/*` (crobot).
+- **Next:** review + merge each track (full checks, one at a time) → deploy collector staging → A.6 staging agent (create app/DB; keys need the owner) → wave 2 (B.1 Mastra trial, B.2 crawler entry point) → B.3–B.9.
+
 ---
 
 ## 2026-10-16 (Fri) — PRD-006 P6 part B: validation run + report
