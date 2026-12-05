@@ -157,11 +157,11 @@ webhook to crobot. All scoped to one `projectId`.
 
 | # | Workflow | Trigger | Output |
 |---|---|---|---|
-| W1 | **Site snapshot** | Project connected; weekly; on demand | Page inventory, funnel map, screenshots, change diff vs last snapshot ("site changed outside experiments" timeline) |
+| W1 | **Site snapshot** | Project connected; weekly; on demand | Screenshots and content of the page templates the site model (§5a) ranks highest, change diff vs last snapshot ("site changed outside experiments" timeline). Leads: heuristic crawl as today |
 | W2 | **Experiment capture** | Experiment started / variation edited | Per-variation screenshots, structured change description, taxonomy tags, hypothesis, page type + funnel stage |
 | W3 | **Data quality check** | Daily per running experiment; on start (+24h) | Pass/warn/fail per check, plain-language explanation, alert to crobot |
 | W4 | **Result readout** | Experiment stopped; decision points (planned runtime reached) | Readout + learning written into experiment memory |
-| W5 | **Funnel health** | Weekly per project | Step conversion, drop-off, segment splits, anomalies, narrative |
+| W5 | **Funnel health** | Weekly per project | Step conversion, drop-off, segment splits, anomalies, narrative. Reads the §5a rollups, never raw `page_view` rows |
 | W6 | **Opportunities** | After W5; after W4; on demand | Ranked new tests + iterations, each with evidence links, ICE, sample size / runtime feasibility |
 | W7 | **Roadmap** | Monthly; when recommendations are accepted | Ordered plan fitted to traffic capacity |
 | W8 | **Variation draft** (later) | Only on an explicit "build this" click (staff now, customer later); never automatic | Paused draft experiment in crobot (DOM changes / split URL) |
@@ -169,6 +169,170 @@ webhook to crobot. All scoped to one `projectId`.
 
 W3, W4 and W5 are mostly SQL against ClickHouse via the collector; the LLM
 only explains. W1, W2 and W6 are LLM-heavy.
+
+## 5a. Site model from traffic (clients only)
+
+For clients we don't need to guess the site structure: the pixel/SDK already
+sends a `page_view` for every instrumented page, with the URL, referrer,
+session, device, channel and entry data. That tells us **which pages exist,
+which ones matter, and how people move between them**. The crawler then tells
+us **what's on them**.
+
+| | Traffic (ClickHouse) | Crawler (agent) |
+|---|---|---|
+| Answers | Which pages exist, how much traffic, entry/exit, paths between pages, by device/channel | What the page looks like and says; what changed |
+| Leads | Not available (no Testa installed) | Heuristic discovery, as today |
+| Clients | Drives everything | Snapshots one representative URL per important template |
+
+### The retention problem (must fix first)
+
+Migration `024_events_ttl_pageview_13m.sql` deletes `page_view` rows with
+`in_experiment = 0` after **1 day** (confirmed on local ClickHouse; confirm
+on staging and prod before building). Only page views of visitors in an
+experiment are kept for 13 months, and those are skewed toward the pages
+where experiments run. So today ClickHouse holds about one day of the whole
+site, not months. The site model has to be built from rollups that are
+written before the rows expire.
+
+### Rollups (collector, new migrations)
+
+1. **`mv_page_daily`** (materialized view, written at insert time, so the TTL
+   doesn't matter): per `project_id`, day, `page_key`, `device_type`,
+   `channel`: page views, unique visitors, sessions, entries
+   (`url = entry_url`). Bots (`is_bot = 0`) and the agent's own crawler
+   excluded.
+2. **`page_transitions_daily`** (batch job, needs session order): per
+   project, day, `from_page_key` → `to_page_key`: sessions, plus exits
+   (`to = ∅`). This is the real funnel graph.
+   - The job must read a day's rows before the TTL deletes them. Either run
+     it **hourly over the last 2 hours**, or **raise the non-experiment TTL
+     from 1 to 3 days** and run nightly. See decision 10.
+3. **`page_keys`** (dictionary): `page_key` → template pattern, example URL,
+   first/last seen, optional `page_type`.
+
+### URL → page template (`page_key`)
+
+URLs are already scrubbed (`scrubUrl`: PII redacted, query params scrubbed).
+Normalize further into templates:
+
+- drop the query string and fragment, lowercase the host, strip a trailing slash;
+- collapse path segments that are ids: numbers, UUIDs, hashes, long slugs
+  (`/product/123` → `/product/:id`, `/blog/how-to-x` → `/blog/:slug` once a
+  prefix has many distinct children);
+- cap templates per project (e.g. 500); the long tail goes into `other`.
+
+The normalizer runs once per new URL and stores its result in `page_keys`.
+The first version is deterministic; the agent may later merge or rename
+templates (e.g. "PDP", "category", "checkout step 2") and set `page_type`. A
+customer-supplied `page_type` on the event (the pixel already accepts it) wins.
+
+### How the agent uses it
+
+- **W1:** pick the top templates by traffic plus every template on a path to
+  a conversion, then snapshot one representative URL each, per device. No
+  more blind discovery for clients.
+- **W5:** funnel steps and drop-off come from `page_transitions_daily`;
+  segment splits from `mv_page_daily`; anomalies are a week-over-week and
+  same-weekday baseline comparison done in code.
+- **W6:** "high traffic + high exit + no experiment in 90 days" is a
+  candidate, before any LLM is involved.
+- **W2:** an experiment's URL rules are mapped to `page_key`s, so we know
+  which template (and how much traffic) each experiment touches.
+
+### Coverage limits (shown next to every result)
+
+- Only pages with the pixel/SDK appear. npm-SDK sites may not emit a
+  `page_view` on every route (check per project: share of sessions with a
+  `page_view` vs. sessions with any event).
+- The pixel caps page views at 50 per session, so very long sessions are cut short.
+- Consent: before consent, cookies are session-scoped, so cross-session paths
+  are undercounted.
+- v1 projects have no page views at all.
+
+### Access
+
+The agent never queries ClickHouse directly. New collector read endpoints
+(service-token auth, project-scoped), all returning rollups only:
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/v1/site/{projectId}/pages?from&to&device&channel` | Templates with views, visitors, entries, exits, trend |
+| `GET /api/v1/site/{projectId}/transitions?from&to&page_key` | Edges in and out of a template |
+| `GET /api/v1/site/{projectId}/funnel?steps=…&from&to&segment` | Step counts and conversion for an ordered list of `page_key`s / events |
+| `GET /api/v1/site/{projectId}/coverage` | Instrumentation coverage figures above |
+
+## 5b. Data-quality checks (W3)
+
+Part of this already exists: the collector's experiment health view
+(`apps/collector/src/health/`, PRD-006 §6.5) computes per-event status,
+required-parameter coverage, metric availability and SRM (chi-square,
+healthy while p ≥ 0.001), and `stats/planning.ts` has sample-size math. W3
+reuses these and adds the checks below. Every check is computed in code; the
+LLM only writes the explanation and the suggested fix.
+
+| Check | Rule (first version) | Severity |
+|---|---|---|
+| SRM | Existing health SRM, p < 0.001 | fail |
+| No exposures | 0 exposures 24h after start | fail |
+| Exposure drop | Daily exposures < 50% of the 7-day median | warn |
+| Goal not firing | Primary goal 0 conversions in all arms after ≥ 1,000 exposures per arm | fail |
+| Goal broken in one arm | One arm's goal rate < 20% of the others, other arms normal | fail (likely a variation bug) |
+| Missing event params | Existing health param coverage < 95% | warn |
+| Metric unavailable | A chosen metric's required events are missing (existing `METRIC_EVENTS`) | fail |
+| Bot share | `is_bot` share of experiment traffic > 20% | warn |
+| Outdated SDK | `tracker_version` below the oldest supported version | warn |
+| Variation not rendering | Exposure recorded but no `page_view` on the variation's page in the same session for > 10% of exposures | warn |
+| Underpowered | At current traffic, required sample size (planning.ts, project MDE default) needs > 8 weeks | warn |
+| Peeking risk | Experiment stopped before its planned sample size with a "winner" | warn (W4) |
+| Overlap | Another running experiment on the same `page_key` without a mutex group | warn |
+
+Thresholds start as constants in one file and become per-project settings
+once staff have seen them on real projects. Each result is stored with the
+day, so a check flapping between pass and fail is visible.
+
+## 5c. crobot side
+
+crobot owns ids, triggers and everything staff (later customers) see.
+
+**Tables** (MySQL, `App\Domain\Insights`, new domain):
+
+| Table | Holds | Written by |
+|---|---|---|
+| `agent_runs` | workflow, project, experiment, status, started/finished, cost, agent run id | crobot on dispatch, webhook on finish |
+| `experiment_insights` | experiment's capture summary (change description, tags, hypothesis, screenshot URLs), readout verdict + learning | W2, W4 webhooks |
+| `data_quality_results` | experiment, day, check, status, value, explanation | W3 webhook |
+| `site_reports` | project, week, funnel summary, anomalies, narrative | W5 webhook |
+| `recommendations` | project, title, hypothesis, evidence links, page_key, ICE, est. runtime, status (`proposed`/`accepted`/`rejected`/`drafted`/`running`/`done`), reject reason, source (`audit`/`w6`/`iteration`) | W6 webhook, staff actions |
+| `roadmap_items` | project, recommendation, position, planned start | W7 webhook, staff edits |
+
+Agent-internal data (snapshots, pages, embeddings) stays in the agent (§6a);
+crobot stores ids and URLs to it.
+
+**Triggers:**
+
+| Event in crobot | Workflow |
+|---|---|
+| Project switches to v2 / pixel first seen | W1, then W5 baseline |
+| Experiment started; variation edited while running | W2 |
+| Daily scheduler, per running v2 experiment | W3 |
+| Experiment stopped; planned runtime reached | W4, then W6 (iterations) |
+| Weekly scheduler, per active v2 project | W1 (if the site changed), W5, W6 |
+| Monthly scheduler; recommendation accepted | W7 |
+| Staff clicks "build this" | W8 |
+| Lead quiz (unchanged) | CRO audit |
+
+The schedulers run in crobot (Laravel scheduler), so pausing a project or
+the feature is one place. The project flag `agent_enabled` (staff-only for now)
+gates everything except the lead audit.
+
+**Staff view (Filament):**
+
+- Project page, "Agent" tab: latest site report, page templates with traffic,
+  recommendations (accept/reject with reason), roadmap.
+- Experiment page: capture (before/after screenshots, tags, hypothesis, with
+  edit), data-quality history, readout.
+- Global "Data quality" list: every failing check across projects, newest first.
+- Agent runs list: status, cost, link to the agent's LLM-call recording.
 
 ## 6. Experiment memory (the core asset)
 
@@ -257,15 +421,18 @@ Version decisions go through `ExperimentVersionResolver` in crobot, as usual.
 |---|---|---|
 | **P0 Port** ([tasks A.0–A.8](../../tasks/README.md#phase-a--testa-agent-move-prd-008-p0)) | Move testa-agent into `apps/agent`; align to repo standards (strict TS, Biome, 400-line files); crobot points at the new deploy. **Gate:** the lead audit runs end-to-end on the marketing web (quiz → results → roadmap → paywall) against the new deploy, with the same webhook payloads crobot handles today | One repo; leads see no difference |
 | **P0.25 Mastra trial + crawler entry point** | 1–2 day Mastra trial (§3); pull the crawler out behind `crawl(url, options) → Snapshot` | Go/no-go on Mastra; one crawler for the audit and clients |
+| **PS Site rollups** (start now, independent of P0) | §5a: `mv_page_daily`, `page_keys` normalizer, `page_transitions_daily` job, decision 10; collector `/site/*` endpoints | Stops losing whole-site traffic history after 1 day; months of data ready when W1/W5 arrive |
 | **P0.5 Storage** | Snapshot + experiment-record schema (§6a); screenshots off the Fly volume onto R2; lead audits write snapshots too | Every crawl from here on is kept |
 | **P1 Memory** | W2 capture + W4 readout + experiment history in the staff view | "What did we test and what happened" |
-| **P2 Data QA** | W3 + collector data-QA endpoints + alerts | Customers stop trusting broken tests |
-| **P3 Funnel** | W5 + W1 snapshots/diffs + collector funnel endpoints | Weekly health report |
+| **P2 Data QA** | W3 (§5b) reusing collector health, `data_quality_results` + Filament list (§5c) | Staff catch broken tests within a day |
+| **P3 Funnel** | W5 + W1 snapshots driven by the site model (needs PS) | Weekly health report |
 | **P4 Recommend** | W6 + W7 + accept/reject feedback loop | Roadmap |
 | **P5 Build** | W8 draft variations; interactive "ask about my program" agent | Faster test creation |
 | **P6 Expose** | Recommendations in testa-admin for the paid tier; ToS/DPA clause for cross-client learning | First client-facing value |
 
-P1 and P2 are independent and can run in parallel once P0 lands.
+P1 and P2 are independent and can run in parallel once P0 lands. PS doesn't
+depend on the agent at all and should start first: every day without it is a
+day of whole-site traffic that can't be recovered.
 
 ## 10. Open decisions
 
@@ -278,3 +445,6 @@ P1 and P2 are independent and can run in parallel once P0 lands.
 7. ~~**Auto-drafting**~~ decided: only on an explicit click, never automatic (W8).
 8. **Model provider** (default, not discussed): keep testa-agent's multi-provider fallback router (Claude direct, Bedrock, Gemini) as-is; choose models per step. Upgrading the pinned models (e.g. `claude-sonnet-4-5`) is a separate eval-gated change.
 9. **Lead snapshot retention** (default, not discussed): 6 months, unless the lead becomes a client, in which case the snapshot is kept with the project.
+10. **Non-experiment page-view retention** (open): keep the 1-day TTL and run
+    the transitions job hourly, or raise it to 3 days and run nightly (§5a).
+    The hourly job is cheaper on storage; 3 days tolerates a failed run.
