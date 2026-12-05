@@ -190,14 +190,23 @@ Custom metrics under `testa_agent.*`: `audit.duration_ms`,
 
 ## Deploying
 
-The app runs on Fly.io as a single machine with a SQLite volume.
-Deploy from the repo root:
+The app runs on Fly.io as a single machine with a volume (`testa_agent_storage`)
+and a Postgres `DATABASE_URL` secret. The Docker build context is the **repo
+root** (the app lives in a pnpm workspace). Always deploy from the repo root:
 
 ```bash
-fly deploy
-fly logs
-fly secrets set DD_API_KEY=... DD_SITE=datadoghq.eu DD_VERSION=$(git rev-parse --short HEAD)
+# production (app: testa-agent): needs owner approval
+fly deploy -c apps/agent/fly.toml --dockerfile apps/agent/Dockerfile .
+# staging (app: testa-agent-staging)
+fly deploy -c apps/agent/fly.staging.toml --dockerfile apps/agent/Dockerfile .
+
+fly logs -a testa-agent
+fly secrets set -a testa-agent DD_API_KEY=... DD_SITE=datadoghq.eu DD_VERSION=$(git rev-parse --short HEAD)
 ```
+
+Local image: `docker build -f apps/agent/Dockerfile -t testa-agent .` from the
+repo root, or `docker compose -f apps/agent/docker-compose.yml up --build`
+(host port 3005).
 
 `fly secrets set` automatically rolls a new release. No manual `fly deploy`
 needed for env-only changes.

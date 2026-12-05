@@ -1,6 +1,9 @@
 services:
   testa-agent:
-    build: .
+    # Repo-root build context: the agent lives in a pnpm workspace.
+    build:
+      context: ../..
+      dockerfile: apps/agent/Dockerfile
     restart: unless-stopped
     ports:
       # Host 3005 matches the frontend console's vite proxy target and

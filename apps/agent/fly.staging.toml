@@ -1,0 +1,50 @@
+# Staging twin of fly.toml (PRD 008 A.6). Separate app and volume from production.
+#
+#   fly deploy -c apps/agent/fly.staging.toml --dockerfile apps/agent/Dockerfile .
+#
+# Run from the repo root. The app and volume must be created by a human first:
+#   fly apps create testa-agent-staging
+#   fly volumes create testa_agent_staging_storage -a testa-agent-staging -r fra -s 3
+
+app = 'testa-agent-staging'
+primary_region = 'fra'
+
+[build]
+  dockerfile = 'Dockerfile'
+
+[env]
+  LOG_FILE = '/app/storage/logs/testa-agent.log'
+  LOG_LEVEL = 'info'
+  NODE_ENV = 'production'
+  SCREENSHOT_ROOT = '/app/storage/screenshots'
+  UI_DIST_DIR = '/app/frontend/cro/dist'
+  VARIATION_ROOT = '/app/storage/variations'
+
+[[mounts]]
+  source = 'testa_agent_staging_storage'
+  destination = '/app/storage'
+  initial_size = '3gb'
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = 'stop'
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ['app']
+
+  [http_service.concurrency]
+    type = 'requests'
+    hard_limit = 100
+    soft_limit = 50
+
+  [[http_service.checks]]
+    interval = '30s'
+    timeout = '5s'
+    grace_period = '30s'
+    method = 'GET'
+    path = '/health'
+
+[[vm]]
+  size = 'shared-cpu-1x'
+  memory = '1gb'
