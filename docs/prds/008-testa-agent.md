@@ -194,37 +194,70 @@ where experiments run. So today ClickHouse holds about one day of the whole
 site, not months. The site model has to be built from rollups that are
 written before the rows expire.
 
+### Conflict with PRD 002 (decision 11)
+
+PRD 002 chose **no sessions/journey table and no materialized view**: journeys
+were to be an analysis-time query over a sample of raw events, and URL-template
+extraction was deferred to crobot. With a 1-day TTL on non-experiment page
+views, that design can only ever see about one day of whole-site paths. A
+site model with months of history needs rollups written before the rows
+expire. This section proposes them; it reverses part of PRD 002 and needs an
+explicit yes (decision 11). The template dictionary stays "learned, then
+verified by staff", as PRD 002 intended.
+
 ### Rollups (collector, new migrations)
 
 1. **`mv_page_daily`** (materialized view, written at insert time, so the TTL
-   doesn't matter): per `project_id`, day, `page_key`, `device_type`,
+   doesn't matter). A view runs SQL per row and can't call the TypeScript
+   normalizer, so it keys on a **SQL-normalized path**: query and fragment
+   stripped, lowercased, trailing slash dropped, numeric / UUID / long-hex
+   segments collapsed with `replaceRegexpAll` (`/product/123` →
+   `/product/:id`). Per `project_id`, day, `norm_path`, `device_type`,
    `channel`: page views, unique visitors, sessions, entries
    (`url = entry_url`). Bots (`is_bot = 0`) and the agent's own crawler
-   excluded.
+   excluded. Slug paths (`/blog/how-to-x`) stay one row each here, so this
+   table is high-cardinality for content-heavy sites.
 2. **`page_transitions_daily`** (batch job, needs session order): per
-   project, day, `from_page_key` → `to_page_key`: sessions, plus exits
-   (`to = ∅`). This is the real funnel graph.
-   - The job must read a day's rows before the TTL deletes them. Either run
-     it **hourly over the last 2 hours**, or **raise the non-experiment TTL
-     from 1 to 3 days** and run nightly. See decision 10.
-3. **`page_keys`** (dictionary): `page_key` → template pattern, example URL,
-   first/last seen, optional `page_type`.
+   project, day, `from_path` → `to_path` (normalized as above): sessions,
+   plus exits (`to = ∅`). This is the real funnel graph.
+   - It only processes **closed sessions** (last event more than 30 minutes
+     old), is idempotent per `session_id`, and keeps a watermark, so reruns
+     and overlapping windows never double-count.
+   - It must read rows before the TTL deletes them: either run it **hourly**,
+     or **raise the non-experiment TTL from 1 to 3 days** and run nightly
+     (decision 10).
+3. **`page_keys`** (mapping, applied when rollups are read, not when written):
+   `norm_path` pattern → template (`page_key`), label, optional `page_type`,
+   first/last seen, `verified_by` / `verified_at`.
 
-### URL → page template (`page_key`)
+### Path → page template (`page_key`)
 
-URLs are already scrubbed (`scrubUrl`: PII redacted, query params scrubbed).
-Normalize further into templates:
+`scrubUrl` has already redacted PII and scrubbed query params; the view has
+collapsed obvious ids. The template step, run periodically over the distinct
+paths in the rollup, does the rest:
 
-- drop the query string and fragment, lowercase the host, strip a trailing slash;
-- collapse path segments that are ids: numbers, UUIDs, hashes, long slugs
-  (`/product/123` → `/product/:id`, `/blog/how-to-x` → `/blog/:slug` once a
-  prefix has many distinct children);
-- cap templates per project (e.g. 500); the long tail goes into `other`.
+- collapse slug segments once a prefix has many distinct children
+  (`/blog/:slug`);
+- cap templates per project (e.g. 500); the long tail goes into `other`;
+- the agent may propose merges and names ("PDP", "category", "checkout step
+  2") and `page_type`; staff verify. A customer-supplied `page_type` on the
+  event (the pixel already accepts it) wins.
 
-The normalizer runs once per new URL and stores its result in `page_keys`.
-The first version is deterministic; the agent may later merge or rename
-templates (e.g. "PDP", "category", "checkout step 2") and set `page_type`. A
-customer-supplied `page_type` on the event (the pixel already accepts it) wins.
+Reading a rollup = join it with `page_keys` and group by `page_key`, so a
+template change applies to all history.
+
+### Which real URLs the crawler may open
+
+W1 picks a representative URL per template from visitors' real URLs.
+`scrubUrl` doesn't remove tokens inside the path (password-reset and magic
+links, order confirmations, account pages), and opening one could use up a
+token or show someone else's data. A URL is eligible only if:
+
+- at least 20 distinct visitors hit that exact URL;
+- it doesn't match the denylist (account, login, signin, reset, token,
+  verify, order, confirmation, thank-you, unsubscribe, invoice, and any
+  path segment that looks like a long random token);
+- it's fetched with GET only, no cookies, no form submission.
 
 ### How the agent uses it
 
@@ -404,6 +437,9 @@ Version decisions go through `ExperimentVersionResolver` in crobot, as usual.
 
 - **Our crawler must not pollute customer data.** Identify the agent's browser
   (UA/header) and drop it in the edge bot filter; never count its exposures.
+- **Crawling real visitor URLs.** Only URLs that pass the §5a eligibility
+  rule (enough distinct visitors, not on the token/account denylist, GET
+  only, no cookies).
 - **Privacy.** Don't crawl authenticated pages unless the customer provides a
   test account; blur/skip PII in screenshots; nothing personal goes to the
   agent store. Same rules as the collector (no IPs, scrubbed URLs).
@@ -448,3 +484,9 @@ day of whole-site traffic that can't be recovered.
 10. **Non-experiment page-view retention** (open): keep the 1-day TTL and run
     the transitions job hourly, or raise it to 3 days and run nightly (§5a).
     The hourly job is cheaper on storage; 3 days tolerates a failed run.
+11. **Rollups vs. PRD 002** (open): PRD 002 ruled out a sessions/journey table
+    and materialized views and deferred template extraction to crobot. §5a
+    proposes `mv_page_daily`, `page_transitions_daily` and a collector-side
+    `page_keys` mapping, because without them only ~1 day of whole-site paths
+    exists. Recommendation: accept; keep PRD 002's "learned, staff-verified
+    templates" idea.
