@@ -61,6 +61,12 @@ one. See `examples/staging-checkout.spec.json`. Staging's v2 project is
    Secrets come from `~/.config/testa-staging/secrets.env`. Production
    collectors are refused.
 
+   For bulk or historical loads (millions of events), add `--direct`. It
+   inserts straight into staging ClickHouse (gzipped, ~50k events/s) and skips
+   the collector, Redis and consumer entirely; the ClickHouse MVs (exposures,
+   daily rollups) still fill. Use the default path when the pipeline itself is
+   under test.
+
 3. **Compute and pull the results.** Run the printed
    `php artisan testa:seed-experiment refresh --experiment=<id>` on crobot
    staging the same way. It drops and re-sends the analytics subscription,

@@ -12,6 +12,8 @@
  *       events to the staging collector's /_ingest, waits for ClickHouse and
  *       verifies every aggregate, then prints the `refresh` command per
  *       experiment (run it on crobot staging like the upsert).
+ *       --direct inserts straight into staging ClickHouse instead (bulk or
+ *       historical loads the collector pipeline would take hours for).
  *
  * Secrets come from the environment or ~/.config/testa-staging/secrets.env
  * (INGEST_SHARED_SECRET, CLICKHOUSE_PASSWORD). ClickHouse is reached through
@@ -116,13 +118,14 @@ async function openTunnel(env: NodeJS.ProcessEnv): Promise<ChildProcess | null> 
   throw new Error(`fly proxy to ${CH_APP} did not come up on :${CH_PORT}`);
 }
 
-function runSeeder(specPath: string, env: NodeJS.ProcessEnv): Promise<number> {
-  const args = [join(import.meta.dir, 'run.ts'), specPath, '--ingest', COLLECTOR, '--yes'];
-  const child = spawn('bun', [...args, '--replace'], { env, stdio: 'inherit' });
+function runSeeder(specPath: string, env: NodeJS.ProcessEnv, direct: boolean): Promise<number> {
+  const target = direct ? [] : ['--ingest', COLLECTOR];
+  const args = [join(import.meta.dir, 'run.ts'), specPath, ...target, '--yes', '--replace'];
+  const child = spawn('bun', args, { env, stdio: 'inherit' });
   return new Promise((done) => child.on('exit', (code) => done(code ?? 1)));
 }
 
-async function load(specPath: string, resolvedPath: string): Promise<void> {
+async function load(specPath: string, resolvedPath: string, direct: boolean): Promise<void> {
   assertNotProduction(COLLECTOR);
   const spec = resolveSpec(readSpec(specPath), readFileSync(resolvedPath, 'utf8'));
   const file = join(mkdtempSync(join(tmpdir(), 'testa-seed-')), 'spec.resolved.json');
@@ -130,7 +133,9 @@ async function load(specPath: string, resolvedPath: string): Promise<void> {
   log(`resolved spec: ${file}`);
 
   const secrets = loadSecrets();
-  if (!secrets.INGEST_SHARED_SECRET) throw new Error(`INGEST_SHARED_SECRET missing (${SECRETS})`);
+  if (direct) log('direct: inserting into ClickHouse, bypassing the collector pipeline');
+  else if (!secrets.INGEST_SHARED_SECRET)
+    throw new Error(`INGEST_SHARED_SECRET missing (${SECRETS})`);
   const tunnel = await openTunnel(secrets);
   const env: NodeJS.ProcessEnv = {
     ...secrets,
@@ -139,7 +144,7 @@ async function load(specPath: string, resolvedPath: string): Promise<void> {
     CLICKHOUSE_DATABASE: secrets.CLICKHOUSE_DATABASE ?? 'testa',
   };
   try {
-    const code = await runSeeder(file, env);
+    const code = await runSeeder(file, env, direct);
     if (code !== 0) throw new Error(`seeding failed (exit ${code})`);
   } finally {
     tunnel?.kill();
@@ -163,7 +168,7 @@ async function main(): Promise<void> {
   const resolvedIdx = rest.indexOf('--resolved');
   const resolvedPath = resolvedIdx >= 0 ? rest[resolvedIdx + 1] : undefined;
   if (!resolvedPath) throw new Error('load needs --resolved <file with crobot output>');
-  await load(specPath, resolve(resolvedPath));
+  await load(specPath, resolve(resolvedPath), rest.includes('--direct'));
 }
 
 main().catch((err: unknown) => {

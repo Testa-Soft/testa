@@ -21,10 +21,15 @@ export const isLocal = (cfg: ChConfig): boolean =>
 
 async function post(cfg: ChConfig, query: string, body?: string): Promise<string> {
   const params = new URLSearchParams({ database: cfg.database, query });
+  // Inserts go gzipped: a remote (fly proxy) bulk load is bandwidth-bound.
   const res = await fetch(`${cfg.url}/?${params}`, {
     method: 'POST',
-    headers: { 'X-ClickHouse-User': cfg.user, 'X-ClickHouse-Key': cfg.password },
-    ...(body === undefined ? {} : { body }),
+    headers: {
+      'X-ClickHouse-User': cfg.user,
+      'X-ClickHouse-Key': cfg.password,
+      ...(body === undefined ? {} : { 'Content-Encoding': 'gzip' }),
+    },
+    ...(body === undefined ? {} : { body: Bun.gzipSync(body) }),
   });
   const text = await res.text();
   if (!res.ok) {
