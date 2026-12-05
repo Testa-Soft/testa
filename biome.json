@@ -16,7 +16,8 @@
       "**/coverage",
       "**/playwright-report",
       "**/test-results",
-      "**/*.gen.ts"
+      "**/*.gen.ts",
+      "apps/agent"
     ]
   },
   "formatter": {
