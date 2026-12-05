@@ -184,25 +184,37 @@ us **what's on them**.
 | Leads | Not available (no Testa installed) | Heuristic discovery, as today |
 | Clients | Drives everything | Snapshots one representative URL per important template |
 
-### The retention problem (must fix first)
+### Retention: 90 days of raw page views (decided 2026-12-06)
 
-Migration `024_events_ttl_pageview_13m.sql` deletes `page_view` rows with
-`in_experiment = 0` after **1 day** (confirmed on local ClickHouse; confirm
-on staging and prod before building). Only page views of visitors in an
-experiment are kept for 13 months, and those are skewed toward the pages
-where experiments run. So today ClickHouse holds about one day of the whole
-site, not months. The site model has to be built from rollups that are
-written before the rows expire.
+Today migration `024_events_ttl_pageview_13m.sql` deletes `page_view` rows
+with `in_experiment = 0` after **1 day** (confirmed on local ClickHouse;
+confirm on staging and prod). That limit was a cost choice (task 1.8,
+migration `011`) made when nothing used those rows. The agent now does, so:
 
-### Conflict with PRD 002 (decision 11)
+- **Non-experiment page views are kept 90 days** (new migration, `MODIFY TTL`
+  `INTERVAL 1 DAY` → `INTERVAL 90 DAY` for `page_view AND in_experiment = 0`).
+  Experiment page views stay at 13 months, everything else at 13 months.
+- **Only applies from the day it ships**; rows already deleted are gone. Ship
+  it first in phase PS.
+- **Within 90 days, work on raw events.** New funnels, segments and drop-off
+  can be defined after the fact and run over the last quarter, sampled where
+  the volume needs it (PRD 002's approach). W5 baselines use 8–12 weeks of
+  the same weekday.
+- **Beyond 90 days, rollups.** Only for long-term trends (13 months).
+- **Before shipping:** measure the cost on prod: yesterday's non-experiment
+  page-view count and compressed bytes per row from `system.parts`, × 90.
+  Estimate: 60–120 bytes per row, so about 2–4 GB per 10M page views a month.
+- **Privacy:** these rows link a pseudonymous visitor id to visited URLs.
+  The privacy policy and DPA must state 90-day retention before the
+  migration reaches prod.
 
-PRD 002 chose **no sessions/journey table and no materialized view**: journeys
-were to be an analysis-time query over a sample of raw events, and URL-template
-extraction was deferred to crobot. With a 1-day TTL on non-experiment page
-views, that design can only ever see about one day of whole-site paths. A
-site model with months of history needs rollups written before the rows
-expire. This section proposes them; it reverses part of PRD 002 and needs an
-explicit yes (decision 11). The template dictionary stays "learned, then
+### PRD 002 (decision 11)
+
+PRD 002 chose no sessions/journey table and no materialized view: journeys
+are analysis-time queries over a sample of raw events, with URL-template
+extraction deferred to crobot. With 90-day raw retention that still holds
+for everything inside 90 days. The only addition is two small rollups for
+history beyond 90 days (below). The template dictionary stays "learned, then
 verified by staff", as PRD 002 intended.
 
 ### Rollups (collector, new migrations)
@@ -217,15 +229,15 @@ verified by staff", as PRD 002 intended.
    (`url = entry_url`). Bots (`is_bot = 0`) and the agent's own crawler
    excluded. Slug paths (`/blog/how-to-x`) stay one row each here, so this
    table is high-cardinality for content-heavy sites.
-2. **`page_transitions_daily`** (batch job, needs session order): per
+2. **`page_transitions_daily`** (nightly batch job over raw events, needs session order): per
    project, day, `from_path` → `to_path` (normalized as above): sessions,
    plus exits (`to = ∅`). This is the real funnel graph.
    - It only processes **closed sessions** (last event more than 30 minutes
      old), is idempotent per `session_id`, and keeps a watermark, so reruns
      and overlapping windows never double-count.
-   - It must read rows before the TTL deletes them: either run it **hourly**,
-     or **raise the non-experiment TTL from 1 to 3 days** and run nightly
-     (decision 10).
+   - With 90-day raw retention there's no race: it runs nightly over
+     yesterday's closed sessions and can be rerun or backfilled for any day
+     in the last 90.
 3. **`page_keys`** (mapping, applied when rollups are read, not when written):
    `norm_path` pattern → template (`page_key`), label, optional `page_type`,
    first/last seen, `verified_by` / `verified_at`.
@@ -457,7 +469,7 @@ Version decisions go through `ExperimentVersionResolver` in crobot, as usual.
 |---|---|---|
 | **P0 Port** ([tasks A.0–A.8](../../tasks/README.md#phase-a--testa-agent-move-prd-008-p0)) | Move testa-agent into `apps/agent`; align to repo standards (strict TS, Biome, 400-line files); crobot points at the new deploy. **Gate:** the lead audit runs end-to-end on the marketing web (quiz → results → roadmap → paywall) against the new deploy, with the same webhook payloads crobot handles today | One repo; leads see no difference |
 | **P0.25 Mastra trial + crawler entry point** | 1–2 day Mastra trial (§3); pull the crawler out behind `crawl(url, options) → Snapshot` | Go/no-go on Mastra; one crawler for the audit and clients |
-| **PS Site rollups** (start now, independent of P0) | §5a: `mv_page_daily`, `page_keys` normalizer, `page_transitions_daily` job, decision 10; collector `/site/*` endpoints | Stops losing whole-site traffic history after 1 day; months of data ready when W1/W5 arrive |
+| **PS Site rollups** (start now, independent of P0) | §5a, in this order: (1) measure cost on prod, privacy policy/DPA updated, 90-day TTL migration; (2) `mv_page_daily`, `page_keys`, nightly `page_transitions_daily`; (3) collector `/site/*` endpoints | Stops losing whole-site traffic after 1 day; a quarter of raw data ready when W1/W5 arrive |
 | **P0.5 Storage** | Snapshot + experiment-record schema (§6a); screenshots off the Fly volume onto R2; lead audits write snapshots too | Every crawl from here on is kept |
 | **P1 Memory** | W2 capture + W4 readout + experiment history in the staff view | "What did we test and what happened" |
 | **P2 Data QA** | W3 (§5b) reusing collector health, `data_quality_results` + Filament list (§5c) | Staff catch broken tests within a day |
@@ -481,12 +493,11 @@ day of whole-site traffic that can't be recovered.
 7. ~~**Auto-drafting**~~ decided: only on an explicit click, never automatic (W8).
 8. **Model provider** (default, not discussed): keep testa-agent's multi-provider fallback router (Claude direct, Bedrock, Gemini) as-is; choose models per step. Upgrading the pinned models (e.g. `claude-sonnet-4-5`) is a separate eval-gated change.
 9. **Lead snapshot retention** (default, not discussed): 6 months, unless the lead becomes a client, in which case the snapshot is kept with the project.
-10. **Non-experiment page-view retention** (open): keep the 1-day TTL and run
-    the transitions job hourly, or raise it to 3 days and run nightly (§5a).
-    The hourly job is cheaper on storage; 3 days tolerates a failed run.
-11. **Rollups vs. PRD 002** (open): PRD 002 ruled out a sessions/journey table
-    and materialized views and deferred template extraction to crobot. §5a
-    proposes `mv_page_daily`, `page_transitions_daily` and a collector-side
-    `page_keys` mapping, because without them only ~1 day of whole-site paths
-    exists. Recommendation: accept; keep PRD 002's "learned, staff-verified
-    templates" idea.
+10. ~~**Non-experiment page-view retention**~~ decided: 90 days raw, 13-month
+    rollups, nightly transitions job (§5a). Needs a prod cost check and a
+    privacy policy/DPA update before it ships.
+11. **Rollups vs. PRD 002** (open, smaller now): with 90-day raw retention,
+    PRD 002's "query raw events" approach covers the last quarter. The only
+    departure left is two rollups (`mv_page_daily`, `page_transitions_daily`)
+    for history beyond 90 days, plus keeping `page_keys` in the collector
+    rather than crobot. Recommendation: accept.
