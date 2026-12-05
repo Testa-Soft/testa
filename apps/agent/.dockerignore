@@ -1,0 +1,11 @@
+node_modules
+dist
+storage
+.env
+secrets
+*.sa.json
+gen-lang-client-*.json
+*.log
+*.db
+logs
+.git

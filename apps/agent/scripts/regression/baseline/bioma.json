@@ -1,0 +1,8 @@
+[
+  "checkout /weight-loss-short/checkout",
+  "form /weight-loss-short/email",
+  "interstitial /weight-loss-short/summary",
+  "quiz /weight-loss-short/quiz",
+  "unknown /weight-loss-short",
+  "unknown /weight-loss-short/recommendation"
+]

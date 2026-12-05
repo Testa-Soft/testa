@@ -1,0 +1,350 @@
+{
+  "info": {
+    "name": "Testa Agent API",
+    "description": "Complete API collection for the testa-agent funnel crawler.\n\nSet the `baseUrl` variable (defaults to http://localhost:3000).\nSet `runId` after running a crawl to use the sections/screenshots endpoints.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000",
+      "type": "string"
+    },
+    {
+      "key": "runId",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            },
+            "description": "Returns server status, timestamp, and uptime."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Workflows",
+      "item": [
+        {
+          "name": "List Workflows",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/workflows",
+              "host": ["{{baseUrl}}"],
+              "path": ["workflows"]
+            },
+            "description": "Lists all registered workflows with their steps and execution layers."
+          }
+        },
+        {
+          "name": "Run Funnel Crawl (sync)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    var json = pm.response.json();",
+                  "    if (json.runId) {",
+                  "        pm.collectionVariables.set('runId', json.runId);",
+                  "        console.log('Set runId = ' + json.runId);",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"startUrl\": \"https://example.com\",\n  \"name\": \"Example Site\",\n  \"maxDepth\": 20,\n  \"maxPages\": 50,\n  \"waitAfterClick\": 1000,\n  \"viewportWidth\": 1440,\n  \"viewportHeight\": 1080\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/workflows/funnel-crawl/run",
+              "host": ["{{baseUrl}}"],
+              "path": ["workflows", "funnel-crawl", "run"]
+            },
+            "description": "Runs a funnel crawl synchronously. Blocks until complete and returns full results.\n\nThe `name` field generates a human-readable runId (e.g. \"example-site\"). Collisions auto-suffix: \"example-site-2\", etc.\n\nThe `runId` is auto-saved to collection variables for use in subsequent requests."
+          }
+        },
+        {
+          "name": "Run Funnel Crawl (async + webhook)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    var json = pm.response.json();",
+                  "    if (json.runId) {",
+                  "        pm.collectionVariables.set('runId', json.runId);",
+                  "        console.log('Set runId = ' + json.runId);",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"startUrl\": \"https://example.com\",\n  \"name\": \"Example Site\",\n  \"maxDepth\": 20,\n  \"maxPages\": 50,\n  \"webhookUrl\": \"https://your-service.com/api/crawler-webhook\",\n  \"webhookSecret\": \"your-secret-here\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/workflows/funnel-crawl/run",
+              "host": ["{{baseUrl}}"],
+              "path": ["workflows", "funnel-crawl", "run"]
+            },
+            "description": "Runs a funnel crawl asynchronously. Returns `{ runId, status: \"accepted\" }` immediately.\n\nWhen the crawl finishes, a webhook is POSTed to `webhookUrl` with:\n```json\n{\n  \"runId\": \"...\",\n  \"startUrl\": \"...\",\n  \"screenshots\": [\n    { \"screenshot_url\": \"http://host/screenshots/.../full.jpg\", \"page_url\": \"...\" }\n  ],\n  \"count\": 5,\n  \"timestamp\": \"2026-04-15T...\"\n}\n```\n\nWith optional `X-Webhook-Secret` header if `webhookSecret` was provided.\n\nMatches the old testa-funnel-crawler Apify actor webhook contract."
+          }
+        },
+        {
+          "name": "Run Echo (test workflow)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"hello world\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/workflows/echo/run",
+              "host": ["{{baseUrl}}"],
+              "path": ["workflows", "echo", "run"]
+            },
+            "description": "Runs the demo echo workflow. Good for verifying the server is working."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sections (Semantic Search)",
+      "item": [
+        {
+          "name": "List All Sections",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/workflows/funnel-crawl/runs/{{runId}}/sections",
+              "host": ["{{baseUrl}}"],
+              "path": ["workflows", "funnel-crawl", "runs", "{{runId}}", "sections"]
+            },
+            "description": "Lists all classified sections for a crawl run.\n\nReturns: `{ success, data: SectionIndexEntry[], meta: { total, pageCount, runId, manifestUrl } }`"
+          }
+        },
+        {
+          "name": "Lookup Section by Slug",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/workflows/funnel-crawl/runs/{{runId}}/sections?slug=landing/hero__main-heading",
+              "host": ["{{baseUrl}}"],
+              "path": ["workflows", "funnel-crawl", "runs", "{{runId}}", "sections"],
+              "query": [
+                {
+                  "key": "slug",
+                  "value": "landing/hero__main-heading",
+                  "description": "Semantic slug in format: {pageRole}/{sectionRole}__{hook}"
+                }
+              ]
+            },
+            "description": "Looks up a single section by its semantic slug.\n\nSlug format: `{pageRole}/{sectionRole}__{hook}[-N]`\n\nReturns: `{ success, data: { semanticSlug, screenshotUrl, entry } }`"
+          }
+        },
+        {
+          "name": "Semantic Search Sections",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"hero section with main call to action\",\n  \"topK\": 3\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/workflows/funnel-crawl/runs/{{runId}}/sections/search",
+              "host": ["{{baseUrl}}"],
+              "path": ["workflows", "funnel-crawl", "runs", "{{runId}}", "sections", "search"]
+            },
+            "description": "Semantic search across all sections in a crawl run.\n\nUses Claude Haiku for ranking with automatic lexical fallback.\n\nRequest body:\n- `query` (string, 1-500 chars) — natural language description\n- `topK` (number, 1-10, default 3) — max results\n\nReturns: `{ success, data: { query, strategy: \"haiku\"|\"lexical\", matches: [{ rank, score, reasoning?, semanticSlug, screenshotUrl, entry }] } }`"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Screenshots",
+      "item": [
+        {
+          "name": "Get Manifest",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/screenshots/{{runId}}/manifest.json",
+              "host": ["{{baseUrl}}"],
+              "path": ["screenshots", "{{runId}}", "manifest.json"]
+            },
+            "description": "Returns the full crawl manifest JSON for a run.\n\nContains all pages, sections, semantic slugs, classification stats, and screenshot paths."
+          }
+        },
+        {
+          "name": "Get Full Page Screenshot",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/screenshots/{{runId}}/pages/001-example-page/full.jpg",
+              "host": ["{{baseUrl}}"],
+              "path": ["screenshots", "{{runId}}", "pages", "001-example-page", "full.jpg"]
+            },
+            "description": "Returns a full-page screenshot JPEG.\n\nPath format: `/screenshots/{runId}/pages/{seq}-{pageSlug}/full.jpg`\n\nGet actual paths from the manifest."
+          }
+        },
+        {
+          "name": "Get Section Screenshot",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/screenshots/{{runId}}/pages/001-example-page/sections/001-hero.jpg",
+              "host": ["{{baseUrl}}"],
+              "path": ["screenshots", "{{runId}}", "pages", "001-example-page", "sections", "001-hero.jpg"]
+            },
+            "description": "Returns a per-section screenshot JPEG.\n\nPath format: `/screenshots/{runId}/pages/{seq}-{pageSlug}/sections/{seq}-{sectionSlug}.jpg`\n\nGet actual paths from the manifest."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Webhooks (Inbound)",
+      "item": [
+        {
+          "name": "GitHub Webhook",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-GitHub-Event",
+                "value": "issues"
+              },
+              {
+                "key": "X-Hub-Signature-256",
+                "value": "sha256=...",
+                "description": "HMAC-SHA256 signature"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"opened\",\n  \"issue\": {\n    \"number\": 1,\n    \"title\": \"Test issue\",\n    \"body\": \"Test body\"\n  },\n  \"repository\": {\n    \"clone_url\": \"https://github.com/user/repo.git\"\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/github",
+              "host": ["{{baseUrl}}"],
+              "path": ["webhooks", "github"]
+            },
+            "description": "Receives GitHub webhooks. Verifies HMAC-SHA256 signature and routes matching events to workflows."
+          }
+        },
+        {
+          "name": "Slack Webhook",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Slack-Signature",
+                "value": "v0=...",
+                "description": "Slack signature"
+              },
+              {
+                "key": "X-Slack-Request-Timestamp",
+                "value": "1234567890"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"event_callback\",\n  \"event\": {\n    \"type\": \"message\",\n    \"text\": \"hello\"\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/slack",
+              "host": ["{{baseUrl}}"],
+              "path": ["webhooks", "slack"]
+            },
+            "description": "Receives Slack webhooks. Verifies Slack signature and routes matching events to workflows."
+          }
+        },
+        {
+          "name": "Generic Webhook",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"custom_event\",\n  \"data\": {\n    \"key\": \"value\"\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/generic",
+              "host": ["{{baseUrl}}"],
+              "path": ["webhooks", "generic"]
+            },
+            "description": "Receives generic JSON webhooks. Routes matching payloads to workflows based on configured triggers."
+          }
+        }
+      ]
+    }
+  ]
+}
