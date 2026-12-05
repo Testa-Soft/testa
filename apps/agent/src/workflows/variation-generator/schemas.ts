@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from 'zod';
 
 // ─── Input: reference to a funnel-crawl screenshot ───
 
@@ -30,12 +30,10 @@ export const VariationGeneratorInputSchema = z
     apiKey: z.string().optional(),
   })
   .refine((v) => v.image !== undefined || v.screenshotRef !== undefined, {
-    message: "Either `image` or `screenshotRef` must be provided",
+    message: 'Either `image` or `screenshotRef` must be provided',
   });
 
-export type VariationGeneratorInput = z.infer<
-  typeof VariationGeneratorInputSchema
->;
+export type VariationGeneratorInput = z.infer<typeof VariationGeneratorInputSchema>;
 
 // ─── Generate step output (internal) ───
 

@@ -18,31 +18,28 @@
  * large crawls. The scouts already saturate the budget during the crawl
  * itself — classification is a second, smaller wave.
  */
-import type Anthropic from "@anthropic-ai/sdk";
-import { createAnthropicClient } from "../../../ai/anthropic-provider.js";
-import { z } from "zod";
-import type { WorkflowStep } from "../../../core/types.js";
-import { StepError } from "../../../core/errors.js";
+import type Anthropic from '@anthropic-ai/sdk';
+import { z } from 'zod';
+import { createAnthropicClient } from '../../../ai/anthropic-provider.js';
+import { MODELS } from '../../../config.js';
+import { StepError } from '../../../core/errors.js';
+import type { WorkflowStep } from '../../../core/types.js';
 import {
-  ClassifyStepOutputSchema,
-  CrawlStepOutputSchema,
+  type ApplyClassificationResult,
+  applyClassification,
+} from '../classification/apply-classification.js';
+import { classifyPage, isClassifyFallback } from '../classification/classify-page.js';
+import { SemanticSlugAllocator } from '../classification/semantic-slug.js';
+import { pLimit } from '../crawler/async-utils.js';
+import {
   type ClassifyStepOutput,
+  ClassifyStepOutputSchema,
   type CrawlStepOutput,
+  CrawlStepOutputSchema,
   type PageRecord,
   type RawPageRecord,
   type SectionIndexEntry,
-} from "../schemas.js";
-import { SemanticSlugAllocator } from "../classification/semantic-slug.js";
-import {
-  applyClassification,
-  type ApplyClassificationResult,
-} from "../classification/apply-classification.js";
-import {
-  classifyPage,
-  isClassifyFallback,
-} from "../classification/classify-page.js";
-import { pLimit } from "../crawler/async-utils.js";
-import { MODELS } from "../../../config.js";
+} from '../schemas.js';
 
 const DEFAULT_HAIKU_MODEL = MODELS.claudeHaiku;
 const CLASSIFY_CONCURRENCY = 3;
@@ -76,31 +73,25 @@ export function createClassifySectionsStep(
   const client =
     options.client ??
     createAnthropicClient({
-      provider: "direct",
+      provider: 'direct',
       ...(options.apiKey !== undefined ? { apiKey: options.apiKey } : {}),
     });
-  const model =
-    options.model ??
-    process.env["FUNNEL_CRAWL_MODEL"] ??
-    DEFAULT_HAIKU_MODEL;
+  const model = options.model ?? process.env['FUNNEL_CRAWL_MODEL'] ?? DEFAULT_HAIKU_MODEL;
   const concurrency = Math.max(1, options.concurrency ?? CLASSIFY_CONCURRENCY);
 
   return {
-    id: "classify-sections",
-    name: "Classify Sections",
+    id: 'classify-sections',
+    name: 'Classify Sections',
     description:
-      "Assigns semantic slugs (pageRole/sectionRole__hook) to every captured section via Haiku classification",
-    dependencies: ["dedupe-screenshots"],
+      'Assigns semantic slugs (pageRole/sectionRole__hook) to every captured section via Haiku classification',
+    dependencies: ['dedupe-screenshots'],
     inputSchema: z.record(z.string(), z.unknown()),
     outputSchema: ClassifyStepOutputSchema,
 
     async execute(_input, context) {
-      const crawl = context.getStepOutput<CrawlStepOutput>("dedupe-screenshots");
+      const crawl = context.getStepOutput<CrawlStepOutput>('dedupe-screenshots');
       if (!crawl) {
-        throw new StepError(
-          "classify-sections",
-          "dedupe-screenshots step produced no output",
-        );
+        throw new StepError('classify-sections', 'dedupe-screenshots step produced no output');
       }
 
       // Defensive re-validation against the raw crawl schema — the
@@ -110,7 +101,7 @@ export function createClassifySectionsStep(
       const parsed = CrawlStepOutputSchema.safeParse(crawl);
       if (!parsed.success) {
         throw new StepError(
-          "classify-sections",
+          'classify-sections',
           `crawl-funnel output did not match schema: ${parsed.error.message}`,
         );
       }
@@ -140,17 +131,13 @@ export function createClassifySectionsStep(
 
       for (const { rawPage, llmResult } of classifyResults) {
         const llmPage = isClassifyFallback(llmResult) ? null : llmResult;
-        const result: ApplyClassificationResult = applyClassification(
-          rawPage,
-          llmPage,
-          allocator,
-        );
+        const result: ApplyClassificationResult = applyClassification(rawPage, llmPage, allocator);
         pages.push(result.page);
         for (const entry of result.indexEntries) {
           sectionIndex[entry.semanticSlug] = { ...entry, runId: raw.runId };
         }
-        if (result.page.classifiedBy === "haiku") haikuOk++;
-        else if (result.page.classifiedBy === "haiku-partial") haikuPartial++;
+        if (result.page.classifiedBy === 'haiku') haikuOk++;
+        else if (result.page.classifiedBy === 'haiku-partial') haikuPartial++;
         else fallback++;
       }
 
@@ -179,8 +166,5 @@ export function createClassifySectionsStep(
 // Re-export the raw helpers so existing consumers that import them
 // from this file keep working. New code should import directly from
 // `../classification/*`.
-export {
-  applyClassification,
-  SemanticSlugAllocator,
-};
+export { applyClassification, SemanticSlugAllocator };
 export type { RawPageRecord, PageRecord, SectionIndexEntry };

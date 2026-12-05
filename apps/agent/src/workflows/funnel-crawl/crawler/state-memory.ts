@@ -24,7 +24,7 @@ export interface StateSignals {
   readonly formFields: readonly string[];
 }
 
-const norm = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
+const norm = (s: string): string => s.replace(/\s+/g, ' ').trim().toLowerCase();
 
 /**
  * Deterministic, modal-aware state identity. "home" and "home + email-modal"
@@ -34,10 +34,10 @@ const norm = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
 export function computeStateKey(sig: StateSignals): string {
   const labels = [...new Set(sig.labels.map(norm).filter(Boolean))].sort();
   const fields = [...sig.formFields].map(norm).sort();
-  return JSON.stringify([sig.url.split("#")[0], labels, norm(sig.overlay), fields]);
+  return JSON.stringify([sig.url.split('#')[0], labels, norm(sig.overlay), fields]);
 }
 
-export type StateTransition = "advanced" | "noop" | "looped";
+export type StateTransition = 'advanced' | 'noop' | 'looped';
 
 /**
  * Fixed-size ring of recent `stateKey`s. Bounded memory: only the last
@@ -64,8 +64,8 @@ export class RecentStates {
    * Does NOT push — the caller pushes when it accepts the new state.
    */
   classify(afterKey: string): StateTransition {
-    if (afterKey === this.last()) return "noop";
-    if (this.ring.includes(afterKey)) return "looped";
-    return "advanced";
+    if (afterKey === this.last()) return 'noop';
+    if (this.ring.includes(afterKey)) return 'looped';
+    return 'advanced';
   }
 }

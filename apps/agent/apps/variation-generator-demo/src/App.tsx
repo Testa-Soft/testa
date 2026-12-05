@@ -1,16 +1,17 @@
-import React, { useState, useRef, useEffect } from "react";
 import {
-  Upload,
+  AlertCircle,
+  CheckCircle2,
+  Download,
   Image as ImageIcon,
-  Send,
   Loader2,
   RefreshCw,
-  CheckCircle2,
-  AlertCircle,
+  Send,
   Settings,
-  Download,
-} from "lucide-react";
-import { motion, AnimatePresence } from "motion/react";
+  Upload,
+} from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import type React from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 // ── Image compression utility ──
 
@@ -22,7 +23,7 @@ const compressImage = (file: File, maxDimension = 1024): Promise<string> => {
       const img = new Image();
       img.src = event.target?.result as string;
       img.onload = () => {
-        const canvas = document.createElement("canvas");
+        const canvas = document.createElement('canvas');
         let width = img.width;
         let height = img.height;
 
@@ -40,11 +41,11 @@ const compressImage = (file: File, maxDimension = 1024): Promise<string> => {
 
         canvas.width = width;
         canvas.height = height;
-        const ctx = canvas.getContext("2d");
+        const ctx = canvas.getContext('2d');
         ctx?.drawImage(img, 0, 0, width, height);
 
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
-        resolve(dataUrl.split(",")[1]!);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+        resolve(dataUrl.split(',')[1]!);
       };
       img.onerror = reject;
     };
@@ -63,25 +64,22 @@ interface VariationResult {
 interface WorkflowResponse {
   readonly runId: string;
   readonly status: string;
-  readonly results: Record<
-    string,
-    { readonly status: string; readonly output: unknown }
-  >;
+  readonly results: Record<string, { readonly status: string; readonly output: unknown }>;
 }
 
 export default function App() {
   const [image, setImage] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [hypotheses, setHypotheses] = useState<string[]>([""]);
+  const [hypotheses, setHypotheses] = useState<string[]>(['']);
   const [isGenerating, setIsGenerating] = useState(false);
   const [results, setResults] = useState<VariationResult[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [apiKey, setApiKey] = useState("");
+  const [apiKey, setApiKey] = useState('');
   const [showSettings, setShowSettings] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const savedKey = localStorage.getItem("gemini_api_key");
+    const savedKey = localStorage.getItem('gemini_api_key');
     if (savedKey) setApiKey(savedKey);
   }, []);
 
@@ -99,7 +97,7 @@ export default function App() {
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     const file = e.dataTransfer.files?.[0];
-    if (file && file.type.startsWith("image/")) {
+    if (file && file.type.startsWith('image/')) {
       setImage(file);
       const url = URL.createObjectURL(file);
       setPreviewUrl(url);
@@ -110,7 +108,7 @@ export default function App() {
 
   const addHypothesis = () => {
     if (hypotheses.length < 9) {
-      setHypotheses([...hypotheses, ""]);
+      setHypotheses([...hypotheses, '']);
     }
   };
 
@@ -127,7 +125,7 @@ export default function App() {
   };
 
   const saveApiKey = () => {
-    localStorage.setItem("gemini_api_key", apiKey);
+    localStorage.setItem('gemini_api_key', apiKey);
     setShowSettings(false);
   };
 
@@ -147,28 +145,27 @@ export default function App() {
         hypotheses: validHypotheses,
       };
       if (apiKey) {
-        body["apiKey"] = apiKey;
+        body['apiKey'] = apiKey;
       }
 
-      const response = await fetch("/workflows/variation-generator/run", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+      const response = await fetch('/workflows/variation-generator/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
 
       if (!response.ok) {
         const errData = await response.json().catch(() => null);
         throw new Error(
-          (errData as { error?: string })?.error ??
-            `Server error: ${response.status}`,
+          (errData as { error?: string })?.error ?? `Server error: ${response.status}`,
         );
       }
 
       const data = (await response.json()) as WorkflowResponse;
-      const writeResults = data.results["write-results"];
+      const writeResults = data.results['write-results'];
 
-      if (!writeResults || writeResults.status !== "completed") {
-        throw new Error("Workflow did not complete successfully");
+      if (!writeResults || writeResults.status !== 'completed') {
+        throw new Error('Workflow did not complete successfully');
       }
 
       const output = writeResults.output as {
@@ -176,18 +173,16 @@ export default function App() {
       };
 
       if (!output.variations || output.variations.length === 0) {
-        throw new Error("No variations were generated. Please try again.");
+        throw new Error('No variations were generated. Please try again.');
       }
 
       setResults(output.variations);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("API key not valid") || msg.includes("INVALID_ARGUMENT")) {
-        setError("Invalid API Key: The Gemini API rejected the key.");
-      } else if (msg.includes("503") || msg.includes("UNAVAILABLE")) {
-        setError(
-          "Gemini is currently experiencing high demand. Some variations may have failed.",
-        );
+      if (msg.includes('API key not valid') || msg.includes('INVALID_ARGUMENT')) {
+        setError('Invalid API Key: The Gemini API rejected the key.');
+      } else if (msg.includes('503') || msg.includes('UNAVAILABLE')) {
+        setError('Gemini is currently experiencing high demand. Some variations may have failed.');
       } else {
         setError(msg);
       }
@@ -205,9 +200,7 @@ export default function App() {
             <div className="w-8 h-8 bg-orange-600 rounded-lg flex items-center justify-center">
               <RefreshCw className="w-5 h-5 text-white" />
             </div>
-            <h1 className="text-xl font-semibold tracking-tight">
-              A/B Variation Gen
-            </h1>
+            <h1 className="text-xl font-semibold tracking-tight">A/B Variation Gen</h1>
           </div>
           <button
             onClick={() => setShowSettings(!showSettings)}
@@ -231,7 +224,7 @@ export default function App() {
                 onDrop={handleDrop}
                 onClick={() => fileInputRef.current?.click()}
                 className={`relative aspect-video rounded-2xl border-2 border-dashed transition-all cursor-pointer group
-                  ${previewUrl ? "border-orange-500/50 bg-orange-500/5" : "border-white/10 hover:border-white/20 bg-white/[0.02]"}`}
+                  ${previewUrl ? 'border-orange-500/50 bg-orange-500/5' : 'border-white/10 hover:border-white/20 bg-white/[0.02]'}`}
               >
                 {previewUrl ? (
                   <img
@@ -245,9 +238,7 @@ export default function App() {
                     <div className="w-12 h-12 rounded-full bg-white/5 flex items-center justify-center group-hover:scale-110 transition-transform">
                       <Upload className="w-6 h-6 text-white/40" />
                     </div>
-                    <p className="text-white/40 text-sm">
-                      Drop screenshot or click to upload
-                    </p>
+                    <p className="text-white/40 text-sm">Drop screenshot or click to upload</p>
                   </div>
                 )}
                 <input
@@ -302,25 +293,18 @@ export default function App() {
 
             <button
               onClick={generateVariation}
-              disabled={
-                !image ||
-                hypotheses.every((h) => !h.trim()) ||
-                isGenerating
-              }
+              disabled={!image || hypotheses.every((h) => !h.trim()) || isGenerating}
               className={`w-full h-14 rounded-2xl font-semibold flex items-center justify-center gap-3 transition-all
                 ${
-                  !image ||
-                  hypotheses.every((h) => !h.trim()) ||
-                  isGenerating
-                    ? "bg-white/5 text-white/20 cursor-not-allowed"
-                    : "bg-orange-600 hover:bg-orange-500 text-white shadow-lg shadow-orange-600/20"
+                  !image || hypotheses.every((h) => !h.trim()) || isGenerating
+                    ? 'bg-white/5 text-white/20 cursor-not-allowed'
+                    : 'bg-orange-600 hover:bg-orange-500 text-white shadow-lg shadow-orange-600/20'
                 }`}
             >
               {isGenerating ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin" />
-                  Generating {hypotheses.filter((h) => h.trim()).length}{" "}
-                  Variations...
+                  Generating {hypotheses.filter((h) => h.trim()).length} Variations...
                 </>
               ) : (
                 <>
@@ -340,7 +324,7 @@ export default function App() {
                   <AlertCircle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
                   <p className="text-sm text-red-200">{error}</p>
                 </div>
-                {error.includes("API key not valid") && (
+                {error.includes('API key not valid') && (
                   <button
                     onClick={() => setShowSettings(true)}
                     className="text-xs font-medium text-red-400 hover:text-red-300 underline underline-offset-4 text-left ml-8"
@@ -374,9 +358,7 @@ export default function App() {
                         referrerPolicy="no-referrer"
                       />
                       <div className="absolute inset-x-0 bottom-0 bg-black/80 backdrop-blur-sm p-3 translate-y-full group-hover:translate-y-0 transition-transform">
-                        <p className="text-[10px] text-white/60 line-clamp-2">
-                          {res.hypothesis}
-                        </p>
+                        <p className="text-[10px] text-white/60 line-clamp-2">{res.hypothesis}</p>
                       </div>
                       <a
                         href={res.url}
@@ -399,9 +381,7 @@ export default function App() {
                     ) : (
                       <>
                         <ImageIcon className="w-16 h-16" />
-                        <p className="text-sm">
-                          Generated variations will appear here in a grid
-                        </p>
+                        <p className="text-sm">Generated variations will appear here in a grid</p>
                       </>
                     )}
                   </div>
@@ -439,9 +419,7 @@ export default function App() {
               <h3 className="text-xl font-semibold mb-6">Settings</h3>
               <div className="space-y-4">
                 <div className="space-y-2">
-                  <label className="text-sm text-white/40">
-                    Gemini API Key
-                  </label>
+                  <label className="text-sm text-white/40">Gemini API Key</label>
                   <input
                     type="password"
                     value={apiKey}
@@ -450,8 +428,7 @@ export default function App() {
                     className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-orange-500/50"
                   />
                   <p className="text-[10px] text-white/20">
-                    If not provided, the server&apos;s GEMINI_API_KEY env var
-                    will be used.
+                    If not provided, the server&apos;s GEMINI_API_KEY env var will be used.
                   </p>
                 </div>
                 <button

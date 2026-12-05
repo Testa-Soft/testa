@@ -1,16 +1,41 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Globe, Zap, Target, BarChart3, Loader2, AlertCircle, ThumbsUp, ThumbsDown, RefreshCw, Share2, Copy, GitBranch, ArrowRight, ArrowLeft, ChevronDown, Trophy, Search, Sparkles, CheckCircle, RotateCcw, Upload, Image as ImageIcon, X } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import { type ClassValue, clsx } from 'clsx';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  BarChart3,
+  CheckCircle,
+  ChevronDown,
+  Copy,
+  GitBranch,
+  Globe,
+  Image as ImageIcon,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Share2,
+  Sparkles,
+  Target,
+  ThumbsDown,
+  ThumbsUp,
+  Trophy,
+  Upload,
+  X,
+  Zap,
+} from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import type React from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import {
+  Legend,
+  PolarAngleAxis,
+  PolarGrid,
   Radar,
   RadarChart,
-  PolarGrid,
-  PolarAngleAxis,
   ResponsiveContainer,
-  Legend
 } from 'recharts';
-import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
 // Utility for tailwind classes
@@ -18,7 +43,10 @@ function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-function Badge({ children, variant = 'neutral' }: { children: React.ReactNode, variant?: 'success' | 'warning' | 'neutral' | 'indigo' }) {
+function Badge({
+  children,
+  variant = 'neutral',
+}: { children: React.ReactNode; variant?: 'success' | 'warning' | 'neutral' | 'indigo' }) {
   const variants = {
     success: 'bg-emerald-50 text-emerald-700 border-emerald-100',
     warning: 'bg-amber-50 text-amber-700 border-amber-100',
@@ -26,7 +54,12 @@ function Badge({ children, variant = 'neutral' }: { children: React.ReactNode, v
     indigo: 'bg-indigo-50 text-indigo-700 border-indigo-100',
   };
   return (
-    <span className={cn("px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-[0.15em] border", variants[variant])}>
+    <span
+      className={cn(
+        'px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-[0.15em] border',
+        variants[variant],
+      )}
+    >
       {children}
     </span>
   );
@@ -206,10 +239,10 @@ export default function App() {
   const [inputMode, setInputMode] = useState<InputMode>('crawl');
 
   // Crawl mode state
-  const [crawlUrl, setCrawlUrl] = useState<string>("");
-  const [objective, setObjective] = useState<string>("");
-  const [trafficVolume, setTrafficVolume] = useState<string>("");
-  const [monthlyTransactions, setMonthlyTransactions] = useState<string>("");
+  const [crawlUrl, setCrawlUrl] = useState<string>('');
+  const [objective, setObjective] = useState<string>('');
+  const [trafficVolume, setTrafficVolume] = useState<string>('');
+  const [monthlyTransactions, setMonthlyTransactions] = useState<string>('');
   const [auditId, setAuditId] = useState<string | null>(null);
 
   // Upload mode state
@@ -233,7 +266,9 @@ export default function App() {
   const [isSharedView, setIsSharedView] = useState(false);
   const [activeNodeId, setActiveNodeId] = useState<string | null>(null);
   const [nodeHistory, setNodeHistory] = useState<string[]>([]);
-  const [selectedOutcomes, setSelectedOutcomes] = useState<Record<string, 'win' | 'loss' | 'inconclusive' | null>>({});
+  const [selectedOutcomes, setSelectedOutcomes] = useState<
+    Record<string, 'win' | 'loss' | 'inconclusive' | null>
+  >({});
   const [outcomeInterpretations, setOutcomeInterpretations] = useState<Record<string, string>>({});
   const [isAnalyzingOutcome, setIsAnalyzingOutcome] = useState<Record<string, boolean>>({});
 
@@ -245,8 +280,8 @@ export default function App() {
     if (roadmapId) {
       setIsSharedView(true);
       fetch(`/api/roadmaps/${roadmapId}`)
-        .then(res => res.json())
-        .then(data => {
+        .then((res) => res.json())
+        .then((data) => {
           if (data.error) {
             setError(data.error);
           } else {
@@ -258,16 +293,16 @@ export default function App() {
             setShareUrl(window.location.href);
           }
         })
-        .catch(err => {
-          console.error("Failed to load roadmap:", err);
-          setError("Failed to load the shared roadmap.");
+        .catch((err) => {
+          console.error('Failed to load roadmap:', err);
+          setError('Failed to load the shared roadmap.');
         });
     } else if (analysisId) {
       setIsSharedView(true);
       setIsAnalyzing(true);
       fetch(`/api/analyses/${analysisId}`)
-        .then(res => res.json())
-        .then(data => {
+        .then((res) => res.json())
+        .then((data) => {
           if (data.error) {
             setError(data.error);
           } else {
@@ -276,9 +311,9 @@ export default function App() {
             setShareUrl(window.location.href);
           }
         })
-        .catch(err => {
-          console.error("Failed to load analysis:", err);
-          setError("Failed to load the shared analysis.");
+        .catch((err) => {
+          console.error('Failed to load analysis:', err);
+          setError('Failed to load the shared analysis.');
         })
         .finally(() => {
           setIsAnalyzing(false);
@@ -296,24 +331,24 @@ export default function App() {
     const currentVote = feedback[idx] || 0;
     const newVote = currentVote === vote ? 0 : vote;
 
-    setFeedback(prev => ({ ...prev, [idx]: newVote }));
+    setFeedback((prev) => ({ ...prev, [idx]: newVote }));
 
     try {
       await fetch('/api/feedback', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Accept': 'application/json',
+          Accept: 'application/json',
           'X-API-Key': 'cro-secret-123',
         },
         body: JSON.stringify({
           testName: test.name,
           hypothesis: test.hypothesis,
-          vote: newVote
+          vote: newVote,
         }),
       });
     } catch (err) {
-      console.error("Failed to send feedback:", err);
+      console.error('Failed to send feedback:', err);
     }
   };
 
@@ -326,7 +361,7 @@ export default function App() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Accept': 'application/json',
+          Accept: 'application/json',
           'X-API-Key': 'cro-secret-123',
         },
         body: JSON.stringify({ images, originalIdea }),
@@ -350,11 +385,11 @@ export default function App() {
         const newTestIdeas = [...result.testIdeas];
         newTestIdeas[idx] = newIdea;
         setResult({ ...result, testIdeas: newTestIdeas });
-        setFeedback(prev => ({ ...prev, [idx]: 0 }));
+        setFeedback((prev) => ({ ...prev, [idx]: 0 }));
       }
     } catch (err: unknown) {
-      console.error("Iteration failed:", err);
-      setError(err instanceof Error ? err.message : "Failed to iterate on the idea.");
+      console.error('Iteration failed:', err);
+      setError(err instanceof Error ? err.message : 'Failed to iterate on the idea.');
     } finally {
       setIteratingIdx(null);
     }
@@ -379,8 +414,8 @@ export default function App() {
         navigator.clipboard.writeText(url);
       }
     } catch (err) {
-      console.error("Failed to save roadmap:", err);
-      setError("Failed to generate shareable link.");
+      console.error('Failed to save roadmap:', err);
+      setError('Failed to generate shareable link.');
     } finally {
       setIsSavingRoadmap(false);
     }
@@ -389,7 +424,7 @@ export default function App() {
   const copyToClipboard = () => {
     if (shareUrl) {
       navigator.clipboard.writeText(shareUrl);
-      alert("Link copied to clipboard!");
+      alert('Link copied to clipboard!');
     }
   };
 
@@ -465,7 +500,8 @@ export default function App() {
                 if (mappedStep && (task.status === 'running' || task.status === 'complete')) {
                   // Steps advance: crawling → analyzing → synthesizing
                   if (mappedStep === 'synthesizing') latestStep = 'synthesizing';
-                  else if (mappedStep === 'analyzing' && latestStep !== 'synthesizing') latestStep = 'analyzing';
+                  else if (mappedStep === 'analyzing' && latestStep !== 'synthesizing')
+                    latestStep = 'analyzing';
                 }
               }
               setCrawlStep(latestStep);
@@ -487,8 +523,10 @@ export default function App() {
         setShareUrl(analysisResult.shareUrl);
       }
     } catch (err: unknown) {
-      console.error("Crawl & analyze failed:", err);
-      setError(err instanceof Error ? err.message : "Failed to analyze the website. Please try again.");
+      console.error('Crawl & analyze failed:', err);
+      setError(
+        err instanceof Error ? err.message : 'Failed to analyze the website. Please try again.',
+      );
     } finally {
       setCrawlStep('idle');
       setIsAnalyzing(false);
@@ -508,7 +546,7 @@ export default function App() {
 
     try {
       setCrawlStep('analyzing');
-      const rawImages = uploadImages.map(b64 => b64.replace(/^data:image\/\w+;base64,/, ''));
+      const rawImages = uploadImages.map((b64) => b64.replace(/^data:image\/\w+;base64,/, ''));
 
       const response = await fetch('/api/cro/analyze-batch', {
         method: 'POST',
@@ -535,11 +573,14 @@ export default function App() {
       const observations = analyzeData.observations;
 
       setCrawlStep('synthesizing');
-      const businessContext = [
-        objective && `Objective: ${objective}`,
-        trafficVolume && `Monthly traffic: ${trafficVolume}`,
-        monthlyTransactions && `Monthly transactions: ${monthlyTransactions}`,
-      ].filter(Boolean).join('. ') || 'General website optimization';
+      const businessContext =
+        [
+          objective && `Objective: ${objective}`,
+          trafficVolume && `Monthly traffic: ${trafficVolume}`,
+          monthlyTransactions && `Monthly transactions: ${monthlyTransactions}`,
+        ]
+          .filter(Boolean)
+          .join('. ') || 'General website optimization';
 
       const synthesizeRes = await fetch('/api/cro/synthesize', {
         method: 'POST',
@@ -564,8 +605,10 @@ export default function App() {
         setShareUrl(synthesizeData.analysis.shareUrl);
       }
     } catch (err: unknown) {
-      console.error("Upload analysis failed:", err);
-      setError(err instanceof Error ? err.message : "Failed to analyze screenshots. Please try again.");
+      console.error('Upload analysis failed:', err);
+      setError(
+        err instanceof Error ? err.message : 'Failed to analyze screenshots. Please try again.',
+      );
     } finally {
       setCrawlStep('idle');
       setIsAnalyzing(false);
@@ -573,31 +616,39 @@ export default function App() {
   };
 
   // ── File upload handlers ──
-  const handleFiles = useCallback(async (files: FileList | File[]) => {
-    const imageFiles = Array.from(files).filter(f => f.type.startsWith('image/'));
-    const remaining = MAX_UPLOAD_IMAGES - uploadImages.length;
-    const toProcess = imageFiles.slice(0, remaining);
+  const handleFiles = useCallback(
+    async (files: FileList | File[]) => {
+      const imageFiles = Array.from(files).filter((f) => f.type.startsWith('image/'));
+      const remaining = MAX_UPLOAD_IMAGES - uploadImages.length;
+      const toProcess = imageFiles.slice(0, remaining);
 
-    if (toProcess.length === 0) return;
+      if (toProcess.length === 0) return;
 
-    const resized = await Promise.all(toProcess.map(resizeImage));
-    setUploadImages(prev => [...prev, ...resized]);
-  }, [uploadImages.length]);
+      const resized = await Promise.all(toProcess.map(resizeImage));
+      setUploadImages((prev) => [...prev, ...resized]);
+    },
+    [uploadImages.length],
+  );
 
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragOver(false);
-    if (e.dataTransfer.files.length > 0) {
-      handleFiles(e.dataTransfer.files);
-    }
-  }, [handleFiles]);
+  const handleDrop = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault();
+      setIsDragOver(false);
+      if (e.dataTransfer.files.length > 0) {
+        handleFiles(e.dataTransfer.files);
+      }
+    },
+    [handleFiles],
+  );
 
   const removeImage = (idx: number) => {
-    setUploadImages(prev => prev.filter((_, i) => i !== idx));
+    setUploadImages((prev) => prev.filter((_, i) => i !== idx));
   };
 
   const [isTestingConnection, setIsTestingConnection] = useState(false);
-  const [connectionStatus, setConnectionStatus] = useState<{ok: boolean, msg: string} | null>(null);
+  const [connectionStatus, setConnectionStatus] = useState<{ ok: boolean; msg: string } | null>(
+    null,
+  );
 
   const testConnection = async () => {
     setIsTestingConnection(true);
@@ -632,7 +683,7 @@ export default function App() {
 
       if (auditId) {
         // ── Crawl mode: use audit roadmap API (background job + polling) ──
-        const likedSlugs = selectedTests.map(t => t.slug || t.id || t.name);
+        const likedSlugs = selectedTests.map((t) => t.slug || t.id || t.name);
 
         const startRes = await fetch(`/api/audit/${auditId}/roadmap`, {
           method: 'POST',
@@ -678,10 +729,16 @@ export default function App() {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'Accept': 'application/json',
+            Accept: 'application/json',
             'X-API-Key': 'cro-secret-123',
           },
-          body: JSON.stringify({ selectedTests, objective, trafficVolume, monthlyTransactions, images }),
+          body: JSON.stringify({
+            selectedTests,
+            objective,
+            trafficVolume,
+            monthlyTransactions,
+            images,
+          }),
         });
 
         const responseText = await response.text();
@@ -689,7 +746,9 @@ export default function App() {
         try {
           data = JSON.parse(responseText);
         } catch {
-          throw new Error(`Invalid server response (${response.status}): ${responseText.substring(0, 150)}...`);
+          throw new Error(
+            `Invalid server response (${response.status}): ${responseText.substring(0, 150)}...`,
+          );
         }
 
         if (!response.ok) {
@@ -699,8 +758,8 @@ export default function App() {
         roadmapData = data as RoadmapResult;
       }
 
-      roadmapData.decisionTree.nodes.forEach(node => {
-        const original = selectedTests.find(t => t.name === node.name);
+      roadmapData.decisionTree.nodes.forEach((node) => {
+        const original = selectedTests.find((t) => t.name === node.name);
         if (original) {
           node.hypothesis = original.hypothesis;
         }
@@ -711,8 +770,8 @@ export default function App() {
         setActiveNodeId(roadmapData.decisionTree.rootNodeId);
       }
     } catch (err: unknown) {
-      console.error("Roadmap generation failed:", err);
-      setError(err instanceof Error ? err.message : "Failed to generate roadmap.");
+      console.error('Roadmap generation failed:', err);
+      setError(err instanceof Error ? err.message : 'Failed to generate roadmap.');
     } finally {
       setIsGeneratingRoadmap(false);
     }
@@ -720,13 +779,13 @@ export default function App() {
 
   const resetAll = () => {
     setResult(null);
-    setCrawlUrl("");
+    setCrawlUrl('');
     setAuditId(null);
     setUploadImages([]);
     setImages([]);
-    setObjective("");
-    setTrafficVolume("");
-    setMonthlyTransactions("");
+    setObjective('');
+    setTrafficVolume('');
+    setMonthlyTransactions('');
     setFeedback({});
     setRoadmap(null);
     setIsSharedView(false);
@@ -735,7 +794,9 @@ export default function App() {
     window.history.pushState({}, '', window.location.pathname);
   };
 
-  const selectedCount = result ? result.testIdeas.filter((_, idx) => feedback[idx] === 1).length : 0;
+  const selectedCount = result
+    ? result.testIdeas.filter((_, idx) => feedback[idx] === 1).length
+    : 0;
 
   return (
     <div className="min-h-screen bg-[#F9FAFB] text-slate-900 font-sans selection:bg-indigo-100 dot-grid">
@@ -746,7 +807,9 @@ export default function App() {
             <div className="bg-navy-950 p-2 rounded-xl shadow-lg shadow-navy-950/20">
               <Zap className="w-4 h-4 text-white" />
             </div>
-            <h1 className="text-xl font-bold tracking-tight text-navy-950">Testa <span className="text-indigo-600 italic">Soft</span></h1>
+            <h1 className="text-xl font-bold tracking-tight text-navy-950">
+              Testa <span className="text-indigo-600 italic">Soft</span>
+            </h1>
           </div>
 
           <div className="flex items-center gap-4">
@@ -764,15 +827,26 @@ export default function App() {
               disabled={isTestingConnection}
               className="px-4 py-2 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500 hover:text-navy-950 transition-colors flex items-center gap-2 bg-white rounded-full border border-slate-200 shadow-sm"
             >
-              <div className={`w-1.5 h-1.5 rounded-full ${connectionStatus ? (connectionStatus.ok ? 'bg-emerald-500' : 'bg-red-500') : 'bg-slate-300'}`} />
-              {isTestingConnection ? 'Testing...' : connectionStatus ? connectionStatus.msg : 'API Status'}
+              <div
+                className={`w-1.5 h-1.5 rounded-full ${connectionStatus ? (connectionStatus.ok ? 'bg-emerald-500' : 'bg-red-500') : 'bg-slate-300'}`}
+              />
+              {isTestingConnection
+                ? 'Testing...'
+                : connectionStatus
+                  ? connectionStatus.msg
+                  : 'API Status'}
             </button>
           </div>
         </div>
       </header>
 
       <main className="max-w-7xl mx-auto px-6 py-20 space-y-24">
-        <div className={cn("grid gap-16 items-start", isSharedView ? "max-w-4xl mx-auto" : "lg:grid-cols-2")}>
+        <div
+          className={cn(
+            'grid gap-16 items-start',
+            isSharedView ? 'max-w-4xl mx-auto' : 'lg:grid-cols-2',
+          )}
+        >
           {/* Left Column: Input */}
           {!isSharedView && (
             <section className="space-y-12 sticky top-32">
@@ -794,10 +868,10 @@ export default function App() {
                 <button
                   onClick={() => setInputMode('crawl')}
                   className={cn(
-                    "flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-bold transition-all",
+                    'flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-bold transition-all',
                     inputMode === 'crawl'
-                      ? "bg-white text-navy-950 shadow-sm"
-                      : "text-slate-500 hover:text-slate-700"
+                      ? 'bg-white text-navy-950 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-700',
                   )}
                 >
                   <Globe className="w-4 h-4" />
@@ -806,10 +880,10 @@ export default function App() {
                 <button
                   onClick={() => setInputMode('upload')}
                   className={cn(
-                    "flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-bold transition-all",
+                    'flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-bold transition-all',
                     inputMode === 'upload'
-                      ? "bg-white text-navy-950 shadow-sm"
-                      : "text-slate-500 hover:text-slate-700"
+                      ? 'bg-white text-navy-950 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-700',
                   )}
                 >
                   <Upload className="w-4 h-4" />
@@ -829,7 +903,10 @@ export default function App() {
                     <div className="grid gap-6">
                       {/* URL Input */}
                       <div className="space-y-3">
-                        <label htmlFor="crawl-url" className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 ml-1">
+                        <label
+                          htmlFor="crawl-url"
+                          className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 ml-1"
+                        >
                           Website URL
                         </label>
                         <div className="relative">
@@ -859,7 +936,10 @@ export default function App() {
                       </div>
 
                       <div className="space-y-3">
-                        <label htmlFor="objective" className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 ml-1">
+                        <label
+                          htmlFor="objective"
+                          className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 ml-1"
+                        >
                           Primary Objective
                         </label>
                         <textarea
@@ -871,7 +951,10 @@ export default function App() {
                         />
                       </div>
                       <div className="space-y-3">
-                        <label htmlFor="traffic" className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 ml-1">
+                        <label
+                          htmlFor="traffic"
+                          className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 ml-1"
+                        >
                           Monthly Traffic
                         </label>
                         <div className="relative">
@@ -892,7 +975,10 @@ export default function App() {
                         </div>
                       </div>
                       <div className="space-y-3">
-                        <label htmlFor="transactions" className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 ml-1">
+                        <label
+                          htmlFor="transactions"
+                          className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 ml-1"
+                        >
                           Monthly Transactions
                         </label>
                         <div className="relative">
@@ -924,15 +1010,18 @@ export default function App() {
                   >
                     {/* Drop zone */}
                     <div
-                      onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setIsDragOver(true);
+                      }}
                       onDragLeave={() => setIsDragOver(false)}
                       onDrop={handleDrop}
                       onClick={() => fileInputRef.current?.click()}
                       className={cn(
-                        "border-2 border-dashed rounded-3xl p-12 text-center cursor-pointer transition-all",
+                        'border-2 border-dashed rounded-3xl p-12 text-center cursor-pointer transition-all',
                         isDragOver
-                          ? "border-indigo-500 bg-indigo-50/50"
-                          : "border-slate-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/20"
+                          ? 'border-indigo-500 bg-indigo-50/50'
+                          : 'border-slate-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/20',
                       )}
                     >
                       <input
@@ -944,15 +1033,22 @@ export default function App() {
                         onChange={(e) => e.target.files && handleFiles(e.target.files)}
                       />
                       <div className="flex flex-col items-center gap-4">
-                        <div className={cn(
-                          "w-16 h-16 rounded-2xl flex items-center justify-center transition-colors",
-                          isDragOver ? "bg-indigo-100" : "bg-slate-100"
-                        )}>
-                          <ImageIcon className={cn("w-8 h-8", isDragOver ? "text-indigo-600" : "text-slate-400")} />
+                        <div
+                          className={cn(
+                            'w-16 h-16 rounded-2xl flex items-center justify-center transition-colors',
+                            isDragOver ? 'bg-indigo-100' : 'bg-slate-100',
+                          )}
+                        >
+                          <ImageIcon
+                            className={cn(
+                              'w-8 h-8',
+                              isDragOver ? 'text-indigo-600' : 'text-slate-400',
+                            )}
+                          />
                         </div>
                         <div>
                           <p className="text-base font-bold text-navy-950">
-                            {isDragOver ? "Drop images here" : "Drag & drop screenshots"}
+                            {isDragOver ? 'Drop images here' : 'Drag & drop screenshots'}
                           </p>
                           <p className="text-sm text-slate-400 mt-1">
                             or click to browse (up to {MAX_UPLOAD_IMAGES} images)
@@ -966,7 +1062,8 @@ export default function App() {
                       <div className="space-y-3">
                         <div className="flex items-center justify-between">
                           <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400">
-                            {uploadImages.length} screenshot{uploadImages.length !== 1 ? 's' : ''} selected
+                            {uploadImages.length} screenshot{uploadImages.length !== 1 ? 's' : ''}{' '}
+                            selected
                           </span>
                           <button
                             onClick={() => setUploadImages([])}
@@ -977,10 +1074,20 @@ export default function App() {
                         </div>
                         <div className="grid grid-cols-3 sm:grid-cols-4 gap-3 max-h-[300px] overflow-y-auto">
                           {uploadImages.map((img, idx) => (
-                            <div key={idx} className="relative aspect-video rounded-xl overflow-hidden border border-slate-200 shadow-sm group">
-                              <img src={img} alt={`Screenshot ${idx + 1}`} className="w-full h-full object-cover object-top" />
+                            <div
+                              key={idx}
+                              className="relative aspect-video rounded-xl overflow-hidden border border-slate-200 shadow-sm group"
+                            >
+                              <img
+                                src={img}
+                                alt={`Screenshot ${idx + 1}`}
+                                className="w-full h-full object-cover object-top"
+                              />
                               <button
-                                onClick={(e) => { e.stopPropagation(); removeImage(idx); }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  removeImage(idx);
+                                }}
                                 className="absolute top-1 right-1 w-6 h-6 bg-black/60 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
                               >
                                 <X className="w-3 h-3 text-white" />
@@ -993,7 +1100,10 @@ export default function App() {
 
                     {/* Business context (shared with crawl mode) */}
                     <div className="space-y-3">
-                      <label htmlFor="upload-objective" className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 ml-1">
+                      <label
+                        htmlFor="upload-objective"
+                        className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 ml-1"
+                      >
                         Primary Objective (optional)
                       </label>
                       <textarea
@@ -1014,7 +1124,10 @@ export default function App() {
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   onClick={inputMode === 'crawl' ? crawlAndAnalyze : analyzeUploads}
-                  disabled={isAnalyzing || (inputMode === 'crawl' ? !crawlUrl.trim() : uploadImages.length === 0)}
+                  disabled={
+                    isAnalyzing ||
+                    (inputMode === 'crawl' ? !crawlUrl.trim() : uploadImages.length === 0)
+                  }
                   className="w-full bg-navy-950 hover:bg-navy-900 disabled:bg-slate-400 text-white font-bold py-5 rounded-full shadow-2xl shadow-navy-950/20 transition-all flex items-center justify-center gap-3 text-lg group"
                 >
                   {isAnalyzing ? (
@@ -1025,7 +1138,9 @@ export default function App() {
                   ) : (
                     <>
                       <Target className="w-6 h-6 group-hover:scale-110 transition-transform" />
-                      {inputMode === 'crawl' ? 'Crawl & Analyze' : `Analyze ${uploadImages.length} Screenshot${uploadImages.length !== 1 ? 's' : ''}`}
+                      {inputMode === 'crawl'
+                        ? 'Crawl & Analyze'
+                        : `Analyze ${uploadImages.length} Screenshot${uploadImages.length !== 1 ? 's' : ''}`}
                       <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
                     </>
                   )}
@@ -1036,8 +1151,14 @@ export default function App() {
               {isAnalyzing && (
                 <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm">
                   <div className="space-y-4">
-                    {(inputMode === 'crawl' ? ['crawling', 'analyzing', 'synthesizing'] as const : ['analyzing', 'synthesizing'] as const).map((step) => {
-                      const allSteps = inputMode === 'crawl' ? ['crawling', 'analyzing', 'synthesizing'] : ['analyzing', 'synthesizing'];
+                    {(inputMode === 'crawl'
+                      ? (['crawling', 'analyzing', 'synthesizing'] as const)
+                      : (['analyzing', 'synthesizing'] as const)
+                    ).map((step) => {
+                      const allSteps =
+                        inputMode === 'crawl'
+                          ? ['crawling', 'analyzing', 'synthesizing']
+                          : ['analyzing', 'synthesizing'];
                       const stepIndex = allSteps.indexOf(step);
                       const currentIndex = allSteps.indexOf(crawlStep);
                       const isDone = currentIndex > stepIndex;
@@ -1045,12 +1166,16 @@ export default function App() {
 
                       return (
                         <div key={step} className="flex items-center gap-4">
-                          <div className={cn(
-                            "w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 transition-all",
-                            isDone ? "bg-emerald-500 text-white" :
-                            isActive ? "bg-indigo-500 text-white" :
-                            "bg-slate-100 text-slate-400"
-                          )}>
+                          <div
+                            className={cn(
+                              'w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 transition-all',
+                              isDone
+                                ? 'bg-emerald-500 text-white'
+                                : isActive
+                                  ? 'bg-indigo-500 text-white'
+                                  : 'bg-slate-100 text-slate-400',
+                            )}
+                          >
                             {isDone ? (
                               <CheckCircle className="w-4 h-4" />
                             ) : isActive ? (
@@ -1059,12 +1184,16 @@ export default function App() {
                               <span className="text-xs font-bold">{stepIndex + 1}</span>
                             )}
                           </div>
-                          <span className={cn(
-                            "text-sm font-medium transition-colors",
-                            isDone ? "text-emerald-600" :
-                            isActive ? "text-navy-950 font-bold" :
-                            "text-slate-400"
-                          )}>
+                          <span
+                            className={cn(
+                              'text-sm font-medium transition-colors',
+                              isDone
+                                ? 'text-emerald-600'
+                                : isActive
+                                  ? 'text-navy-950 font-bold'
+                                  : 'text-slate-400',
+                            )}
+                          >
                             {CRAWL_STEP_LABELS[step]}
                           </span>
                         </div>
@@ -1084,7 +1213,7 @@ export default function App() {
           )}
 
           {/* Right Column: Results */}
-          <section className={cn("space-y-8", isSharedView ? "col-span-full" : "")}>
+          <section className={cn('space-y-8', isSharedView ? 'col-span-full' : '')}>
             <AnimatePresence mode="wait">
               {!result && !isAnalyzing && (
                 <motion.div
@@ -1115,7 +1244,7 @@ export default function App() {
                 >
                   <div className="h-32 bg-gray-100 animate-pulse rounded-3xl" />
                   <div className="space-y-4">
-                    {[1, 2, 3].map(i => (
+                    {[1, 2, 3].map((i) => (
                       <div key={i} className="h-48 bg-gray-100 animate-pulse rounded-3xl" />
                     ))}
                   </div>
@@ -1137,14 +1266,16 @@ export default function App() {
                         <div className="bg-indigo-600 p-2 rounded-lg">
                           <Sparkles className="w-4 h-4 text-white" />
                         </div>
-                        <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400">Expert Audit</span>
+                        <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400">
+                          Expert Audit
+                        </span>
                       </div>
                       {result.shareUrl && (
                         <button
                           onClick={() => {
                             setShareUrl(result.shareUrl!);
                             navigator.clipboard.writeText(result.shareUrl!);
-                            alert("Analysis link copied to clipboard!");
+                            alert('Analysis link copied to clipboard!');
                           }}
                           className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.2em] text-indigo-600 hover:text-indigo-700 transition-colors bg-indigo-50 px-4 py-2 rounded-full"
                         >
@@ -1165,9 +1296,13 @@ export default function App() {
                       <div className="flex flex-col md:flex-row md:items-center justify-between gap-8 relative z-10">
                         <div className="space-y-4 max-w-xl">
                           <Badge variant="indigo">Strategy Builder</Badge>
-                          <h3 className="text-3xl font-bold tracking-tight">Select your <span className="italic text-indigo-400">Winning</span> Tests</h3>
+                          <h3 className="text-3xl font-bold tracking-tight">
+                            Select your <span className="italic text-indigo-400">Winning</span>{' '}
+                            Tests
+                          </h3>
                           <p className="text-slate-400 text-lg leading-relaxed">
-                            Like the experiments that align with your goals. Choose at least 2 to unlock a custom 3-month roadmap.
+                            Like the experiments that align with your goals. Choose at least 2 to
+                            unlock a custom 3-month roadmap.
                           </p>
                         </div>
                         {selectedCount >= 2 && !roadmap && (
@@ -1201,10 +1336,17 @@ export default function App() {
                         className="flex items-center gap-3 text-2xl font-bold text-navy-950 hover:text-indigo-600 transition-colors group"
                       >
                         <div className="bg-slate-100 p-2 rounded-xl group-hover:bg-indigo-50 transition-colors">
-                          <BarChart3 className={cn("w-6 h-6 transition-transform", isExperimentsOpen ? "rotate-0" : "-rotate-90")} />
+                          <BarChart3
+                            className={cn(
+                              'w-6 h-6 transition-transform',
+                              isExperimentsOpen ? 'rotate-0' : '-rotate-90',
+                            )}
+                          />
                         </div>
                         Test Ideas
-                        <span className="text-sm font-medium text-slate-400 ml-2">({result.testIdeas.length} Ideas Found)</span>
+                        <span className="text-sm font-medium text-slate-400 ml-2">
+                          ({result.testIdeas.length} Ideas Found)
+                        </span>
                       </button>
                     </div>
 
@@ -1212,7 +1354,7 @@ export default function App() {
                       {isExperimentsOpen && (
                         <motion.div
                           initial={{ height: 0, opacity: 0 }}
-                          animate={{ height: "auto", opacity: 1 }}
+                          animate={{ height: 'auto', opacity: 1 }}
                           exit={{ height: 0, opacity: 0 }}
                           className="overflow-hidden space-y-6"
                         >
@@ -1227,73 +1369,109 @@ export default function App() {
                               <div className="flex flex-wrap items-start justify-between gap-6 mb-8">
                                 <div className="space-y-2">
                                   <div className="flex items-center gap-3">
-                                    <span className="text-indigo-600 font-bold text-sm tracking-widest">0{idx + 1}</span>
+                                    <span className="text-indigo-600 font-bold text-sm tracking-widest">
+                                      0{idx + 1}
+                                    </span>
                                     <h4 className="text-2xl font-bold text-navy-950 group-hover:text-indigo-600 transition-colors">
                                       {test.name}
                                     </h4>
                                   </div>
                                 </div>
                                 <div className="flex gap-3">
-                                  <Badge variant={test.impact === 'High' ? 'success' : test.impact === 'Medium' ? 'warning' : 'neutral'}>
+                                  <Badge
+                                    variant={
+                                      test.impact === 'High'
+                                        ? 'success'
+                                        : test.impact === 'Medium'
+                                          ? 'warning'
+                                          : 'neutral'
+                                    }
+                                  >
                                     Impact: {test.impact}
                                   </Badge>
-                                  <Badge variant="neutral">
-                                    Effort: {test.effort}
-                                  </Badge>
+                                  <Badge variant="neutral">Effort: {test.effort}</Badge>
                                 </div>
                               </div>
 
                               <div className="space-y-4">
                                 <div>
-                                  <span className="text-[10px] font-bold uppercase tracking-widest text-gray-400 block mb-1">Hypothesis</span>
-                                  <p className="text-gray-700 leading-relaxed font-medium">{test.hypothesis}</p>
+                                  <span className="text-[10px] font-bold uppercase tracking-widest text-gray-400 block mb-1">
+                                    Hypothesis
+                                  </span>
+                                  <p className="text-gray-700 leading-relaxed font-medium">
+                                    {test.hypothesis}
+                                  </p>
                                 </div>
 
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 py-3 border-y border-gray-50">
                                   <div>
-                                    <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-400 block mb-1">Est. Conversion Uplift</span>
-                                    <p className="text-indigo-600 font-bold text-lg">{test.estimatedConversionUplift || 'N/A'}</p>
+                                    <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-400 block mb-1">
+                                      Est. Conversion Uplift
+                                    </span>
+                                    <p className="text-indigo-600 font-bold text-lg">
+                                      {test.estimatedConversionUplift || 'N/A'}
+                                    </p>
                                   </div>
                                   <div>
-                                    <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-400 block mb-1">Est. Revenue Impact</span>
-                                    <p className="text-emerald-600 font-bold text-lg">{test.estimatedRevenueImpact || 'N/A'}</p>
+                                    <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-400 block mb-1">
+                                      Est. Revenue Impact
+                                    </span>
+                                    <p className="text-emerald-600 font-bold text-lg">
+                                      {test.estimatedRevenueImpact || 'N/A'}
+                                    </p>
                                   </div>
                                 </div>
 
                                 <div>
-                                  <span className="text-[10px] font-bold uppercase tracking-widest text-gray-400 block mb-1">Strategic Rationale</span>
-                                  <p className="text-gray-500 text-sm leading-relaxed">{test.rationale}</p>
+                                  <span className="text-[10px] font-bold uppercase tracking-widest text-gray-400 block mb-1">
+                                    Strategic Rationale
+                                  </span>
+                                  <p className="text-gray-500 text-sm leading-relaxed">
+                                    {test.rationale}
+                                  </p>
                                 </div>
                               </div>
 
                               {/* Feedback Buttons */}
                               <div className="mt-6 pt-4 border-t border-gray-50 flex items-center justify-between">
                                 <div className="flex items-center gap-4">
-                                  <span className="text-[10px] font-bold uppercase tracking-widest text-gray-400">Useful idea?</span>
+                                  <span className="text-[10px] font-bold uppercase tracking-widest text-gray-400">
+                                    Useful idea?
+                                  </span>
                                   <div className="flex gap-2">
                                     <button
                                       onClick={() => handleFeedback(idx, 1, test)}
                                       className={cn(
-                                        "p-2 rounded-xl transition-all flex items-center gap-2 text-xs font-medium",
+                                        'p-2 rounded-xl transition-all flex items-center gap-2 text-xs font-medium',
                                         feedback[idx] === 1
-                                          ? "bg-emerald-50 text-emerald-600 border border-emerald-100"
-                                          : "text-gray-400 hover:bg-gray-50 border border-transparent"
+                                          ? 'bg-emerald-50 text-emerald-600 border border-emerald-100'
+                                          : 'text-gray-400 hover:bg-gray-50 border border-transparent',
                                       )}
                                     >
-                                      <ThumbsUp className={cn("w-4 h-4", feedback[idx] === 1 && "fill-emerald-600")} />
-                                      {feedback[idx] === 1 && "Liked"}
+                                      <ThumbsUp
+                                        className={cn(
+                                          'w-4 h-4',
+                                          feedback[idx] === 1 && 'fill-emerald-600',
+                                        )}
+                                      />
+                                      {feedback[idx] === 1 && 'Liked'}
                                     </button>
                                     <button
                                       onClick={() => handleFeedback(idx, -1, test)}
                                       className={cn(
-                                        "p-2 rounded-xl transition-all flex items-center gap-2 text-xs font-medium",
+                                        'p-2 rounded-xl transition-all flex items-center gap-2 text-xs font-medium',
                                         feedback[idx] === -1
-                                          ? "bg-red-50 text-red-600 border border-red-100"
-                                          : "text-gray-400 hover:bg-gray-50 border border-transparent"
+                                          ? 'bg-red-50 text-red-600 border border-red-100'
+                                          : 'text-gray-400 hover:bg-gray-50 border border-transparent',
                                       )}
                                     >
-                                      <ThumbsDown className={cn("w-4 h-4", feedback[idx] === -1 && "fill-red-600")} />
-                                      {feedback[idx] === -1 && "Disliked"}
+                                      <ThumbsDown
+                                        className={cn(
+                                          'w-4 h-4',
+                                          feedback[idx] === -1 && 'fill-red-600',
+                                        )}
+                                      />
+                                      {feedback[idx] === -1 && 'Disliked'}
                                     </button>
                                   </div>
                                 </div>
@@ -1304,14 +1482,19 @@ export default function App() {
                                     onClick={() => iterateTestIdea(idx, test)}
                                     disabled={iteratingIdx !== null}
                                     className={cn(
-                                      "flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold uppercase tracking-wider transition-all",
+                                      'flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold uppercase tracking-wider transition-all',
                                       iteratingIdx === idx
-                                        ? "bg-indigo-50 text-indigo-600 animate-pulse"
-                                        : "bg-gray-50 text-gray-500 hover:bg-indigo-50 hover:text-indigo-600"
+                                        ? 'bg-indigo-50 text-indigo-600 animate-pulse'
+                                        : 'bg-gray-50 text-gray-500 hover:bg-indigo-50 hover:text-indigo-600',
                                     )}
                                   >
-                                    <RefreshCw className={cn("w-3.5 h-3.5", iteratingIdx === idx && "animate-spin")} />
-                                    {iteratingIdx === idx ? "Iterating..." : "Iterate"}
+                                    <RefreshCw
+                                      className={cn(
+                                        'w-3.5 h-3.5',
+                                        iteratingIdx === idx && 'animate-spin',
+                                      )}
+                                    />
+                                    {iteratingIdx === idx ? 'Iterating...' : 'Iterate'}
                                   </button>
                                 )}
                               </div>
@@ -1341,7 +1524,9 @@ export default function App() {
                   <div className="space-y-3">
                     <div className="flex items-center gap-2 text-slate-500">
                       <Target className="w-5 h-5" />
-                      <span className="text-xs font-bold uppercase tracking-[0.2em]">Growth Strategy Report</span>
+                      <span className="text-xs font-bold uppercase tracking-[0.2em]">
+                        Growth Strategy Report
+                      </span>
                     </div>
                     <h3 className="text-4xl font-black text-slate-900 tracking-tight">
                       Optimization Roadmap <span className="text-indigo-600">2026</span>
@@ -1352,8 +1537,12 @@ export default function App() {
                     {shareUrl ? (
                       <div className="flex items-center gap-3 bg-white border border-indigo-100 p-2 pl-4 rounded-2xl shadow-sm">
                         <div className="flex flex-col">
-                          <span className="text-[9px] font-black uppercase tracking-widest text-indigo-400">Shareable Link</span>
-                          <span className="text-xs font-bold text-slate-600 truncate max-w-[180px]">{shareUrl}</span>
+                          <span className="text-[9px] font-black uppercase tracking-widest text-indigo-400">
+                            Shareable Link
+                          </span>
+                          <span className="text-xs font-bold text-slate-600 truncate max-w-[180px]">
+                            {shareUrl}
+                          </span>
                         </div>
                         <button
                           onClick={copyToClipboard}
@@ -1361,7 +1550,9 @@ export default function App() {
                           title="Copy Link"
                         >
                           <Copy className="w-4 h-4 group-hover:scale-110 transition-transform" />
-                          <span className="text-[10px] font-bold uppercase tracking-widest">Copy</span>
+                          <span className="text-[10px] font-bold uppercase tracking-widest">
+                            Copy
+                          </span>
                         </button>
                       </div>
                     ) : (
@@ -1376,17 +1567,25 @@ export default function App() {
                         ) : (
                           <Share2 className="w-4 h-4 group-hover:rotate-12 transition-transform" />
                         )}
-                        {isSavingRoadmap ? "Generating Link..." : "Share Roadmap"}
+                        {isSavingRoadmap ? 'Generating Link...' : 'Share Roadmap'}
                       </button>
                     )}
                     <div className="flex gap-3">
                       <div className="bg-white border border-gray-100 px-6 py-4 rounded-3xl shadow-sm">
-                        <span className="block text-[9px] font-black uppercase tracking-widest text-slate-400 mb-1">Projected Impact</span>
-                        <span className="text-xl font-black text-emerald-600">{roadmap.totalRevenueImpact}</span>
+                        <span className="block text-[9px] font-black uppercase tracking-widest text-slate-400 mb-1">
+                          Projected Impact
+                        </span>
+                        <span className="text-xl font-black text-emerald-600">
+                          {roadmap.totalRevenueImpact}
+                        </span>
                       </div>
                       <div className="bg-white border border-gray-100 px-6 py-4 rounded-3xl shadow-sm">
-                        <span className="block text-[9px] font-black uppercase tracking-widest text-slate-400 mb-1">RPV Lift</span>
-                        <span className="text-xl font-black text-indigo-600">{roadmap.rpvImprovement}</span>
+                        <span className="block text-[9px] font-black uppercase tracking-widest text-slate-400 mb-1">
+                          RPV Lift
+                        </span>
+                        <span className="text-xl font-black text-indigo-600">
+                          {roadmap.rpvImprovement}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -1406,7 +1605,9 @@ export default function App() {
                     </p>
                   </div>
                   <div className="bg-slate-50 p-8 rounded-3xl border border-slate-100 space-y-4">
-                    <h4 className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Business Model Dynamics</h4>
+                    <h4 className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                      Business Model Dynamics
+                    </h4>
                     <p className="text-base text-slate-600 leading-relaxed">
                       {roadmap.businessModelAnalysis}
                     </p>
@@ -1426,15 +1627,68 @@ export default function App() {
                   <div className="bg-white border-2 border-slate-100 rounded-[2.5rem] p-6 md:p-8 flex flex-col lg:flex-row items-center gap-8 shadow-sm">
                     <div className="w-full lg:w-1/2 h-[350px]">
                       <ResponsiveContainer width="100%" height="100%">
-                        <RadarChart cx="50%" cy="50%" outerRadius="70%" data={[
-                          { subject: 'Usability', A: roadmap.heuristicAnalysis.usabilityScore, ...Object.fromEntries(roadmap.competitivePositioning.competitors.map((c, i) => [`C${i}`, c.scores.usability])) },
-                          { subject: 'Clarity', A: roadmap.heuristicAnalysis.clarityScore, ...Object.fromEntries(roadmap.competitivePositioning.competitors.map((c, i) => [`C${i}`, c.scores.clarity])) },
-                          { subject: 'Friction', A: roadmap.heuristicAnalysis.frictionScore, ...Object.fromEntries(roadmap.competitivePositioning.competitors.map((c, i) => [`C${i}`, c.scores.friction])) },
-                          { subject: 'Trust', A: roadmap.heuristicAnalysis.trustScore, ...Object.fromEntries(roadmap.competitivePositioning.competitors.map((c, i) => [`C${i}`, c.scores.trust])) },
-                          { subject: 'Style', A: roadmap.heuristicAnalysis.styleScore, ...Object.fromEntries(roadmap.competitivePositioning.competitors.map((c, i) => [`C${i}`, c.scores.style])) },
-                        ]}>
+                        <RadarChart
+                          cx="50%"
+                          cy="50%"
+                          outerRadius="70%"
+                          data={[
+                            {
+                              subject: 'Usability',
+                              A: roadmap.heuristicAnalysis.usabilityScore,
+                              ...Object.fromEntries(
+                                roadmap.competitivePositioning.competitors.map((c, i) => [
+                                  `C${i}`,
+                                  c.scores.usability,
+                                ]),
+                              ),
+                            },
+                            {
+                              subject: 'Clarity',
+                              A: roadmap.heuristicAnalysis.clarityScore,
+                              ...Object.fromEntries(
+                                roadmap.competitivePositioning.competitors.map((c, i) => [
+                                  `C${i}`,
+                                  c.scores.clarity,
+                                ]),
+                              ),
+                            },
+                            {
+                              subject: 'Friction',
+                              A: roadmap.heuristicAnalysis.frictionScore,
+                              ...Object.fromEntries(
+                                roadmap.competitivePositioning.competitors.map((c, i) => [
+                                  `C${i}`,
+                                  c.scores.friction,
+                                ]),
+                              ),
+                            },
+                            {
+                              subject: 'Trust',
+                              A: roadmap.heuristicAnalysis.trustScore,
+                              ...Object.fromEntries(
+                                roadmap.competitivePositioning.competitors.map((c, i) => [
+                                  `C${i}`,
+                                  c.scores.trust,
+                                ]),
+                              ),
+                            },
+                            {
+                              subject: 'Style',
+                              A: roadmap.heuristicAnalysis.styleScore,
+                              ...Object.fromEntries(
+                                roadmap.competitivePositioning.competitors.map((c, i) => [
+                                  `C${i}`,
+                                  c.scores.style,
+                                ]),
+                              ),
+                            },
+                          ]}
+                        >
                           <PolarGrid stroke="#e2e8f0" />
-                          <PolarAngleAxis dataKey="subject" tick={{ fill: '#64748b', fontSize: 10, fontWeight: 700 }} />
+                          <PolarAngleAxis
+                            dataKey="subject"
+                            tick={{ fill: '#64748b', fontSize: 10, fontWeight: 700 }}
+                          />
                           <Radar
                             name="Current Website"
                             dataKey="A"
@@ -1458,14 +1712,22 @@ export default function App() {
                             verticalAlign="bottom"
                             align="center"
                             iconType="circle"
-                            wrapperStyle={{ paddingTop: '20px', fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}
+                            wrapperStyle={{
+                              paddingTop: '20px',
+                              fontSize: '10px',
+                              fontWeight: 700,
+                              textTransform: 'uppercase',
+                              letterSpacing: '0.05em',
+                            }}
                           />
                         </RadarChart>
                       </ResponsiveContainer>
                     </div>
                     <div className="w-full lg:w-1/2 space-y-4">
                       <div className="space-y-1">
-                        <h5 className="text-xl font-black text-slate-900">Performance Benchmarking</h5>
+                        <h5 className="text-xl font-black text-slate-900">
+                          Performance Benchmarking
+                        </h5>
                         <p className="text-slate-500 text-sm font-medium leading-relaxed">
                           AI-driven comparison against top-tier competitors.
                         </p>
@@ -1478,8 +1740,13 @@ export default function App() {
                           { label: 'Trust', score: roadmap.heuristicAnalysis.trustScore },
                           { label: 'Style', score: roadmap.heuristicAnalysis.styleScore },
                         ].map((s, i) => (
-                          <div key={i} className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                            <span className="text-[8px] font-black uppercase tracking-widest text-slate-400 block mb-0.5">{s.label}</span>
+                          <div
+                            key={i}
+                            className="bg-slate-50 p-3 rounded-xl border border-slate-100"
+                          >
+                            <span className="text-[8px] font-black uppercase tracking-widest text-slate-400 block mb-0.5">
+                              {s.label}
+                            </span>
                             <span className="text-lg font-black text-slate-900">{s.score}/10</span>
                           </div>
                         ))}
@@ -1489,15 +1756,39 @@ export default function App() {
 
                   <div className="grid gap-3">
                     {[
-                      { label: 'Usability', val: roadmap.heuristicAnalysis.usability, bg: 'bg-indigo-50/30' },
-                      { label: 'Clarity', val: roadmap.heuristicAnalysis.clarity, bg: 'bg-emerald-50/30' },
-                      { label: 'Friction', val: roadmap.heuristicAnalysis.friction, bg: 'bg-amber-50/30' },
+                      {
+                        label: 'Usability',
+                        val: roadmap.heuristicAnalysis.usability,
+                        bg: 'bg-indigo-50/30',
+                      },
+                      {
+                        label: 'Clarity',
+                        val: roadmap.heuristicAnalysis.clarity,
+                        bg: 'bg-emerald-50/30',
+                      },
+                      {
+                        label: 'Friction',
+                        val: roadmap.heuristicAnalysis.friction,
+                        bg: 'bg-amber-50/30',
+                      },
                       { label: 'Trust', val: roadmap.heuristicAnalysis.trust, bg: 'bg-blue-50/30' },
-                      { label: 'Style', val: roadmap.heuristicAnalysis.style, bg: 'bg-purple-50/30' }
+                      {
+                        label: 'Style',
+                        val: roadmap.heuristicAnalysis.style,
+                        bg: 'bg-purple-50/30',
+                      },
                     ].map((item, i) => (
-                      <div key={i} className={cn("p-6 rounded-[1.5rem] border border-gray-100 flex flex-col md:flex-row gap-6 items-start transition-all hover:bg-white hover:shadow-xl hover:shadow-slate-200/20", item.bg)}>
+                      <div
+                        key={i}
+                        className={cn(
+                          'p-6 rounded-[1.5rem] border border-gray-100 flex flex-col md:flex-row gap-6 items-start transition-all hover:bg-white hover:shadow-xl hover:shadow-slate-200/20',
+                          item.bg,
+                        )}
+                      >
                         <div className="w-full md:w-40 flex-shrink-0">
-                          <span className="text-[10px] font-black uppercase tracking-widest text-slate-900 block">{item.label}</span>
+                          <span className="text-[10px] font-black uppercase tracking-widest text-slate-900 block">
+                            {item.label}
+                          </span>
                         </div>
                         <p className="text-slate-700 leading-relaxed text-base font-medium">
                           {item.val}
@@ -1510,12 +1801,20 @@ export default function App() {
                 {/* Design & Copy */}
                 <div className="grid md:grid-cols-2 gap-8">
                   <div className="p-8 rounded-3xl border border-gray-100 bg-slate-50/30 space-y-4">
-                    <h4 className="text-sm font-bold text-slate-900 uppercase tracking-widest">Design System Insights</h4>
-                    <p className="text-base text-slate-600 leading-relaxed">{roadmap.designSystemInsights}</p>
+                    <h4 className="text-sm font-bold text-slate-900 uppercase tracking-widest">
+                      Design System Insights
+                    </h4>
+                    <p className="text-base text-slate-600 leading-relaxed">
+                      {roadmap.designSystemInsights}
+                    </p>
                   </div>
                   <div className="p-8 rounded-3xl border border-gray-100 bg-slate-50/30 space-y-4">
-                    <h4 className="text-sm font-bold text-slate-900 uppercase tracking-widest">Copywriting Analysis</h4>
-                    <p className="text-base text-slate-600 leading-relaxed">{roadmap.copywritingInsights}</p>
+                    <h4 className="text-sm font-bold text-slate-900 uppercase tracking-widest">
+                      Copywriting Analysis
+                    </h4>
+                    <p className="text-base text-slate-600 leading-relaxed">
+                      {roadmap.copywritingInsights}
+                    </p>
                   </div>
                 </div>
 
@@ -1527,7 +1826,9 @@ export default function App() {
                         <GitBranch className="w-5 h-5 text-indigo-500" />
                         Strategic Decision Tree
                       </h4>
-                      <p className="text-xs text-slate-500 font-medium">A dynamic roadmap that pivots based on test outcomes.</p>
+                      <p className="text-xs text-slate-500 font-medium">
+                        A dynamic roadmap that pivots based on test outcomes.
+                      </p>
                     </div>
                     <Badge variant="indigo">High Impact Flow</Badge>
                   </div>
@@ -1545,52 +1846,72 @@ export default function App() {
                           <div
                             key={n.id}
                             className={cn(
-                              "h-1.5 rounded-full transition-all duration-500",
-                              activeNodeId === n.id ? "w-8 bg-indigo-600" :
-                              nodeHistory.includes(n.id) ? "w-4 bg-emerald-500" : "w-4 bg-slate-200"
+                              'h-1.5 rounded-full transition-all duration-500',
+                              activeNodeId === n.id
+                                ? 'w-8 bg-indigo-600'
+                                : nodeHistory.includes(n.id)
+                                  ? 'w-4 bg-emerald-500'
+                                  : 'w-4 bg-slate-200',
                             )}
                           />
                         ))}
                       </div>
                       {(() => {
                         const currentNodeId = activeNodeId || roadmap.decisionTree.rootNodeId;
-                        const node = roadmap.decisionTree.nodes.find(n => n.id === currentNodeId);
-                        if (!node) return <div className="text-slate-400 italic text-center">No roadmap nodes generated.</div>;
+                        const node = roadmap.decisionTree.nodes.find((n) => n.id === currentNodeId);
+                        if (!node)
+                          return (
+                            <div className="text-slate-400 italic text-center">
+                              No roadmap nodes generated.
+                            </div>
+                          );
 
                         const depth = nodeHistory.length;
                         const selectedOutcome = selectedOutcomes[node.id];
 
-                        const handleOutcomeSelect = async (outcome: 'win' | 'loss' | 'inconclusive') => {
-                          setSelectedOutcomes(prev => ({ ...prev, [node.id]: outcome }));
+                        const handleOutcomeSelect = async (
+                          outcome: 'win' | 'loss' | 'inconclusive',
+                        ) => {
+                          setSelectedOutcomes((prev) => ({ ...prev, [node.id]: outcome }));
 
                           const cacheKey = `${node.id}-${outcome}`;
                           if (outcomeInterpretations[cacheKey]) return;
 
-                          setIsAnalyzingOutcome(prev => ({ ...prev, [cacheKey]: true }));
+                          setIsAnalyzingOutcome((prev) => ({ ...prev, [cacheKey]: true }));
                           try {
                             const response = await fetch('/api/analyze-outcome', {
                               method: 'POST',
                               headers: {
                                 'Content-Type': 'application/json',
-                                'X-API-Key': 'cro-secret-123'
+                                'X-API-Key': 'cro-secret-123',
                               },
                               body: JSON.stringify({
                                 idea: node,
                                 outcome,
-                                images
+                                images,
                               }),
                             });
                             const data = await response.json();
                             if (data.interpretation) {
-                              setOutcomeInterpretations(prev => ({ ...prev, [cacheKey]: data.interpretation }));
+                              setOutcomeInterpretations((prev) => ({
+                                ...prev,
+                                [cacheKey]: data.interpretation,
+                              }));
                             } else if (data.error) {
-                              setOutcomeInterpretations(prev => ({ ...prev, [cacheKey]: `Error: ${data.error}` }));
+                              setOutcomeInterpretations((prev) => ({
+                                ...prev,
+                                [cacheKey]: `Error: ${data.error}`,
+                              }));
                             }
                           } catch (err) {
-                            console.error("Failed to analyze outcome:", err);
-                            setOutcomeInterpretations(prev => ({ ...prev, [cacheKey]: "Failed to connect to analysis engine. Please check your connection." }));
+                            console.error('Failed to analyze outcome:', err);
+                            setOutcomeInterpretations((prev) => ({
+                              ...prev,
+                              [cacheKey]:
+                                'Failed to connect to analysis engine. Please check your connection.',
+                            }));
                           } finally {
-                            setIsAnalyzingOutcome(prev => ({ ...prev, [cacheKey]: false }));
+                            setIsAnalyzingOutcome((prev) => ({ ...prev, [cacheKey]: false }));
                           }
                         };
 
@@ -1602,22 +1923,27 @@ export default function App() {
 
                         const handleNext = () => {
                           if (selectedOutcome && node.branches[selectedOutcome].nextNodeId) {
-                            setNodeHistory(prev => [...prev, node.id]);
+                            setNodeHistory((prev) => [...prev, node.id]);
                             setActiveNodeId(node.branches[selectedOutcome].nextNodeId);
                             return;
                           }
 
-                          const currentIndex = roadmap.decisionTree.nodes.findIndex(n => n.id === node.id);
+                          const currentIndex = roadmap.decisionTree.nodes.findIndex(
+                            (n) => n.id === node.id,
+                          );
                           const nextNode = roadmap.decisionTree.nodes[currentIndex + 1];
 
                           if (nextNode) {
-                            setNodeHistory(prev => [...prev, node.id]);
+                            setNodeHistory((prev) => [...prev, node.id]);
                             setActiveNodeId(nextNode.id);
                           }
                         };
 
-                        const hasNextInTree = selectedOutcome && node.branches[selectedOutcome].nextNodeId;
-                        const hasNextInArray = roadmap.decisionTree.nodes.findIndex(n => n.id === node.id) < roadmap.decisionTree.nodes.length - 1;
+                        const hasNextInTree =
+                          selectedOutcome && node.branches[selectedOutcome].nextNodeId;
+                        const hasNextInArray =
+                          roadmap.decisionTree.nodes.findIndex((n) => n.id === node.id) <
+                          roadmap.decisionTree.nodes.length - 1;
                         const canGoNext = hasNextInTree || hasNextInArray;
 
                         const handleBack = () => {
@@ -1645,7 +1971,9 @@ export default function App() {
                                     Step {depth + 1}
                                   </div>
                                   <div className="h-px w-6 bg-slate-200" />
-                                  <span className="text-slate-400 text-[9px] font-bold uppercase tracking-widest">Strategic Pivot</span>
+                                  <span className="text-slate-400 text-[9px] font-bold uppercase tracking-widest">
+                                    Strategic Pivot
+                                  </span>
                                 </div>
                                 <h5 className="text-xl md:text-2xl font-black text-slate-900 tracking-tight leading-tight">
                                   {node.name}
@@ -1653,12 +1981,20 @@ export default function App() {
 
                                 <div className="flex flex-wrap gap-4 py-2">
                                   <div className="bg-indigo-50 px-3 py-1.5 rounded-lg border border-indigo-100">
-                                    <span className="text-[9px] font-bold uppercase tracking-widest text-indigo-400 block">Est. Uplift</span>
-                                    <span className="text-xs font-bold text-indigo-600">{node.estimatedConversionUplift || 'N/A'}</span>
+                                    <span className="text-[9px] font-bold uppercase tracking-widest text-indigo-400 block">
+                                      Est. Uplift
+                                    </span>
+                                    <span className="text-xs font-bold text-indigo-600">
+                                      {node.estimatedConversionUplift || 'N/A'}
+                                    </span>
                                   </div>
                                   <div className="bg-emerald-50 px-3 py-1.5 rounded-lg border border-emerald-100">
-                                    <span className="text-[9px] font-bold uppercase tracking-widest text-emerald-400 block">Est. Revenue</span>
-                                    <span className="text-xs font-bold text-emerald-600">{node.estimatedRevenueImpact || 'N/A'}</span>
+                                    <span className="text-[9px] font-bold uppercase tracking-widest text-emerald-400 block">
+                                      Est. Revenue
+                                    </span>
+                                    <span className="text-xs font-bold text-emerald-600">
+                                      {node.estimatedRevenueImpact || 'N/A'}
+                                    </span>
                                   </div>
                                 </div>
 
@@ -1670,8 +2006,13 @@ export default function App() {
                                 <div className="absolute inset-0 bg-indigo-500 blur-xl opacity-10 group-hover:opacity-20 transition-opacity" />
                                 <div className="relative bg-gradient-to-br from-indigo-600 to-indigo-700 text-white px-5 py-3 rounded-xl flex flex-col items-center justify-center min-w-[100px] shadow-lg shadow-indigo-100">
                                   <Sparkles className="w-3.5 h-3.5 mb-0.5 text-indigo-200" />
-                                  <span className="text-[8px] font-black uppercase tracking-widest opacity-70 mb-0.5">Impact Score</span>
-                                  <span className="text-xl font-black">{node.impactScore}<span className="text-indigo-300 text-xs">/10</span></span>
+                                  <span className="text-[8px] font-black uppercase tracking-widest opacity-70 mb-0.5">
+                                    Impact Score
+                                  </span>
+                                  <span className="text-xl font-black">
+                                    {node.impactScore}
+                                    <span className="text-indigo-300 text-xs">/10</span>
+                                  </span>
                                 </div>
                               </div>
                             </div>
@@ -1694,7 +2035,8 @@ export default function App() {
                                     icon: AlertCircle,
                                     desc: 'Failed to beat control',
                                     color: 'border-red-100 hover:bg-red-50 text-red-600',
-                                    active: 'bg-red-600 text-white border-red-600 shadow-md shadow-red-100'
+                                    active:
+                                      'bg-red-600 text-white border-red-600 shadow-md shadow-red-100',
                                   },
                                   {
                                     id: 'inconclusive' as const,
@@ -1702,16 +2044,19 @@ export default function App() {
                                     icon: Search,
                                     desc: 'No statistical significance',
                                     color: 'border-amber-100 hover:bg-amber-50 text-amber-600',
-                                    active: 'bg-amber-500 text-white border-amber-500 shadow-md shadow-amber-100'
+                                    active:
+                                      'bg-amber-500 text-white border-amber-500 shadow-md shadow-amber-100',
                                   },
                                   {
                                     id: 'win' as const,
                                     label: 'Win Path',
                                     icon: Trophy,
                                     desc: 'Significant uplift detected',
-                                    color: 'border-emerald-100 hover:bg-emerald-50 text-emerald-600',
-                                    active: 'bg-emerald-500 text-white border-emerald-500 shadow-md shadow-emerald-100'
-                                  }
+                                    color:
+                                      'border-emerald-100 hover:bg-emerald-50 text-emerald-600',
+                                    active:
+                                      'bg-emerald-500 text-white border-emerald-500 shadow-md shadow-emerald-100',
+                                  },
                                 ].map((path) => {
                                   const Icon = path.icon;
                                   const isSelected = selectedOutcome === path.id;
@@ -1723,25 +2068,34 @@ export default function App() {
                                       onClick={() => handleOutcomeSelect(path.id)}
                                       disabled={isDisabled}
                                       className={cn(
-                                        "relative p-2 rounded-xl border-2 transition-all duration-300 text-left group",
+                                        'relative p-2 rounded-xl border-2 transition-all duration-300 text-left group',
                                         isSelected ? path.active : path.color,
-                                        isDisabled && "opacity-20 grayscale cursor-not-allowed border-slate-100 bg-slate-50 text-slate-400"
+                                        isDisabled &&
+                                          'opacity-20 grayscale cursor-not-allowed border-slate-100 bg-slate-50 text-slate-400',
                                       )}
                                     >
                                       <div className="flex items-center justify-between mb-1">
-                                        <div className={cn(
-                                          "w-6 h-6 rounded-lg flex items-center justify-center transition-colors",
-                                          isSelected ? "bg-white/20" : "bg-current opacity-10"
-                                        )}>
+                                        <div
+                                          className={cn(
+                                            'w-6 h-6 rounded-lg flex items-center justify-center transition-colors',
+                                            isSelected ? 'bg-white/20' : 'bg-current opacity-10',
+                                          )}
+                                        >
                                           <Icon className="w-3 h-3" />
                                         </div>
-                                        {isSelected && <CheckCircle className="w-3 h-3 text-white" />}
+                                        {isSelected && (
+                                          <CheckCircle className="w-3 h-3 text-white" />
+                                        )}
                                       </div>
-                                      <div className="font-black uppercase tracking-widest text-[9px] mb-0.5">{path.label}</div>
-                                      <div className={cn(
-                                        "text-[7px] font-bold opacity-70",
-                                        isSelected ? "text-white" : "text-slate-500"
-                                      )}>
+                                      <div className="font-black uppercase tracking-widest text-[9px] mb-0.5">
+                                        {path.label}
+                                      </div>
+                                      <div
+                                        className={cn(
+                                          'text-[7px] font-bold opacity-70',
+                                          isSelected ? 'text-white' : 'text-slate-500',
+                                        )}
+                                      >
                                         {path.desc}
                                       </div>
                                     </button>
@@ -1758,19 +2112,25 @@ export default function App() {
                                     animate={{ opacity: 1, y: 0 }}
                                     exit={{ opacity: 0, y: -10 }}
                                     className={cn(
-                                      "p-6 rounded-2xl border-2 transition-all",
-                                      selectedOutcome === 'win' ? "bg-emerald-50/50 border-emerald-200" :
-                                      selectedOutcome === 'loss' ? "bg-red-50/50 border-red-200" :
-                                      "bg-amber-50/50 border-amber-200"
+                                      'p-6 rounded-2xl border-2 transition-all',
+                                      selectedOutcome === 'win'
+                                        ? 'bg-emerald-50/50 border-emerald-200'
+                                        : selectedOutcome === 'loss'
+                                          ? 'bg-red-50/50 border-red-200'
+                                          : 'bg-amber-50/50 border-amber-200',
                                     )}
                                   >
                                     <div className="flex items-center gap-3 mb-4">
-                                      <div className={cn(
-                                        "w-8 h-8 rounded-lg flex items-center justify-center",
-                                        selectedOutcome === 'win' ? "bg-emerald-100 text-emerald-600" :
-                                        selectedOutcome === 'loss' ? "bg-red-100 text-red-600" :
-                                        "bg-amber-100 text-amber-600"
-                                      )}>
+                                      <div
+                                        className={cn(
+                                          'w-8 h-8 rounded-lg flex items-center justify-center',
+                                          selectedOutcome === 'win'
+                                            ? 'bg-emerald-100 text-emerald-600'
+                                            : selectedOutcome === 'loss'
+                                              ? 'bg-red-100 text-red-600'
+                                              : 'bg-amber-100 text-amber-600',
+                                        )}
+                                      >
                                         <Zap className="w-4 h-4" />
                                       </div>
                                       <h6 className="text-xs font-black uppercase tracking-[0.2em] text-slate-900">
@@ -1781,14 +2141,24 @@ export default function App() {
                                     {isAnalyzingOutcome[`${node.id}-${selectedOutcome}`] ? (
                                       <div className="flex items-center gap-3 text-slate-400">
                                         <Loader2 className="w-4 h-4 animate-spin" />
-                                        <span className="text-sm font-medium italic">Expert analysis in progress...</span>
+                                        <span className="text-sm font-medium italic">
+                                          Expert analysis in progress...
+                                        </span>
                                       </div>
                                     ) : outcomeInterpretations[`${node.id}-${selectedOutcome}`] ? (
                                       <div className="space-y-4">
                                         <div className="prose prose-slate prose-sm max-w-none prose-p:leading-relaxed prose-p:text-slate-700 prose-p:font-medium">
-                                          <Markdown>{outcomeInterpretations[`${node.id}-${selectedOutcome}`]}</Markdown>
+                                          <Markdown>
+                                            {
+                                              outcomeInterpretations[
+                                                `${node.id}-${selectedOutcome}`
+                                              ]
+                                            }
+                                          </Markdown>
                                         </div>
-                                        {outcomeInterpretations[`${node.id}-${selectedOutcome}`].startsWith('Error:') && (
+                                        {outcomeInterpretations[
+                                          `${node.id}-${selectedOutcome}`
+                                        ].startsWith('Error:') && (
                                           <button
                                             onClick={() => handleOutcomeSelect(selectedOutcome)}
                                             className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 hover:text-indigo-700 underline underline-offset-4"
@@ -1799,7 +2169,9 @@ export default function App() {
                                       </div>
                                     ) : (
                                       <div className="flex flex-col items-start gap-2">
-                                        <p className="text-slate-400 text-sm italic">Failed to generate analysis. Please try again.</p>
+                                        <p className="text-slate-400 text-sm italic">
+                                          Failed to generate analysis. Please try again.
+                                        </p>
                                         <button
                                           onClick={() => handleOutcomeSelect(selectedOutcome)}
                                           className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 hover:text-indigo-700 underline underline-offset-4"
@@ -1819,7 +2191,9 @@ export default function App() {
                                 <div className="w-4 h-4 rounded-md bg-indigo-100 flex items-center justify-center">
                                   <Zap className="w-2 h-2 text-indigo-600" />
                                 </div>
-                                <span className="text-[7px] font-black uppercase tracking-[0.2em] text-indigo-500">The Hypothesis</span>
+                                <span className="text-[7px] font-black uppercase tracking-[0.2em] text-indigo-500">
+                                  The Hypothesis
+                                </span>
                               </div>
                               <p className="text-slate-900 font-bold italic leading-relaxed text-sm md:text-base tracking-tight">
                                 "{node.hypothesis}"
@@ -1832,8 +2206,8 @@ export default function App() {
                                 onClick={handleBack}
                                 disabled={nodeHistory.length === 0}
                                 className={cn(
-                                  "flex items-center gap-2 text-[9px] font-black uppercase tracking-widest text-slate-400 hover:text-slate-900 transition-all px-3 py-1.5 rounded-lg hover:bg-slate-50",
-                                  nodeHistory.length === 0 && "opacity-0 pointer-events-none"
+                                  'flex items-center gap-2 text-[9px] font-black uppercase tracking-widest text-slate-400 hover:text-slate-900 transition-all px-3 py-1.5 rounded-lg hover:bg-slate-50',
+                                  nodeHistory.length === 0 && 'opacity-0 pointer-events-none',
                                 )}
                               >
                                 <ArrowLeft className="w-3.5 h-3.5" />
@@ -1845,12 +2219,14 @@ export default function App() {
                                   <button
                                     onClick={handleNext}
                                     className={cn(
-                                      "flex items-center gap-3 text-lg md:text-xl font-black text-slate-900 transition-all group py-1.5 px-3 rounded-xl hover:bg-slate-50",
-                                      "hover:translate-x-1"
+                                      'flex items-center gap-3 text-lg md:text-xl font-black text-slate-900 transition-all group py-1.5 px-3 rounded-xl hover:bg-slate-50',
+                                      'hover:translate-x-1',
                                     )}
                                   >
                                     <span className="relative">
-                                      {selectedOutcome && node.branches[selectedOutcome].nextNodeId ? "Next Idea" : "Skip to Next"}
+                                      {selectedOutcome && node.branches[selectedOutcome].nextNodeId
+                                        ? 'Next Idea'
+                                        : 'Skip to Next'}
                                       <span className="absolute -bottom-1 left-0 w-0 h-0.5 bg-indigo-500 transition-all group-hover:w-full rounded-full" />
                                     </span>
                                     <div className="w-10 h-10 md:w-12 md:h-12 rounded-full bg-indigo-500 flex items-center justify-center text-white shadow-md shadow-indigo-100 group-hover:scale-110 transition-transform">
@@ -1884,13 +2260,22 @@ export default function App() {
                 <div className="bg-slate-900 text-white rounded-[2.5rem] p-8 md:p-12 space-y-10">
                   <div className="space-y-2">
                     <h4 className="text-2xl font-black">Holistic Growth Strategy</h4>
-                    <p className="text-slate-400 text-base">Multi-channel leverage beyond A/B testing</p>
+                    <p className="text-slate-400 text-base">
+                      Multi-channel leverage beyond A/B testing
+                    </p>
                   </div>
                   <div className="grid md:grid-cols-3 gap-6">
                     {roadmap.holisticStrategy.map((item, i) => (
-                      <div key={i} className="bg-white/5 border border-white/10 p-6 rounded-2xl space-y-3 hover:bg-white/10 transition-colors">
-                        <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-indigo-400">{item.channel}</span>
-                        <p className="text-sm text-slate-300 leading-relaxed font-medium">{item.recommendation}</p>
+                      <div
+                        key={i}
+                        className="bg-white/5 border border-white/10 p-6 rounded-2xl space-y-3 hover:bg-white/10 transition-colors"
+                      >
+                        <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-indigo-400">
+                          {item.channel}
+                        </span>
+                        <p className="text-sm text-slate-300 leading-relaxed font-medium">
+                          {item.recommendation}
+                        </p>
                       </div>
                     ))}
                   </div>
@@ -1899,7 +2284,9 @@ export default function App() {
                 {/* Competitive Positioning */}
                 <div className="bg-white border-2 border-slate-100 rounded-[2.5rem] p-8 md:p-12 space-y-10">
                   <div className="space-y-3">
-                    <h4 className="text-3xl font-black tracking-tight text-slate-900">Competitive Positioning</h4>
+                    <h4 className="text-3xl font-black tracking-tight text-slate-900">
+                      Competitive Positioning
+                    </h4>
                     <p className="text-slate-500 text-base max-w-3xl leading-relaxed">
                       {roadmap.competitivePositioning.description}
                     </p>
@@ -1909,12 +2296,19 @@ export default function App() {
                     <table className="w-full border-collapse min-w-[800px]">
                       <thead>
                         <tr className="border-b border-slate-100">
-                          <th className="text-left py-6 px-4 text-[10px] font-black uppercase tracking-widest text-slate-400">Dimension</th>
+                          <th className="text-left py-6 px-4 text-[10px] font-black uppercase tracking-widest text-slate-400">
+                            Dimension
+                          </th>
                           {roadmap.competitivePositioning.competitors.map((comp, i) => (
-                            <th key={i} className={cn(
-                              "text-left py-6 px-4 text-[10px] font-black uppercase tracking-widest",
-                              i === 0 ? "text-indigo-600 bg-indigo-50/50 rounded-t-2xl" : "text-slate-400"
-                            )}>
+                            <th
+                              key={i}
+                              className={cn(
+                                'text-left py-6 px-4 text-[10px] font-black uppercase tracking-widest',
+                                i === 0
+                                  ? 'text-indigo-600 bg-indigo-50/50 rounded-t-2xl'
+                                  : 'text-slate-400',
+                              )}
+                            >
                               {comp.name}
                             </th>
                           ))}
@@ -1931,12 +2325,17 @@ export default function App() {
                           { label: 'Key vulnerability', key: 'keyVulnerability' },
                         ].map((dim, i) => (
                           <tr key={i} className="group hover:bg-slate-50/50 transition-colors">
-                            <td className="py-6 px-4 text-sm font-black text-slate-900">{dim.label}</td>
+                            <td className="py-6 px-4 text-sm font-black text-slate-900">
+                              {dim.label}
+                            </td>
                             {roadmap.competitivePositioning.competitors.map((comp, j) => (
-                              <td key={j} className={cn(
-                                "py-6 px-4 text-sm font-medium text-slate-600 leading-relaxed",
-                                j === 0 && "bg-indigo-50/30"
-                              )}>
+                              <td
+                                key={j}
+                                className={cn(
+                                  'py-6 px-4 text-sm font-medium text-slate-600 leading-relaxed',
+                                  j === 0 && 'bg-indigo-50/30',
+                                )}
+                              >
                                 {(comp as Record<string, unknown>)[dim.key] as string}
                               </td>
                             ))}
@@ -1952,7 +2351,9 @@ export default function App() {
                         <Zap className="w-5 h-5 text-amber-600" />
                       </div>
                       <div className="space-y-2">
-                        <span className="text-[10px] font-black uppercase tracking-widest text-amber-600">Strategic Insight</span>
+                        <span className="text-[10px] font-black uppercase tracking-widest text-amber-600">
+                          Strategic Insight
+                        </span>
                         <p className="text-amber-900 font-bold leading-relaxed">
                           {roadmap.competitivePositioning.insight}
                         </p>
@@ -2012,8 +2413,12 @@ export default function App() {
         <div className="flex flex-col md:flex-row items-center justify-between gap-6 text-sm text-gray-400">
           <p>&copy; 2026 CRO Strategist AI. Direct insights only.</p>
           <div className="flex gap-8">
-            <a href="#" className="hover:text-indigo-600 transition-colors">Methodology</a>
-            <a href="#" className="hover:text-indigo-600 transition-colors">Psychology</a>
+            <a href="#" className="hover:text-indigo-600 transition-colors">
+              Methodology
+            </a>
+            <a href="#" className="hover:text-indigo-600 transition-colors">
+              Psychology
+            </a>
           </div>
         </div>
       </footer>

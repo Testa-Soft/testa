@@ -1,9 +1,9 @@
-import { Link, NavLink, Route, Routes } from "react-router-dom";
-import { Sparkles, ListChecks, FileText } from "lucide-react";
-import AuditsListPage from "./pages/AuditsListPage";
-import AuditDetailPage from "./pages/AuditDetailPage";
-import PromptsPage from "./pages/PromptsPage";
-import { cn } from "./lib/cn";
+import { FileText, ListChecks, Sparkles } from 'lucide-react';
+import { Link, NavLink, Route, Routes } from 'react-router-dom';
+import { cn } from './lib/cn';
+import AuditDetailPage from './pages/AuditDetailPage';
+import AuditsListPage from './pages/AuditsListPage';
+import PromptsPage from './pages/PromptsPage';
 
 export default function App() {
   return (
@@ -48,10 +48,8 @@ function NavItem({
       end={end}
       className={({ isActive }) =>
         cn(
-          "flex items-center gap-2 px-3 py-1.5 rounded-md text-sm transition-colors",
-          isActive
-            ? "bg-indigo-50 text-indigo-700"
-            : "text-slate-600 hover:bg-slate-100",
+          'flex items-center gap-2 px-3 py-1.5 rounded-md text-sm transition-colors',
+          isActive ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600 hover:bg-slate-100',
         )
       }
     >

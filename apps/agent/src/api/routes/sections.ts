@@ -1,16 +1,16 @@
-import { Hono } from "hono";
-import type { ClaudeClient } from "../../ai/claude-client.js";
-import { assertSafeRunId } from "../../workflows/funnel-crawl/storage/slug.js";
-import { assertSafeSemanticSlug } from "../../workflows/funnel-crawl/classification/semantic-slug.js";
-import type { SectionIndexEntry } from "../../workflows/funnel-crawl/schemas.js";
-import { rankHaiku } from "../../workflows/funnel-crawl/search/haiku-rank.js";
-import { rankLexical } from "../../workflows/funnel-crawl/search/lexical-rank.js";
+import { Hono } from 'hono';
+import type { ClaudeClient } from '../../ai/claude-client.js';
+import { assertSafeSemanticSlug } from '../../workflows/funnel-crawl/classification/semantic-slug.js';
+import type { SectionIndexEntry } from '../../workflows/funnel-crawl/schemas.js';
+import { rankHaiku } from '../../workflows/funnel-crawl/search/haiku-rank.js';
+import { rankLexical } from '../../workflows/funnel-crawl/search/lexical-rank.js';
 import {
-  SectionSearchRequestSchema,
   type SectionSearchMatch,
+  SectionSearchRequestSchema,
   type SectionSearchResponseData,
-} from "../../workflows/funnel-crawl/search/search-schemas.js";
-import { loadManifest } from "./sections-manifest-loader.js";
+} from '../../workflows/funnel-crawl/search/search-schemas.js';
+import { assertSafeRunId } from '../../workflows/funnel-crawl/storage/slug.js';
+import { loadManifest } from './sections-manifest-loader.js';
 
 /**
  * Semantic section routes.
@@ -43,168 +43,158 @@ export interface SectionsRoutesDeps {
 export function createSectionsRoutes(deps: SectionsRoutesDeps): Hono {
   const app = new Hono();
 
-  app.get(
-    "/workflows/funnel-crawl/runs/:runId/sections",
-    async (c) => {
-      const runId = c.req.param("runId");
+  app.get('/workflows/funnel-crawl/runs/:runId/sections', async (c) => {
+    const runId = c.req.param('runId');
 
+    try {
+      assertSafeRunId(runId);
+    } catch (err) {
+      return c.json(
+        {
+          success: false,
+          error: err instanceof Error ? err.message : 'Invalid runId',
+        },
+        400,
+      );
+    }
+
+    const slug = c.req.query('slug');
+
+    const loaded = await loadManifest(runId);
+    if (!loaded) {
+      return c.json(
+        {
+          success: false,
+          error: `Manifest not found or invalid for run "${runId}"`,
+        },
+        404,
+      );
+    }
+
+    const { manifest } = loaded;
+
+    // Single-slug lookup mode.
+    if (slug !== undefined) {
       try {
-        assertSafeRunId(runId);
+        assertSafeSemanticSlug(slug);
       } catch (err) {
         return c.json(
           {
             success: false,
-            error: err instanceof Error ? err.message : "Invalid runId",
+            error: err instanceof Error ? err.message : 'Invalid slug',
           },
           400,
         );
       }
 
-      const slug = c.req.query("slug");
-
-      const loaded = await loadManifest(runId);
-      if (!loaded) {
+      const entry: SectionIndexEntry | undefined = manifest.sectionIndex[slug];
+      if (!entry) {
         return c.json(
           {
             success: false,
-            error: `Manifest not found or invalid for run "${runId}"`,
+            error: `No section found for slug "${slug}" in run "${runId}"`,
           },
           404,
         );
       }
 
-      const { manifest } = loaded;
-
-      // Single-slug lookup mode.
-      if (slug !== undefined) {
-        try {
-          assertSafeSemanticSlug(slug);
-        } catch (err) {
-          return c.json(
-            {
-              success: false,
-              error: err instanceof Error ? err.message : "Invalid slug",
-            },
-            400,
-          );
-        }
-
-        const entry: SectionIndexEntry | undefined =
-          manifest.sectionIndex[slug];
-        if (!entry) {
-          return c.json(
-            {
-              success: false,
-              error: `No section found for slug "${slug}" in run "${runId}"`,
-            },
-            404,
-          );
-        }
-
-        return c.json({
-          success: true,
-          data: {
-            semanticSlug: entry.semanticSlug,
-            screenshotUrl: entry.screenshotPath,
-            entry,
-          },
-        });
-      }
-
-      // List mode — all sections for the run.
-      const entries = Object.values(manifest.sectionIndex);
       return c.json({
         success: true,
-        data: entries,
-        meta: {
-          total: entries.length,
-          pageCount: manifest.pageCount,
-          runId: manifest.runId,
-          manifestUrl: manifest.manifestUrl,
+        data: {
+          semanticSlug: entry.semanticSlug,
+          screenshotUrl: entry.screenshotPath,
+          entry,
         },
       });
-    },
-  );
+    }
 
-  app.post(
-    "/workflows/funnel-crawl/runs/:runId/sections/search",
-    async (c) => {
-      const runId = c.req.param("runId");
+    // List mode — all sections for the run.
+    const entries = Object.values(manifest.sectionIndex);
+    return c.json({
+      success: true,
+      data: entries,
+      meta: {
+        total: entries.length,
+        pageCount: manifest.pageCount,
+        runId: manifest.runId,
+        manifestUrl: manifest.manifestUrl,
+      },
+    });
+  });
 
-      try {
-        assertSafeRunId(runId);
-      } catch (err) {
-        return c.json(
-          {
-            success: false,
-            error: err instanceof Error ? err.message : "Invalid runId",
-          },
-          400,
-        );
-      }
+  app.post('/workflows/funnel-crawl/runs/:runId/sections/search', async (c) => {
+    const runId = c.req.param('runId');
 
-      let rawBody: unknown;
-      try {
-        rawBody = await c.req.json();
-      } catch {
-        return c.json(
-          { success: false, error: "Invalid JSON body" },
-          400,
-        );
-      }
+    try {
+      assertSafeRunId(runId);
+    } catch (err) {
+      return c.json(
+        {
+          success: false,
+          error: err instanceof Error ? err.message : 'Invalid runId',
+        },
+        400,
+      );
+    }
 
-      const parsed = SectionSearchRequestSchema.safeParse(rawBody);
-      if (!parsed.success) {
-        return c.json(
-          {
-            success: false,
-            error: `Invalid search request: ${parsed.error.message}`,
-          },
-          400,
-        );
-      }
-      const { query, topK } = parsed.data;
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ success: false, error: 'Invalid JSON body' }, 400);
+    }
 
-      const loaded = await loadManifest(runId);
-      if (!loaded) {
-        return c.json(
-          {
-            success: false,
-            error: `Manifest not found or invalid for run "${runId}"`,
-          },
-          404,
-        );
-      }
+    const parsed = SectionSearchRequestSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        {
+          success: false,
+          error: `Invalid search request: ${parsed.error.message}`,
+        },
+        400,
+      );
+    }
+    const { query, topK } = parsed.data;
 
-      const sections = Object.values(loaded.manifest.sectionIndex);
+    const loaded = await loadManifest(runId);
+    if (!loaded) {
+      return c.json(
+        {
+          success: false,
+          error: `Manifest not found or invalid for run "${runId}"`,
+        },
+        404,
+      );
+    }
 
-      if (sections.length === 0) {
-        const emptyBody: SectionSearchResponseData = {
-          query,
-          strategy: "lexical",
-          matches: [],
-        };
-        return c.json({ success: true, data: emptyBody });
-      }
+    const sections = Object.values(loaded.manifest.sectionIndex);
 
-      let matches: SectionSearchMatch[];
-      let strategy: "haiku" | "lexical";
-      try {
-        matches = await rankHaiku(deps.claude, query, sections, topK);
-        strategy = "haiku";
-      } catch {
-        matches = rankLexical(query, sections, topK);
-        strategy = "lexical";
-      }
-
-      const body: SectionSearchResponseData = {
+    if (sections.length === 0) {
+      const emptyBody: SectionSearchResponseData = {
         query,
-        strategy,
-        matches,
+        strategy: 'lexical',
+        matches: [],
       };
-      return c.json({ success: true, data: body });
-    },
-  );
+      return c.json({ success: true, data: emptyBody });
+    }
+
+    let matches: SectionSearchMatch[];
+    let strategy: 'haiku' | 'lexical';
+    try {
+      matches = await rankHaiku(deps.claude, query, sections, topK);
+      strategy = 'haiku';
+    } catch {
+      matches = rankLexical(query, sections, topK);
+      strategy = 'lexical';
+    }
+
+    const body: SectionSearchResponseData = {
+      query,
+      strategy,
+      matches,
+    };
+    return c.json({ success: true, data: body });
+  });
 
   return app;
 }

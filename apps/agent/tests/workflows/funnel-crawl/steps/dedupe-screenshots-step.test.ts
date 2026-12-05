@@ -1,15 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import sharp from "sharp";
-import { writeFile, mkdir, rm } from "node:fs/promises";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { randomUUID } from "node:crypto";
-import { createAgentContext } from "../../../../src/core/agent-context.js";
-import { dedupeScreenshotsStep } from "../../../../src/workflows/funnel-crawl/steps/dedupe-screenshots-step.js";
+import { randomUUID } from 'node:crypto';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import sharp from 'sharp';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createAgentContext } from '../../../../src/core/agent-context.js';
 import type {
   CrawlStepOutput,
   RawPageRecord,
-} from "../../../../src/workflows/funnel-crawl/schemas.js";
+} from '../../../../src/workflows/funnel-crawl/schemas.js';
+import { dedupeScreenshotsStep } from '../../../../src/workflows/funnel-crawl/steps/dedupe-screenshots-step.js';
 
 let testDir: string;
 
@@ -28,8 +28,7 @@ async function checkerboardJpeg(): Promise<Buffer> {
   const pixels = Buffer.alloc(w * h * 3);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      const isWhite =
-        (Math.floor(x / blockSize) + Math.floor(y / blockSize)) % 2 === 0;
+      const isWhite = (Math.floor(x / blockSize) + Math.floor(y / blockSize)) % 2 === 0;
       const val = isWhite ? 255 : 0;
       const idx = (y * w + x) * 3;
       pixels[idx] = val;
@@ -45,7 +44,7 @@ async function checkerboardJpeg(): Promise<Buffer> {
 beforeEach(async () => {
   testDir = join(tmpdir(), `dedup-step-test-${randomUUID()}`);
   await mkdir(testDir, { recursive: true });
-  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(console, 'log').mockImplementation(() => {});
 });
 
 afterEach(async () => {
@@ -64,11 +63,11 @@ function makePage(
     seq,
     url: `https://example.com/page-${seq}`,
     title: `Page ${seq}`,
-    pageType: "landing",
+    pageType: 'landing',
     pathString: `example.com/page-${seq}`,
     depth: 0,
     isTerminal: false,
-    reasoning: "test",
+    reasoning: 'test',
     fullPageScreenshot: `pages/${seq}/full.jpg`,
     fullPageScreenshotAbsolutePath: absPath,
     fullPageSizeBytes: 10_000,
@@ -81,8 +80,8 @@ function makePage(
 
 function makeCrawlOutput(pages: RawPageRecord[]): CrawlStepOutput {
   return {
-    runId: "test-run",
-    startUrl: "https://example.com/",
+    runId: 'test-run',
+    startUrl: 'https://example.com/',
     pages,
     cacheStats: { cacheHits: 0, cacheMisses: pages.length, cacheSize: 0 },
     durationMs: 1000,
@@ -92,30 +91,30 @@ function makeCrawlOutput(pages: RawPageRecord[]): CrawlStepOutput {
 function contextWithCrawlOutput(output: CrawlStepOutput) {
   return createAgentContext({
     runId: output.runId,
-    workflowName: "funnel-crawl",
-  }).withStepResult("crawl-funnel", {
-    stepId: "crawl-funnel",
-    status: "completed",
+    workflowName: 'funnel-crawl',
+  }).withStepResult('crawl-funnel', {
+    stepId: 'crawl-funnel',
+    status: 'completed',
     output,
     startedAt: new Date(),
   });
 }
 
-describe("dedupeScreenshotsStep", () => {
-  it("throws StepError when crawl-funnel output is missing", async () => {
+describe('dedupeScreenshotsStep', () => {
+  it('throws StepError when crawl-funnel output is missing', async () => {
     const ctx = createAgentContext({
-      runId: "test",
-      workflowName: "funnel-crawl",
+      runId: 'test',
+      workflowName: 'funnel-crawl',
     });
     await expect(dedupeScreenshotsStep.execute({}, ctx)).rejects.toThrow(
       /crawl-funnel step produced no output/,
     );
   });
 
-  it("removes visually duplicate pages (same URL)", async () => {
-    const img1 = join(testDir, "page1.jpg");
-    const img2 = join(testDir, "page2.jpg");
-    const img3 = join(testDir, "page3.jpg");
+  it('removes visually duplicate pages (same URL)', async () => {
+    const img1 = join(testDir, 'page1.jpg');
+    const img2 = join(testDir, 'page2.jpg');
+    const img3 = join(testDir, 'page3.jpg');
 
     const sameBuf = await solidJpeg(100, 100, 100);
     await writeFile(img1, sameBuf);
@@ -126,9 +125,9 @@ describe("dedupeScreenshotsStep", () => {
     // share a URL → collapse via visual hash; page 3 has its own URL +
     // distinct image so it stays.
     const output = makeCrawlOutput([
-      makePage(1, img1, { url: "https://example.com/a" }),
-      makePage(2, img2, { url: "https://example.com/a" }),
-      makePage(3, img3, { url: "https://example.com/b" }),
+      makePage(1, img1, { url: 'https://example.com/a' }),
+      makePage(2, img2, { url: 'https://example.com/a' }),
+      makePage(3, img3, { url: 'https://example.com/b' }),
     ]);
     const ctx = contextWithCrawlOutput(output);
 
@@ -136,13 +135,13 @@ describe("dedupeScreenshotsStep", () => {
     expect(result.pages).toHaveLength(2);
     expect(result.pages[0]!.seq).toBe(1);
     expect(result.pages[1]!.seq).toBe(2);
-    expect(result.runId).toBe("test-run");
-    expect(result.startUrl).toBe("https://example.com/");
+    expect(result.runId).toBe('test-run');
+    expect(result.startUrl).toBe('https://example.com/');
   });
 
-  it("passes through all pages when DEDUPE_SCREENSHOTS=false", async () => {
-    const img1 = join(testDir, "page1.jpg");
-    const img2 = join(testDir, "page2.jpg");
+  it('passes through all pages when DEDUPE_SCREENSHOTS=false', async () => {
+    const img1 = join(testDir, 'page1.jpg');
+    const img2 = join(testDir, 'page2.jpg');
 
     const sameBuf = await solidJpeg(100, 100, 100);
     await writeFile(img1, sameBuf);
@@ -151,23 +150,23 @@ describe("dedupeScreenshotsStep", () => {
     const output = makeCrawlOutput([makePage(1, img1), makePage(2, img2)]);
     const ctx = contextWithCrawlOutput(output);
 
-    const originalEnv = process.env["DEDUPE_SCREENSHOTS"];
+    const originalEnv = process.env['DEDUPE_SCREENSHOTS'];
     try {
-      process.env["DEDUPE_SCREENSHOTS"] = "false";
+      process.env['DEDUPE_SCREENSHOTS'] = 'false';
       const result = await dedupeScreenshotsStep.execute({}, ctx);
       // Both pages kept despite being identical
       expect(result.pages).toHaveLength(2);
     } finally {
       if (originalEnv === undefined) {
-        delete process.env["DEDUPE_SCREENSHOTS"];
+        delete process.env['DEDUPE_SCREENSHOTS'];
       } else {
-        process.env["DEDUPE_SCREENSHOTS"] = originalEnv;
+        process.env['DEDUPE_SCREENSHOTS'] = originalEnv;
       }
     }
   });
 
-  it("preserves cacheStats and runId in output", async () => {
-    const img = join(testDir, "page1.jpg");
+  it('preserves cacheStats and runId in output', async () => {
+    const img = join(testDir, 'page1.jpg');
     await writeFile(img, await solidJpeg(50, 50, 50));
 
     const output = makeCrawlOutput([makePage(1, img)]);
@@ -180,11 +179,11 @@ describe("dedupeScreenshotsStep", () => {
       cacheMisses: 3,
       cacheSize: 8,
     });
-    expect(result.runId).toBe("test-run");
+    expect(result.runId).toBe('test-run');
   });
 
-  it("has correct step metadata", () => {
-    expect(dedupeScreenshotsStep.id).toBe("dedupe-screenshots");
-    expect(dedupeScreenshotsStep.dependencies).toEqual(["crawl-funnel"]);
+  it('has correct step metadata', () => {
+    expect(dedupeScreenshotsStep.id).toBe('dedupe-screenshots');
+    expect(dedupeScreenshotsStep.dependencies).toEqual(['crawl-funnel']);
   });
 });

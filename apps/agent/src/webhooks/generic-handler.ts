@@ -1,5 +1,5 @@
 export interface GenericWebhookEvent {
-  readonly source: "generic";
+  readonly source: 'generic';
   readonly payload: Record<string, unknown>;
   readonly headers: Readonly<Record<string, string>>;
 }
@@ -11,7 +11,7 @@ export function parseGenericWebhook(
   const payload = JSON.parse(body) as Record<string, unknown>;
 
   return {
-    source: "generic",
+    source: 'generic',
     payload,
     headers,
   };

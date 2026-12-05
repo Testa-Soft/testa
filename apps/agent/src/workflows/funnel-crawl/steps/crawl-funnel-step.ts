@@ -1,22 +1,22 @@
-import { chromium } from "playwright";
-import { acquireBrowserSlot } from "../../../ai/browser-gate.js";
-import type { WorkflowStep } from "../../../core/types.js";
-import type { ClaudeClient } from "../../../ai/claude-client.js";
-import { StepError } from "../../../core/errors.js";
+import { chromium } from 'playwright';
+import { acquireBrowserSlot } from '../../../ai/browser-gate.js';
+import type { ClaudeClient } from '../../../ai/claude-client.js';
+import { StepError } from '../../../core/errors.js';
+import type { WorkflowStep } from '../../../core/types.js';
+import { buildBrowserContextOptions } from '../browser/context-options.js';
+import { CrawlSession } from '../crawler/crawl-session.js';
+import { setTestEmail } from '../crawler/field-matcher.js';
+import { runHeuristicCrawl } from '../crawler/heuristic-crawl-loop.js';
+import { TranscriptCollector } from '../crawler/transcript.js';
+import { resolveExplicitMode } from '../mode/detect-mode.js';
 import {
-  CrawlStepOutputSchema,
-  FunnelCrawlInputSchema,
   type CrawlStepOutput,
+  CrawlStepOutputSchema,
   type FunnelCrawlInput,
-} from "../schemas.js";
-import { CrawlSession } from "../crawler/crawl-session.js";
-import { ScreenshotStore, resolveRunId } from "../storage/screenshot-store.js";
-import { runHeuristicCrawl } from "../crawler/heuristic-crawl-loop.js";
-import { TranscriptCollector } from "../crawler/transcript.js";
-import { setTestEmail } from "../crawler/field-matcher.js";
-import { resolveExplicitMode } from "../mode/detect-mode.js";
-import { buildBrowserContextOptions } from "../browser/context-options.js";
-import type { CrawlerLogger } from "../types.js";
+  FunnelCrawlInputSchema,
+} from '../schemas.js';
+import { ScreenshotStore, resolveRunId } from '../storage/screenshot-store.js';
+import type { CrawlerLogger } from '../types.js';
 
 /**
  * Creates the crawl-funnel step.
@@ -46,10 +46,10 @@ export function createCrawlFunnelStep(options?: {
   };
 
   return {
-    id: "crawl-funnel",
-    name: "Crawl Funnel",
+    id: 'crawl-funnel',
+    name: 'Crawl Funnel',
     description:
-      "Drives a headless browser through the funnel, captures full-page screenshots of every distinct state",
+      'Drives a headless browser through the funnel, captures full-page screenshots of every distinct state',
     dependencies: [],
     inputSchema: FunnelCrawlInputSchema,
     outputSchema: CrawlStepOutputSchema,
@@ -58,8 +58,8 @@ export function createCrawlFunnelStep(options?: {
       const claude = options?.claude;
       if (!claude) {
         throw new StepError(
-          "crawl-funnel",
-          "crawl-funnel step requires a ClaudeClient instance via options.claude",
+          'crawl-funnel',
+          'crawl-funnel step requires a ClaudeClient instance via options.claude',
         );
       }
 
@@ -145,9 +145,7 @@ export function createCrawlFunnelStep(options?: {
         const pages = [...session.getPages()];
         const durationMs = Date.now() - startTime;
 
-        logger.info(
-          `Crawl complete: ${pages.length} pages captured in ${durationMs}ms`,
-        );
+        logger.info(`Crawl complete: ${pages.length} pages captured in ${durationMs}ms`);
 
         return {
           runId,
@@ -163,12 +161,12 @@ export function createCrawlFunnelStep(options?: {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         throw new StepError(
-          "crawl-funnel",
+          'crawl-funnel',
           `Crawl failed: ${msg}`,
           err instanceof Error ? err : undefined,
         );
       } finally {
-        logger.info("Closing browser");
+        logger.info('Closing browser');
         await browser.close().catch(() => {});
         releaseBrowserSlot();
       }

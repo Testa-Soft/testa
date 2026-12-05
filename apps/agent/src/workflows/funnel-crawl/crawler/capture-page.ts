@@ -1,16 +1,13 @@
-import type { Page } from "playwright";
-import {
-  hashPageContent,
-  prepareForScreenshot,
-} from "../browser/page-utils.js";
-import { captureFullPage } from "../browser/page-capture.js";
-import { detectSections } from "../browser/sections.js";
-import { captureSectionScreenshots } from "../browser/capture-sections.js";
-import { urlToSlug, labelToSlug } from "../storage/slug.js";
-import type { RawPageRecord, RawSectionRecord } from "../schemas.js";
-import type { CrawlSession } from "./crawl-session.js";
-import type { ScreenshotStore } from "../storage/screenshot-store.js";
-import type { CrawlerLogger } from "../types.js";
+import type { Page } from 'playwright';
+import { captureSectionScreenshots } from '../browser/capture-sections.js';
+import { captureFullPage } from '../browser/page-capture.js';
+import { hashPageContent, prepareForScreenshot } from '../browser/page-utils.js';
+import { detectSections } from '../browser/sections.js';
+import type { RawPageRecord, RawSectionRecord } from '../schemas.js';
+import type { ScreenshotStore } from '../storage/screenshot-store.js';
+import { labelToSlug, urlToSlug } from '../storage/slug.js';
+import type { CrawlerLogger } from '../types.js';
+import type { CrawlSession } from './crawl-session.js';
 
 export interface CapturePageOptions {
   readonly page: Page;
@@ -75,7 +72,7 @@ export async function capturePage(opts: CapturePageOptions): Promise<CaptureResu
   // Wait for at least one visible content element (catches SPA transitions
   // where the DOM is empty during page swap)
   await page
-    .waitForSelector("h1, h2, h3, h4, p, img, form, button", { timeout: 3000 })
+    .waitForSelector('h1, h2, h3, h4, p, img, form, button', { timeout: 3000 })
     .catch(() => {});
 
   // Full-page screenshot. `captureFullPage` scrolls to the top and parks
@@ -83,7 +80,7 @@ export async function capturePage(opts: CapturePageOptions): Promise<CaptureResu
   // the document's bottom edge for the duration of the shot, then reverts —
   // otherwise Chromium paints them at `y = viewportHeight`, mid-document.
   const fullBuffer = await captureFullPage(page, {
-    type: "jpeg",
+    type: 'jpeg',
     quality: 80,
   });
 
@@ -106,26 +103,16 @@ export async function capturePage(opts: CapturePageOptions): Promise<CaptureResu
   if (!urlDrifted) {
     try {
       const sectionInfos = await detectSections(page);
-      const sectionCapture = await captureSectionScreenshots(
-        page,
-        sectionInfos,
-        {
-          viewportWidth: config.viewportWidth,
-          viewportHeight: config.viewportHeight,
-        },
-      );
+      const sectionCapture = await captureSectionScreenshots(page, sectionInfos, {
+        viewportWidth: config.viewportWidth,
+        viewportHeight: config.viewportHeight,
+      });
 
       for (let i = 0; i < sectionCapture.results.length; i++) {
         const cap = sectionCapture.results[i]!;
         const secSeq = i + 1;
         const secSlug = labelToSlug(cap.info.label);
-        const secRef = await store.writeSection(
-          pageSeq,
-          pageSlug,
-          secSeq,
-          secSlug,
-          cap.buffer,
-        );
+        const secRef = await store.writeSection(pageSeq, pageSlug, secSeq, secSlug, cap.buffer);
 
         sections.push({
           seq: secSeq,
@@ -150,9 +137,7 @@ export async function capturePage(opts: CapturePageOptions): Promise<CaptureResu
   // Build page record — use original URL for title fallback if drifted
   const title = await page.title();
   const parsedUrl = new URL(url);
-  const pathString =
-    parsedUrl.hostname +
-    (parsedUrl.pathname === "/" ? "" : parsedUrl.pathname);
+  const pathString = parsedUrl.hostname + (parsedUrl.pathname === '/' ? '' : parsedUrl.pathname);
 
   const record: RawPageRecord = {
     seq: pageSeq,
@@ -173,9 +158,7 @@ export async function capturePage(opts: CapturePageOptions): Promise<CaptureResu
 
   session.addPage(record);
 
-  logger.info(
-    `Page ${pageSeq}: ${title} — ${sections.length} sections captured`,
-  );
+  logger.info(`Page ${pageSeq}: ${title} — ${sections.length} sections captured`);
 
   return {
     captured: true,

@@ -14,35 +14,30 @@
  * required. Returns the same `CompetitiveResult` shape — downstream unchanged.
  */
 
-import type Anthropic from "@anthropic-ai/sdk";
-import type { z } from "zod";
-import type { VisualAnalystObservation } from "./visual-analyst.js";
-import { generateWithGeminiVertex } from "../../ai/fallback-router.js";
-import { buildCompetitivePrompt, type RoadmapPromptInputs } from "../shared/prompts.js";
-import {
-  competitivePartialSchema,
-  COMPETITIVE_SCHEMA_HINT,
-} from "../roadmap/service.js";
-import { MODELS } from "../../config.js";
-import { getPrompt } from "../console/prompt-registry.js";
+import type Anthropic from '@anthropic-ai/sdk';
+import type { z } from 'zod';
+import { generateWithGeminiVertex } from '../../ai/fallback-router.js';
+import { MODELS } from '../../config.js';
+import { getPrompt } from '../console/prompt-registry.js';
+import { COMPETITIVE_SCHEMA_HINT, competitivePartialSchema } from '../roadmap/service.js';
+import { type RoadmapPromptInputs, buildCompetitivePrompt } from '../shared/prompts.js';
+import type { VisualAnalystObservation } from './visual-analyst.js';
 
 const DEFAULT_MODEL = MODELS.geminiIdeaGen;
-const ROADMAP_PROMPT_NAME = "roadmap.system";
+const ROADMAP_PROMPT_NAME = 'roadmap.system';
 
 export type CompetitiveResult = z.infer<typeof competitivePartialSchema>;
 
 /** Format observations as text for the competitive prompt. */
-function formatObservationsText(
-  observations: readonly VisualAnalystObservation[],
-): string {
+function formatObservationsText(observations: readonly VisualAnalystObservation[]): string {
   return observations
     .map(
       (obs) =>
         `PAGE: "${obs.pageTitle}" (${obs.pageUrl})
-  Issues: ${obs.issues.join("; ")}
-  Opportunities: ${obs.opportunities.join("; ")}`,
+  Issues: ${obs.issues.join('; ')}
+  Opportunities: ${obs.opportunities.join('; ')}`,
     )
-    .join("\n\n");
+    .join('\n\n');
 }
 
 /**
@@ -97,8 +92,8 @@ export class CompetitiveResearcher {
     const promptInputs: RoadmapPromptInputs = {
       selectedTests: [],
       objective: businessContext,
-      trafficVolume: "Unknown",
-      monthlyTransactions: "Unknown",
+      trafficVolume: 'Unknown',
+      monthlyTransactions: 'Unknown',
       baselineCR: 0,
       observationsText,
     };
@@ -118,8 +113,8 @@ export class CompetitiveResearcher {
         // Observability — attribute this Gemini call to the competitive step
         // so it shows up as `competitive-researcher` in the console timeline
         // and call log (auditId/jobId come from the ambient LLM context).
-        op: "competitive_research",
-        taskName: "competitive-researcher",
+        op: 'competitive_research',
+        taskName: 'competitive-researcher',
         promptName: ROADMAP_PROMPT_NAME,
       });
 
@@ -130,14 +125,14 @@ export class CompetitiveResearcher {
       return validated;
     } catch (err) {
       console.warn(
-        "[CRO:competitive-researcher] Failed:",
+        '[CRO:competitive-researcher] Failed:',
         err instanceof Error ? err.message : err,
       );
       return {
         competitivePositioning: {
-          description: "Competitive analysis unavailable — Gemini competitive call failed.",
+          description: 'Competitive analysis unavailable — Gemini competitive call failed.',
           competitors: [],
-          insight: "Unable to generate competitive insights at this time.",
+          insight: 'Unable to generate competitive insights at this time.',
         },
       };
     }

@@ -22,9 +22,11 @@
  * quietly turn every page into zero-signal output. See `warnOnce` and
  * the `warnedKeys` dedupe set below.
  */
-import type Anthropic from "@anthropic-ai/sdk";
-import type { z } from "zod";
-import type { PageSnapshot } from "../types.js";
+import type Anthropic from '@anthropic-ai/sdk';
+import type { z } from 'zod';
+import type { PageSnapshot } from '../types.js';
+
+type ToolInputSchema = import('@anthropic-ai/sdk/resources/messages.js').Tool.InputSchema;
 
 export const MAX_SCOUT_RETRIES = 5;
 const DEFAULT_MAX_TOKENS = 1024;
@@ -35,25 +37,19 @@ const DEFAULT_MAX_TOKENS = 1024;
 // for the lifetime of the process. Tests should call
 // `_resetWarnedKeysForTests()` between cases.
 type SilentFailureCategory =
-  | "no-tool-block"
-  | "schema-parse"
-  | "caught-error"
-  | "retries-exhausted";
+  | 'no-tool-block'
+  | 'schema-parse'
+  | 'caught-error'
+  | 'retries-exhausted';
 
 const warnedKeys = new Set<string>();
 
-function warnOnce(
-  toolName: string,
-  category: SilentFailureCategory,
-  detail: string,
-): void {
+function warnOnce(toolName: string, category: SilentFailureCategory, detail: string): void {
   const key = `${toolName}:${category}`;
   if (warnedKeys.has(key)) return;
   warnedKeys.add(key);
   // eslint-disable-next-line no-console
-  console.warn(
-    `[scout:${toolName}] ${category}: ${detail} — returning empty fallback`,
-  );
+  console.warn(`[scout:${toolName}] ${category}: ${detail} — returning empty fallback`);
 }
 
 /**
@@ -134,24 +130,19 @@ export async function runScout<T, Input = PageSnapshot>(
             description: spec.toolDescription,
             // Anthropic SDK types for input_schema are strict; we always
             // supply a valid JSON Schema object here.
-            input_schema:
-              spec.inputSchema as unknown as import("@anthropic-ai/sdk/resources/messages.js").Tool.InputSchema,
+            input_schema: spec.inputSchema as unknown as ToolInputSchema,
           },
         ],
-        tool_choice: { type: "tool", name: spec.toolName },
-        messages: [{ role: "user", content: userMessage }],
+        tool_choice: { type: 'tool', name: spec.toolName },
+        messages: [{ role: 'user', content: userMessage }],
       });
 
-      const toolBlock = response.content.find(
-        (block) => block.type === "tool_use",
-      );
-      if (!toolBlock || toolBlock.type !== "tool_use") {
-        const contentTypes = response.content
-          .map((block) => block.type)
-          .join(",");
+      const toolBlock = response.content.find((block) => block.type === 'tool_use');
+      if (!toolBlock || toolBlock.type !== 'tool_use') {
+        const contentTypes = response.content.map((block) => block.type).join(',');
         warnOnce(
           spec.toolName,
-          "no-tool-block",
+          'no-tool-block',
           `model returned no tool_use block (content types: [${contentTypes}])`,
         );
         return spec.emptyFallback();
@@ -161,9 +152,9 @@ export async function runScout<T, Input = PageSnapshot>(
       if (!parsed.success) {
         const firstIssue = parsed.error.issues[0];
         const issueDetail = firstIssue
-          ? `${firstIssue.path.join(".") || "<root>"}: ${firstIssue.message}`
-          : "unknown parse error";
-        warnOnce(spec.toolName, "schema-parse", issueDetail);
+          ? `${firstIssue.path.join('.') || '<root>'}: ${firstIssue.message}`
+          : 'unknown parse error';
+        warnOnce(spec.toolName, 'schema-parse', issueDetail);
         return spec.emptyFallback();
       }
 
@@ -184,23 +175,19 @@ export async function runScout<T, Input = PageSnapshot>(
       if (isRetryable) {
         warnOnce(
           spec.toolName,
-          "retries-exhausted",
+          'retries-exhausted',
           `status=${status} after ${maxRetries} retries`,
         );
       } else {
         const errName =
           (err as { name?: string })?.name ??
           (err as { constructor?: { name?: string } })?.constructor?.name ??
-          "Error";
+          'Error';
         const firstLine = String((err as { message?: string })?.message ?? err)
-          .split("\n")[0]
+          .split('\n')[0]
           ?.slice(0, 200);
-        const statusPart = status !== undefined ? ` (status=${status})` : "";
-        warnOnce(
-          spec.toolName,
-          "caught-error",
-          `${errName}${statusPart}: ${firstLine}`,
-        );
+        const statusPart = status !== undefined ? ` (status=${status})` : '';
+        warnOnce(spec.toolName, 'caught-error', `${errName}${statusPart}: ${firstLine}`);
       }
       return spec.emptyFallback();
     }

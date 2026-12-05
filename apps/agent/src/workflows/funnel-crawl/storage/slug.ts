@@ -12,18 +12,14 @@ const DEFAULT_MAX_LEN = 80;
 function sanitize(raw: string, maxLen: number): string {
   return raw
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/_+/g, "_")
-    .replace(/^[_-]+|[_-]+$/g, "")
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^[_-]+|[_-]+$/g, '')
     .slice(0, maxLen);
 }
 
 /** Sanitize a candidate slug with a fallback if empty. */
-export function safeSlug(
-  raw: string,
-  fallback: string,
-  maxLen = DEFAULT_MAX_LEN,
-): string {
+export function safeSlug(raw: string, fallback: string, maxLen = DEFAULT_MAX_LEN): string {
   const s = sanitize(raw, maxLen);
   return s || fallback;
 }
@@ -38,10 +34,10 @@ export function safeSlug(
 export function urlToSlug(url: string, maxLen = DEFAULT_MAX_LEN): string {
   try {
     const parsed = new URL(url);
-    const raw = `${parsed.pathname}${parsed.search}`.replace(/^\//, "");
-    return safeSlug(raw, "home", maxLen);
+    const raw = `${parsed.pathname}${parsed.search}`.replace(/^\//, '');
+    return safeSlug(raw, 'home', maxLen);
   } catch {
-    return safeSlug(url, "page", maxLen);
+    return safeSlug(url, 'page', maxLen);
   }
 }
 
@@ -50,12 +46,12 @@ export function urlToSlug(url: string, maxLen = DEFAULT_MAX_LEN): string {
  * Fallback is "section".
  */
 export function labelToSlug(label: string, maxLen = 40): string {
-  return safeSlug(label, "section", maxLen);
+  return safeSlug(label, 'section', maxLen);
 }
 
 /** Zero-pad a sequence number to a fixed width (default 3). */
 export function seqPrefix(n: number, width = 3): string {
-  return String(n).padStart(width, "0");
+  return String(n).padStart(width, '0');
 }
 
 /** Combine sequence prefix + slug for a directory/file segment. */
@@ -68,13 +64,11 @@ export function seqSlug(n: number, slug: string, width = 3): string {
  * Throws if it contains path separators or control characters.
  */
 export function assertSafeRunId(runId: string): void {
-  if (!runId || typeof runId !== "string") {
+  if (!runId || typeof runId !== 'string') {
     throw new Error(`Invalid runId: ${String(runId)}`);
   }
   if (!/^[a-zA-Z0-9._-]+$/.test(runId)) {
-    throw new Error(
-      `Unsafe runId "${runId}": must match /^[a-zA-Z0-9._-]+$/`,
-    );
+    throw new Error(`Unsafe runId "${runId}": must match /^[a-zA-Z0-9._-]+$/`);
   }
 }
 
@@ -90,9 +84,9 @@ export function assertSafeRunId(runId: string): void {
 export function nameToSlug(name: string, maxLen = 60): string {
   const slug = name
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "")
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
     .slice(0, maxLen);
-  return slug || "crawl";
+  return slug || 'crawl';
 }

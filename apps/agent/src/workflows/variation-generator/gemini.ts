@@ -1,7 +1,7 @@
-import { GoogleGenAI } from "@google/genai";
-import { callWithRetry } from "../../cro/shared/call-with-retry.js";
-import { pLimit } from "../funnel-crawl/crawler/async-utils.js";
-import { VARIATION } from "../../config.js";
+import type { GoogleGenAI } from '@google/genai';
+import { VARIATION } from '../../config.js';
+import { callWithRetry } from '../../cro/shared/call-with-retry.js';
+import { pLimit } from '../funnel-crawl/crawler/async-utils.js';
 
 // Image-generation model for A/B variations. `gemini-3.1-flash-image-preview`
 // is NOT in the Vertex Express catalog (404 "model not found"), which silently
@@ -10,7 +10,7 @@ import { VARIATION } from "../../config.js";
 // `MODEL_GEMINI_VARIATION` so the model can be re-pointed with a secret flip
 // (e.g. to a 3.x image model once it's provisioned via the service-account path).
 export const DEFAULT_VARIATION_MODEL =
-  process.env["MODEL_GEMINI_VARIATION"] ?? "gemini-2.5-flash-image";
+  process.env['MODEL_GEMINI_VARIATION'] ?? 'gemini-2.5-flash-image';
 
 // Aggressive retry budget for variation generation. Vertex Express RPM
 // resets every minute, so 60s backoffs let us ride out quota throttling
@@ -38,11 +38,11 @@ export interface VariationResult {
 function isVariationRetryable(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return (
-    msg.includes("503") ||
-    msg.includes("429") ||
-    msg.includes("UNAVAILABLE") ||
-    msg.includes("RESOURCE_EXHAUSTED") ||
-    msg.includes("fetch failed") ||
+    msg.includes('503') ||
+    msg.includes('429') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('fetch failed') ||
     /timed out/i.test(msg)
   );
 }
@@ -85,22 +85,19 @@ export async function generateVariation(
   // Per-call jittered backoff so concurrent failed variations don't all
   // wake up at the exact same retry tick (thundering-herd → quota
   // re-exhaustion). When tests zero out baseDelayMs, jitter is also 0.
-  const backoffMs =
-    retryConfig.baseDelayMs === 0
-      ? [0, 0, 0, 0, 0]
-      : jitteredBackoffs();
+  const backoffMs = retryConfig.baseDelayMs === 0 ? [0, 0, 0, 0, 0] : jitteredBackoffs();
 
   return callWithRetry(
     async () => {
       const contextPreamble = businessContext
         ? `You are redesigning a section of a website for: ${businessContext}\n\n`
-        : "";
+        : '';
 
       const response = await client.models.generateContent({
         model,
         contents: [
           {
-            role: "user",
+            role: 'user',
             parts: [
               { inlineData: { data: base64, mimeType } },
               {
@@ -109,7 +106,7 @@ export async function generateVariation(
             ],
           },
         ],
-        config: { imageConfig: { imageSize: "1K" } },
+        config: { imageConfig: { imageSize: '1K' } },
       });
 
       const parts = response.candidates?.[0]?.content?.parts;
@@ -120,9 +117,7 @@ export async function generateVariation(
           }
         }
       }
-      throw new Error(
-        `Gemini returned no image for hypothesis: "${hypothesis}"`,
-      );
+      throw new Error(`Gemini returned no image for hypothesis: "${hypothesis}"`);
     },
     {
       label: `gemini-variation:${hypothesis.slice(0, 40)}`,
@@ -148,8 +143,6 @@ export async function generateBatch(
   mimeType: string,
   hypotheses: readonly string[],
 ): Promise<readonly VariationResult[]> {
-  const tasks = hypotheses.map(
-    (h) => () => generateVariation(client, model, base64, mimeType, h),
-  );
+  const tasks = hypotheses.map((h) => () => generateVariation(client, model, base64, mimeType, h));
   return pLimit(VARIATION.concurrency, tasks);
 }

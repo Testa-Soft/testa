@@ -1,8 +1,8 @@
-import { WorkflowBuilder } from "../../core/workflow-builder.js";
-import type { Workflow } from "../../core/types.js";
-import { VariationGeneratorInputSchema } from "./schemas.js";
-import { generateVariationsStep } from "./steps/generate-variations-step.js";
-import { writeResultsStep } from "./steps/write-results-step.js";
+import type { Workflow } from '../../core/types.js';
+import { WorkflowBuilder } from '../../core/workflow-builder.js';
+import { VariationGeneratorInputSchema } from './schemas.js';
+import { generateVariationsStep } from './steps/generate-variations-step.js';
+import { writeResultsStep } from './steps/write-results-step.js';
 
 export {
   VariationGeneratorInputSchema,
@@ -12,7 +12,7 @@ export {
   type VariationOutput,
   type GenerateStepOutput,
   type ScreenshotRef,
-} from "./schemas.js";
+} from './schemas.js';
 
 /**
  * Build the "variation-generator" workflow — a two-step linear DAG:
@@ -23,7 +23,7 @@ export {
  * Output: API URLs to the source image, generated variations, and manifest.
  */
 export function buildVariationGeneratorWorkflow(): Workflow {
-  return new WorkflowBuilder("variation-generator")
+  return new WorkflowBuilder('variation-generator')
     .description(
       "Generates A/B test variation mockups from a website screenshot using Gemini's image model",
     )

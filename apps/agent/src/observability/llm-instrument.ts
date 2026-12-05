@@ -12,24 +12,24 @@
  * SDK response shapes; missing fields just don't get logged.
  */
 
-import { createLogger } from "../logger.js";
-import { metrics } from "./datadog-metrics.js";
-import { logEvent } from "./event-log.js";
-import { getAmbientLlmContext } from "./llm-context.js";
-import { withAnthropicGate, withGeminiGate } from "../ai/global-semaphore.js";
+import { withAnthropicGate, withGeminiGate } from '../ai/global-semaphore.js';
+import { createLogger } from '../logger.js';
+import { metrics } from './datadog-metrics.js';
+import { logEvent } from './event-log.js';
+import { getAmbientLlmContext } from './llm-context.js';
 
-const log = createLogger("llm");
+const log = createLogger('llm');
 
-export type LlmProvider = "claude" | "gemini";
+export type LlmProvider = 'claude' | 'gemini';
 
 export type LlmOutcome =
-  | "ok"
-  | "rate_limit"
-  | "overloaded"
-  | "timeout"
-  | "auth"
-  | "invalid_response"
-  | "error";
+  | 'ok'
+  | 'rate_limit'
+  | 'overloaded'
+  | 'timeout'
+  | 'auth'
+  | 'invalid_response'
+  | 'error';
 
 export interface LlmCallContext {
   readonly provider: LlmProvider;
@@ -106,7 +106,7 @@ async function fireRecorder(record: LlmCallRecord): Promise<void> {
   } catch (err) {
     log.warn(
       { err: err instanceof Error ? err.message : String(err) },
-      "llm call recorder threw — observability data dropped",
+      'llm call recorder threw — observability data dropped',
     );
   }
 }
@@ -127,10 +127,7 @@ interface MaybeUsage {
   readonly finishReason?: string;
 }
 
-export async function withLlmCall<T>(
-  rawCtx: LlmCallContext,
-  fn: () => Promise<T>,
-): Promise<T> {
+export async function withLlmCall<T>(rawCtx: LlmCallContext, fn: () => Promise<T>): Promise<T> {
   // Merge ambient context (set by the audit runner via AsyncLocalStorage)
   // into the explicit ctx. Explicit fields win — call sites that already
   // pass auditId keep their precedence.
@@ -150,9 +147,9 @@ export async function withLlmCall<T>(
   // independent gates; the Gemini gate covers the CRO_PROVIDER=gemini path,
   // the cross-provider fallback, and the variation generator.
   const gated =
-    ctx.provider === "claude"
+    ctx.provider === 'claude'
       ? withAnthropicGate(fn)
-      : ctx.provider === "gemini"
+      : ctx.provider === 'gemini'
         ? withGeminiGate(fn)
         : fn();
   const start = Date.now();
@@ -162,21 +159,19 @@ export async function withLlmCall<T>(
     const usage = extractUsage(result);
     const finishReason = extractFinishReason(result);
 
-    logEvent(log, "info", {
-      event: "LLM_CALL_COMPLETED",
+    logEvent(log, 'info', {
+      event: 'LLM_CALL_COMPLETED',
       provider: ctx.provider,
       model: ctx.model,
       op: ctx.op,
-      outcome: "ok" satisfies LlmOutcome,
+      outcome: 'ok' satisfies LlmOutcome,
       durationMs,
       ...(usage.inputTokens !== undefined ? { inputTokens: usage.inputTokens } : {}),
       ...(usage.outputTokens !== undefined ? { outputTokens: usage.outputTokens } : {}),
       ...(usage.cacheCreateTokens !== undefined
         ? { cacheCreateTokens: usage.cacheCreateTokens }
         : {}),
-      ...(usage.cacheReadTokens !== undefined
-        ? { cacheReadTokens: usage.cacheReadTokens }
-        : {}),
+      ...(usage.cacheReadTokens !== undefined ? { cacheReadTokens: usage.cacheReadTokens } : {}),
       ...(finishReason ? { finishReason } : {}),
       // Correlation ids (analysis_id / job_id / url / task_name) are injected
       // globally by the logger mixin from the ambient context. run_id is the
@@ -184,22 +179,22 @@ export async function withLlmCall<T>(
       ...(ctx.runId ? { run_id: ctx.runId } : {}),
     });
 
-    metrics.distribution("llm.duration_ms", durationMs, {
+    metrics.distribution('llm.duration_ms', durationMs, {
       provider: ctx.provider,
       model: ctx.model,
       op: ctx.op,
-      outcome: "ok",
+      outcome: 'ok',
     });
-    metrics.count("llm.calls", 1, {
+    metrics.count('llm.calls', 1, {
       provider: ctx.provider,
       model: ctx.model,
       op: ctx.op,
-      outcome: "ok",
+      outcome: 'ok',
     });
 
     await fireRecorder({
       ctx,
-      outcome: "ok",
+      outcome: 'ok',
       durationMs,
       output: result,
       ...(usage.inputTokens !== undefined ? { inputTokens: usage.inputTokens } : {}),
@@ -207,9 +202,7 @@ export async function withLlmCall<T>(
       ...(usage.cacheCreateTokens !== undefined
         ? { cacheCreateTokens: usage.cacheCreateTokens }
         : {}),
-      ...(usage.cacheReadTokens !== undefined
-        ? { cacheReadTokens: usage.cacheReadTokens }
-        : {}),
+      ...(usage.cacheReadTokens !== undefined ? { cacheReadTokens: usage.cacheReadTokens } : {}),
     });
 
     return result;
@@ -219,8 +212,8 @@ export async function withLlmCall<T>(
     const message = err instanceof Error ? err.message : String(err);
     const status = (err as { status?: number }).status;
 
-    logEvent(log, "error", {
-      event: "LLM_CALL_FAILED",
+    logEvent(log, 'error', {
+      event: 'LLM_CALL_FAILED',
       provider: ctx.provider,
       model: ctx.model,
       op: ctx.op,
@@ -231,13 +224,13 @@ export async function withLlmCall<T>(
       ...(ctx.runId ? { run_id: ctx.runId } : {}),
     });
 
-    metrics.distribution("llm.duration_ms", durationMs, {
+    metrics.distribution('llm.duration_ms', durationMs, {
       provider: ctx.provider,
       model: ctx.model,
       op: ctx.op,
       outcome,
     });
-    metrics.count("llm.calls", 1, {
+    metrics.count('llm.calls', 1, {
       provider: ctx.provider,
       model: ctx.model,
       op: ctx.op,
@@ -262,15 +255,13 @@ function extractUsage(response: unknown): {
   cacheCreateTokens?: number;
   cacheReadTokens?: number;
 } {
-  if (!response || typeof response !== "object") return {};
+  if (!response || typeof response !== 'object') return {};
   const r = response as MaybeUsage;
   const usage = r.usage;
   if (!usage) return {};
   return {
-    inputTokens:
-      usage.input_tokens ?? usage.inputTokens ?? usage.promptTokenCount,
-    outputTokens:
-      usage.output_tokens ?? usage.outputTokens ?? usage.candidatesTokenCount,
+    inputTokens: usage.input_tokens ?? usage.inputTokens ?? usage.promptTokenCount,
+    outputTokens: usage.output_tokens ?? usage.outputTokens ?? usage.candidatesTokenCount,
     ...(usage.cache_creation_input_tokens !== undefined
       ? { cacheCreateTokens: usage.cache_creation_input_tokens }
       : {}),
@@ -281,30 +272,56 @@ function extractUsage(response: unknown): {
 }
 
 function extractFinishReason(response: unknown): string | undefined {
-  if (!response || typeof response !== "object") return undefined;
+  if (!response || typeof response !== 'object') return undefined;
   const r = response as MaybeUsage;
   return r.stop_reason ?? r.stopReason ?? r.finishReason;
 }
 
 function classifyError(err: unknown): LlmOutcome {
-  if (!err) return "error";
+  if (!err) return 'error';
   const message = (err instanceof Error ? err.message : String(err)).toLowerCase();
   const status = (err as { status?: number }).status;
 
-  if (status === 429 || message.includes("429") || message.includes("rate limit") || message.includes("too many requests")) {
-    return "rate_limit";
+  if (
+    status === 429 ||
+    message.includes('429') ||
+    message.includes('rate limit') ||
+    message.includes('too many requests')
+  ) {
+    return 'rate_limit';
   }
-  if (status === 503 || message.includes("503") || message.includes("overloaded") || message.includes("unavailable") || message.includes("high demand")) {
-    return "overloaded";
+  if (
+    status === 503 ||
+    message.includes('503') ||
+    message.includes('overloaded') ||
+    message.includes('unavailable') ||
+    message.includes('high demand')
+  ) {
+    return 'overloaded';
   }
-  if (status === 401 || status === 403 || message.includes("unauthorized") || message.includes("forbidden") || message.includes("api key")) {
-    return "auth";
+  if (
+    status === 401 ||
+    status === 403 ||
+    message.includes('unauthorized') ||
+    message.includes('forbidden') ||
+    message.includes('api key')
+  ) {
+    return 'auth';
   }
-  if (message.includes("timeout") || message.includes("deadline_exceeded") || message.includes("etimedout") || message.includes("fetch failed")) {
-    return "timeout";
+  if (
+    message.includes('timeout') ||
+    message.includes('deadline_exceeded') ||
+    message.includes('etimedout') ||
+    message.includes('fetch failed')
+  ) {
+    return 'timeout';
   }
-  if (message.includes("invalid json") || message.includes("invalid response") || message.includes("schema")) {
-    return "invalid_response";
+  if (
+    message.includes('invalid json') ||
+    message.includes('invalid response') ||
+    message.includes('schema')
+  ) {
+    return 'invalid_response';
   }
-  return "error";
+  return 'error';
 }

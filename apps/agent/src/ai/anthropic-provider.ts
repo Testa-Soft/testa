@@ -18,11 +18,11 @@
  * Sonnet analytical paths route through Bedrock.
  */
 
-import Anthropic from "@anthropic-ai/sdk";
-import { AnthropicBedrock } from "@anthropic-ai/bedrock-sdk";
-import { bedrockModelId } from "../config.js";
+import { AnthropicBedrock } from '@anthropic-ai/bedrock-sdk';
+import Anthropic from '@anthropic-ai/sdk';
+import { bedrockModelId } from '../config.js';
 
-export type AnthropicProvider = "direct" | "bedrock";
+export type AnthropicProvider = 'direct' | 'bedrock';
 
 export interface CreateAnthropicClientOptions {
   /**
@@ -41,26 +41,23 @@ export interface CreateAnthropicClientOptions {
  * runtime because both `Anthropic` and `AnthropicBedrock` extend
  * `BaseAnthropic` and share the same `messages` resource module surface.
  */
-export function createAnthropicClient(
-  opts: CreateAnthropicClientOptions = {},
-): Anthropic {
-  const provider = opts.provider ?? envProvider() ?? "direct";
+export function createAnthropicClient(opts: CreateAnthropicClientOptions = {}): Anthropic {
+  const provider = opts.provider ?? envProvider() ?? 'direct';
 
   // Diagnostic — visible in dev/probe runs only when DEBUG_ANTHROPIC_PROVIDER=1.
-  if (process.env["DEBUG_ANTHROPIC_PROVIDER"] === "1") {
+  if (process.env['DEBUG_ANTHROPIC_PROVIDER'] === '1') {
     console.log(
-      `[anthropic-provider] resolved provider=${provider} (override=${opts.provider ?? "none"}, env=${process.env["LLM_PROVIDER"] ?? "none"})`,
+      `[anthropic-provider] resolved provider=${provider} (override=${opts.provider ?? 'none'}, env=${process.env['LLM_PROVIDER'] ?? 'none'})`,
     );
   }
 
-  if (provider === "bedrock") {
-    const region =
-      opts.region ?? process.env["BEDROCK_REGION"]?.trim() ?? "eu-central-1";
+  if (provider === 'bedrock') {
+    const region = opts.region ?? process.env['BEDROCK_REGION']?.trim() ?? 'eu-central-1';
     const bedrock = new AnthropicBedrock({ awsRegion: region });
     return wrapBedrockMessageCreate(bedrock);
   }
 
-  const apiKey = opts.apiKey ?? process.env["ANTHROPIC_API_KEY"];
+  const apiKey = opts.apiKey ?? process.env['ANTHROPIC_API_KEY'];
   return new Anthropic({ apiKey });
 }
 
@@ -70,15 +67,13 @@ export function createAnthropicClient(
  * need to know whether the in-process client routes via Bedrock (e.g. for
  * provider-specific feature flags or pricing math).
  */
-export function resolveAnthropicProvider(
-  override?: AnthropicProvider,
-): AnthropicProvider {
-  return override ?? envProvider() ?? "direct";
+export function resolveAnthropicProvider(override?: AnthropicProvider): AnthropicProvider {
+  return override ?? envProvider() ?? 'direct';
 }
 
 function envProvider(): AnthropicProvider | undefined {
-  const v = process.env["LLM_PROVIDER"]?.trim().toLowerCase();
-  if (v === "bedrock" || v === "direct") return v;
+  const v = process.env['LLM_PROVIDER']?.trim().toLowerCase();
+  if (v === 'bedrock' || v === 'direct') return v;
   return undefined;
 }
 
@@ -90,22 +85,13 @@ function envProvider(): AnthropicProvider | undefined {
  * through `bedrockModelId` untouched.
  */
 function wrapBedrockMessageCreate(client: AnthropicBedrock): Anthropic {
-  type CreateFn = (
-    body: { model: string; [k: string]: unknown },
-    opts?: unknown,
-  ) => unknown;
+  type CreateFn = (body: { model: string; [k: string]: unknown }, opts?: unknown) => unknown;
 
   const messages = client.messages as unknown as { create: CreateFn };
   const originalCreate = messages.create.bind(messages) as CreateFn;
 
-  messages.create = ((
-    body: { model: string; [k: string]: unknown },
-    opts?: unknown,
-  ) =>
-    originalCreate(
-      { ...body, model: bedrockModelId(body.model) },
-      opts,
-    )) as CreateFn;
+  messages.create = ((body: { model: string; [k: string]: unknown }, opts?: unknown) =>
+    originalCreate({ ...body, model: bedrockModelId(body.model) }, opts)) as CreateFn;
 
   return client as unknown as Anthropic;
 }

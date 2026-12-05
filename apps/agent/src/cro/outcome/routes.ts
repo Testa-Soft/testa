@@ -2,26 +2,26 @@
  * Outcome routes — POST /api/analyze-outcome
  */
 
-import { Hono } from "hono";
-import type { OutcomeService } from "./service.js";
-import type { ImagePart } from "../shared/types.js";
-import { serverError } from "../../api/middleware/error-handler.js";
+import { Hono } from 'hono';
+import { serverError } from '../../api/middleware/error-handler.js';
+import type { ImagePart } from '../shared/types.js';
+import type { OutcomeService } from './service.js';
 
 export function createOutcomeRoutes(service: OutcomeService): Hono {
   const app = new Hono();
 
-  app.post("/api/analyze-outcome", async (c) => {
+  app.post('/api/analyze-outcome', async (c) => {
     const { idea, outcome, images } = await c.req.json();
 
     if (!idea || !outcome) {
-      return c.json({ error: "Missing idea or outcome." }, 400);
+      return c.json({ error: 'Missing idea or outcome.' }, 400);
     }
 
     try {
       const imageParts: ImagePart[] = (images ?? []).map((img: string) => ({
         inlineData: {
-          mimeType: "image/jpeg",
-          data: img.includes(",") ? img.split(",")[1]! : img,
+          mimeType: 'image/jpeg',
+          data: img.includes(',') ? img.split(',')[1]! : img,
         },
       }));
 

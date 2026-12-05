@@ -4,8 +4,7 @@
  * each one re-stringifying response bodies.
  */
 
-const API_KEY =
-  (import.meta.env.VITE_CRO_API_KEY as string | undefined) ?? "cro-secret-123";
+const API_KEY = (import.meta.env.VITE_CRO_API_KEY as string | undefined) ?? 'cro-secret-123';
 
 export interface ApiError extends Error {
   status: number;
@@ -13,14 +12,11 @@ export interface ApiError extends Error {
   body?: unknown;
 }
 
-async function request<T>(
-  path: string,
-  init: RequestInit = {},
-): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
-  headers.set("X-API-Key", API_KEY);
-  if (init.body && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
+  headers.set('X-API-Key', API_KEY);
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
   }
   const res = await fetch(path, { ...init, headers });
   const text = await res.text();
@@ -34,8 +30,7 @@ async function request<T>(
   }
   if (!res.ok) {
     const err = new Error(
-      (parsed as { error?: string })?.error ??
-        `Request failed (${res.status})`,
+      (parsed as { error?: string })?.error ?? `Request failed (${res.status})`,
     ) as ApiError;
     err.status = res.status;
     err.requestId = (parsed as { requestId?: string })?.requestId;
@@ -59,7 +54,7 @@ export interface AuditSummary {
   updatedAt: string;
 }
 
-export type TaskStatus = "pending" | "running" | "complete" | "failed";
+export type TaskStatus = 'pending' | 'running' | 'complete' | 'failed';
 /**
  * Server-derived widening of the persisted status:
  *  - "stale" — the audit's heartbeat hasn't updated; a task still flagged
@@ -68,7 +63,7 @@ export type TaskStatus = "pending" | "running" | "complete" | "failed";
  *    LLM call activity for a while; could be a long disk write or a real
  *    hang. Yellow warning, not red.
  */
-export type EffectiveStatus = TaskStatus | "stale" | "stuck";
+export type EffectiveStatus = TaskStatus | 'stale' | 'stuck';
 
 export interface AuditTask {
   id: string;
@@ -251,15 +246,15 @@ export interface StartAuditInput {
 // ── API surface ───────────────────────────────────────────────────────────
 
 export const api = {
-  listAudits: () => request<{ audits: AuditSummary[] }>("/api/console/audits"),
+  listAudits: () => request<{ audits: AuditSummary[] }>('/api/console/audits'),
   getAudit: (id: string) => request<AuditDetail>(`/api/console/audits/${id}`),
   listCalls: (auditId: string) =>
     request<{ calls: CallSummary[] }>(`/api/console/audits/${auditId}/calls`),
   getCall: (callId: string) => request<CallDetail>(`/api/console/calls/${callId}`),
 
   startAudit: (input: StartAuditInput) =>
-    request<{ auditId: string; status: string }>("/api/audit", {
-      method: "POST",
+    request<{ auditId: string; status: string }>('/api/audit', {
+      method: 'POST',
       body: JSON.stringify(input),
     }),
 
@@ -268,58 +263,47 @@ export const api = {
    * Skips the browser crawl (~5–10 min saved). Returns a new auditId.
    */
   regenerateAudit: (auditId: string) =>
-    request<{ auditId: string; status: string }>(
-      `/api/audit/${auditId}/regenerate`,
-      { method: "POST" },
-    ),
+    request<{ auditId: string; status: string }>(`/api/audit/${auditId}/regenerate`, {
+      method: 'POST',
+    }),
 
-  listPrompts: () => request<{ prompts: PromptInfo[] }>("/api/console/prompts"),
+  listPrompts: () => request<{ prompts: PromptInfo[] }>('/api/console/prompts'),
   getPrompt: (name: string) =>
     request<PromptInfo>(`/api/console/prompts/${encodeURIComponent(name)}`),
   savePrompt: (name: string, content: string, updatedBy?: string) =>
     request<{ ok: true; name: string; active: string }>(
       `/api/console/prompts/${encodeURIComponent(name)}`,
       {
-        method: "PUT",
+        method: 'PUT',
         body: JSON.stringify({ content, updatedBy }),
       },
     ),
   revertPrompt: (name: string) =>
     request<{ ok: true; name: string; active: string }>(
       `/api/console/prompts/${encodeURIComponent(name)}`,
-      { method: "DELETE" },
+      { method: 'DELETE' },
     ),
 
-  replayCall: (
-    callId: string,
-    body: { systemOverride?: string; modelOverride?: string } = {},
-  ) =>
+  replayCall: (callId: string, body: { systemOverride?: string; modelOverride?: string } = {}) =>
     request<ReplayResult>(`/api/console/calls/${callId}/replay`, {
-      method: "POST",
+      method: 'POST',
       body: JSON.stringify(body),
     }),
 
-  listPresets: () =>
-    request<{ presets: PresetInfo[] }>("/api/console/presets"),
+  listPresets: () => request<{ presets: PresetInfo[] }>('/api/console/presets'),
   savePreset: (name: string, description?: string, createdBy?: string) =>
-    request<{ id: string; name: string; count: number }>(
-      "/api/console/presets",
-      {
-        method: "POST",
-        body: JSON.stringify({ name, description, createdBy }),
-      },
-    ),
+    request<{ id: string; name: string; count: number }>('/api/console/presets', {
+      method: 'POST',
+      body: JSON.stringify({ name, description, createdBy }),
+    }),
   applyPreset: (id: string, updatedBy?: string) =>
-    request<{ ok: true; presetId: string; applied: number }>(
-      `/api/console/presets/${id}/apply`,
-      {
-        method: "POST",
-        body: JSON.stringify({ updatedBy }),
-      },
-    ),
+    request<{ ok: true; presetId: string; applied: number }>(`/api/console/presets/${id}/apply`, {
+      method: 'POST',
+      body: JSON.stringify({ updatedBy }),
+    }),
   deletePreset: (id: string) =>
     request<{ ok: true; id: string }>(`/api/console/presets/${id}`, {
-      method: "DELETE",
+      method: 'DELETE',
     }),
 };
 

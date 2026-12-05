@@ -10,15 +10,15 @@
  * provider. Schema/hint pattern matches every other CRO Claude call so
  * generateWithClaude's repair pipeline applies uniformly.
  */
-import type Anthropic from "@anthropic-ai/sdk";
-import { z } from "zod";
-import type { PageObservation } from "../shared/batch-analysis.js";
-import { generateWithClaude } from "../shared/claude-cro.js";
-import { MODELS } from "../../config.js";
-import { getPrompt } from "../console/prompt-registry.js";
+import type Anthropic from '@anthropic-ai/sdk';
+import { z } from 'zod';
+import { MODELS } from '../../config.js';
+import { getPrompt } from '../console/prompt-registry.js';
+import type { PageObservation } from '../shared/batch-analysis.js';
+import { generateWithClaude } from '../shared/claude-cro.js';
 
 const DEFAULT_MODEL = MODELS.claudeHaiku;
-const PROMPT_NAME = "observation.system";
+const PROMPT_NAME = 'observation.system';
 
 /** Minimal page info needed by the visual analyst. */
 export interface VisualAnalystPageInput {
@@ -92,7 +92,7 @@ export class VisualAnalyst {
     tiles: readonly Buffer[],
   ): Promise<VisualAnalystObservation> {
     if (tiles.length === 0) {
-      throw new Error("visual-analyst: tiles array must not be empty");
+      throw new Error('visual-analyst: tiles array must not be empty');
     }
 
     const memoryContext = this.buildMemoryContext();
@@ -100,8 +100,8 @@ export class VisualAnalyst {
 
     const imageParts = tiles.map((buf) => ({
       inlineData: {
-        mimeType: "image/jpeg" as const,
-        data: buf.toString("base64"),
+        mimeType: 'image/jpeg' as const,
+        data: buf.toString('base64'),
       },
     }));
 
@@ -121,7 +121,7 @@ export class VisualAnalyst {
       schemaHint: OBSERVATION_SCHEMA_HINT,
       observability: {
         promptName: PROMPT_NAME,
-        taskName: "visual-analysis",
+        taskName: 'visual-analysis',
       },
     });
 
@@ -151,15 +151,14 @@ export class VisualAnalyst {
 
   private buildMemoryContext(): string {
     if (this.analyzedPages.length === 0) {
-      return "This is the FIRST page in the funnel. No prior context.";
+      return 'This is the FIRST page in the funnel. No prior context.';
     }
 
     const lines = this.analyzedPages.map(
-      (obs, i) =>
-        `  Page ${i + 1}: "${obs.pageTitle}" (${obs.pageUrl}) — ${obs.summary}`,
+      (obs, i) => `  Page ${i + 1}: "${obs.pageTitle}" (${obs.pageUrl}) — ${obs.summary}`,
     );
 
-    return `FUNNEL CONTEXT (${this.analyzedPages.length} pages analyzed so far):\n${lines.join("\n")}`;
+    return `FUNNEL CONTEXT (${this.analyzedPages.length} pages analyzed so far):\n${lines.join('\n')}`;
   }
 
   private buildPrompt(
@@ -170,7 +169,7 @@ export class VisualAnalyst {
     const tileHeader =
       tileCount > 1
         ? `TILES: This page is too tall to fit in a single image. The ${tileCount} images above are top-to-bottom slices of one continuous page (each consecutive tile shares ~200 px of overlap with the previous one). Treat them as ONE page, not ${tileCount} separate pages.\n\n`
-        : "";
+        : '';
 
     // For interactive page types, inject a specific reminder about intentional
     // disabled states. The screenshot is captured before any user input, so
@@ -197,14 +196,14 @@ Analyze the screenshot and respond with structured JSON. Be specific about what 
    */
   private buildInteractionNote(pageType: string): string {
     switch (pageType) {
-      case "quiz":
-        return "\nINTERACTION NOTE: This is a quiz page. The screenshot is captured before the user has made a selection. Primary CTAs (\"Next\", \"Continue\") are intentionally greyed/disabled in this pre-selection state — this is correct UX, not a conversion barrier. Only flag the CTA if it appears to be permanently inaccessible regardless of selection state.\n";
-      case "form":
-        return "\nINTERACTION NOTE: This is a form page. Submit / primary action buttons are intentionally inactive until required fields are filled. A greyed submit button in an empty form state is expected design — not a defect.\n";
-      case "checkout":
-        return "\nINTERACTION NOTE: This is a checkout page. \"Pay now\" / \"Complete order\" buttons may appear disabled until billing fields are completed — this is intentional. Do not flag as a low-contrast or accessibility issue.\n";
+      case 'quiz':
+        return '\nINTERACTION NOTE: This is a quiz page. The screenshot is captured before the user has made a selection. Primary CTAs ("Next", "Continue") are intentionally greyed/disabled in this pre-selection state — this is correct UX, not a conversion barrier. Only flag the CTA if it appears to be permanently inaccessible regardless of selection state.\n';
+      case 'form':
+        return '\nINTERACTION NOTE: This is a form page. Submit / primary action buttons are intentionally inactive until required fields are filled. A greyed submit button in an empty form state is expected design — not a defect.\n';
+      case 'checkout':
+        return '\nINTERACTION NOTE: This is a checkout page. "Pay now" / "Complete order" buttons may appear disabled until billing fields are completed — this is intentional. Do not flag as a low-contrast or accessibility issue.\n';
       default:
-        return "";
+        return '';
     }
   }
 }

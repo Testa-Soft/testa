@@ -1,4 +1,4 @@
-import type { Workflow } from "../core/types.js";
+import type { Workflow } from '../core/types.js';
 
 export class WorkflowRegistry {
   private readonly workflows = new Map<string, Workflow>();

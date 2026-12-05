@@ -15,24 +15,24 @@
  * This is NOT a vitest test — it is slow, networked, and costs money. Run it
  * manually before merging any change under src/workflows/funnel-crawl/.
  */
-import "dotenv/config";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { ClaudeClient } from "../src/ai/claude-client.js";
-import { MODELS } from "../src/config.js";
-import { createCrawlFunnelStep } from "../src/workflows/funnel-crawl/steps/crawl-funnel-step.js";
-import { createAgentContext } from "../src/core/agent-context.js";
-import { isAllowedNavigation } from "../src/workflows/funnel-crawl/crawler/url-policy.js";
-import type { CrawlerLogger } from "../src/workflows/funnel-crawl/types.js";
-import { selectSites, type SiteSpec } from "./regression/sites.js";
-import { evaluateSite, type SiteEvaluation } from "./regression/evaluate.js";
+import 'dotenv/config';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ClaudeClient } from '../src/ai/claude-client.js';
+import { MODELS } from '../src/config.js';
+import { createAgentContext } from '../src/core/agent-context.js';
+import { isAllowedNavigation } from '../src/workflows/funnel-crawl/crawler/url-policy.js';
+import { createCrawlFunnelStep } from '../src/workflows/funnel-crawl/steps/crawl-funnel-step.js';
+import type { CrawlerLogger } from '../src/workflows/funnel-crawl/types.js';
+import { type SiteEvaluation, evaluateSite } from './regression/evaluate.js';
+import { type SiteSpec, selectSites } from './regression/sites.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const BASELINE_DIR = join(HERE, "regression", "baseline");
+const BASELINE_DIR = join(HERE, 'regression', 'baseline');
 // Stable, predictable path so an unattended/remote run can read the verdict
 // back deterministically. Under storage/ (gitignored) — not committed.
-const VERDICT_PATH = join(HERE, "..", "storage", "regression-verdict.json");
+const VERDICT_PATH = join(HERE, '..', 'storage', 'regression-verdict.json');
 
 interface RunResult {
   readonly ok: boolean;
@@ -62,26 +62,22 @@ function quietLogger(prefix: string): CrawlerLogger {
 
 function pathOf(url: string): string {
   try {
-    const pathname = new URL(url).pathname || "/";
+    const pathname = new URL(url).pathname || '/';
     // Collapse Shopify's run-volatile checkout token (`/checkouts/cn/<token>/lt-lt`)
     // to a stable prefix so the shape tuple is comparable across runs.
-    return pathname.replace(/\/checkouts\/[^/]+\/[^/]+.*$/i, "/checkouts/");
+    return pathname.replace(/\/checkouts\/[^/]+\/[^/]+.*$/i, '/checkouts/');
   } catch {
     return url;
   }
 }
 
-async function runOnce(
-  site: SiteSpec,
-  claude: ClaudeClient,
-  runIndex: number,
-): Promise<RunResult> {
+async function runOnce(site: SiteSpec, claude: ClaudeClient, runIndex: number): Promise<RunResult> {
   const runId = `regression-${site.name}-${runIndex}-${process.pid}`;
   const input = { startUrl: site.startUrl, runId, ...site.params } as Record<string, unknown>;
   const step = createCrawlFunnelStep({ claude, logger: quietLogger(site.name) });
   const context = createAgentContext({
     runId,
-    workflowName: "funnel-crawl-regression",
+    workflowName: 'funnel-crawl-regression',
     params: input,
   });
 
@@ -98,21 +94,17 @@ async function runOnce(
     const hasTerminalOrSignup = out.pages.some(
       (p) =>
         p.isTerminal ||
-        p.pageType === "checkout" ||
-        p.pageType === "signup" ||
-        p.pageType === "login",
+        p.pageType === 'checkout' ||
+        p.pageType === 'signup' ||
+        p.pageType === 'login',
     );
 
     const pat = site.expect.mustReachPathPattern
-      ? new RegExp(site.expect.mustReachPathPattern, "i")
+      ? new RegExp(site.expect.mustReachPathPattern, 'i')
       : null;
-    const reachedPathPattern = pat
-      ? out.pages.some((p) => pat.test(pathOf(p.url)))
-      : true;
+    const reachedPathPattern = pat ? out.pages.some((p) => pat.test(pathOf(p.url))) : true;
 
-    const shape = [
-      ...new Set(out.pages.map((p) => `${p.pageType} ${pathOf(p.url)}`)),
-    ].sort();
+    const shape = [...new Set(out.pages.map((p) => `${p.pageType} ${pathOf(p.url)}`))].sort();
 
     return {
       ok: true,
@@ -139,7 +131,7 @@ async function runOnce(
 
 async function loadBaseline(site: string): Promise<readonly string[] | null> {
   try {
-    const raw = await readFile(join(BASELINE_DIR, `${site}.json`), "utf8");
+    const raw = await readFile(join(BASELINE_DIR, `${site}.json`), 'utf8');
     return JSON.parse(raw) as string[];
   } catch {
     return null;
@@ -150,8 +142,8 @@ async function saveBaseline(site: string, shape: readonly string[]): Promise<voi
   await mkdir(BASELINE_DIR, { recursive: true });
   await writeFile(
     join(BASELINE_DIR, `${site}.json`),
-    JSON.stringify(shape, null, 2) + "\n",
-    "utf8",
+    JSON.stringify(shape, null, 2) + '\n',
+    'utf8',
   );
 }
 
@@ -161,13 +153,15 @@ async function main(): Promise<void> {
     const i = args.indexOf(flag);
     return i >= 0 ? args[i + 1] : undefined;
   };
-  const sitesArg = getArg("--sites")?.split(",").map((s) => s.trim());
-  const runs = Math.max(1, Number(getArg("--runs") ?? "1"));
-  const updateBaseline = args.includes("--update-baseline");
+  const sitesArg = getArg('--sites')
+    ?.split(',')
+    .map((s) => s.trim());
+  const runs = Math.max(1, Number(getArg('--runs') ?? '1'));
+  const updateBaseline = args.includes('--update-baseline');
 
   const sites = selectSites(sitesArg);
   if (sites.length === 0) {
-    console.error("No sites selected.");
+    console.error('No sites selected.');
     process.exit(2);
   }
 
@@ -185,10 +179,10 @@ async function main(): Promise<void> {
       const r = await runOnce(site, claude, k);
       siteRuns.push(r);
       process.stdout.write(
-        r.ok ? `[${r.pageCount}p/${Math.round(r.durationMs / 1000)}s] ` : "[ERR] ",
+        r.ok ? `[${r.pageCount}p/${Math.round(r.durationMs / 1000)}s] ` : '[ERR] ',
       );
     }
-    process.stdout.write("\n");
+    process.stdout.write('\n');
 
     const baseline = await loadBaseline(site.name);
     const evald = evaluateSite(site, siteRuns, baseline);
@@ -201,12 +195,12 @@ async function main(): Promise<void> {
   }
 
   // ─── Report ───
-  console.log("\n──────── RESULTS ────────");
+  console.log('\n──────── RESULTS ────────');
   let anyRegression = false;
   for (const r of reports) {
     if (!r.pass) anyRegression = true;
     // PASS = no new regression. FAIL = a non-quarantined check failed.
-    const status = r.pass ? "PASS" : "FAIL";
+    const status = r.pass ? 'PASS' : 'FAIL';
     console.log(`\n${status}  ${r.site}`);
     for (const f of r.regressions) console.log(`   ✗ REGRESSION: ${f}`);
     for (const f of r.knownFails) console.log(`   ~ known-fail (quarantined): ${f}`);
@@ -240,21 +234,23 @@ async function main(): Promise<void> {
     })),
   };
   await mkdir(dirname(VERDICT_PATH), { recursive: true });
-  await writeFile(VERDICT_PATH, JSON.stringify(verdict, null, 2) + "\n", "utf8");
+  await writeFile(VERDICT_PATH, JSON.stringify(verdict, null, 2) + '\n', 'utf8');
 
   // ─── Definitive verdict line (grep-able; mirrors exit code) ───
   const regressed = anyRegression && !updateBaseline;
-  console.log(`\n${updateBaseline ? "Baselines updated.\n" : ""}REGRESSION: ${regressed ? "YES" : "NO"}`);
+  console.log(
+    `\n${updateBaseline ? 'Baselines updated.\n' : ''}REGRESSION: ${regressed ? 'YES' : 'NO'}`,
+  );
   console.log(
     regressed
-      ? `Gate FAILED — ${verdict.sitesWithRegression.join(", ")} regressed. Verdict: ${VERDICT_PATH}`
+      ? `Gate FAILED — ${verdict.sitesWithRegression.join(', ')} regressed. Verdict: ${VERDICT_PATH}`
       : `Gate PASSED — no new regressions across ${reports.length} site(s). Verdict: ${VERDICT_PATH}`,
   );
-  console.log("");
+  console.log('');
   process.exit(regressed ? 1 : 0);
 }
 
 main().catch((err) => {
-  console.error("Harness crashed:", err);
+  console.error('Harness crashed:', err);
   process.exit(2);
 });

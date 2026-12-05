@@ -1,9 +1,13 @@
-import type { WorkflowRegistry } from "../workflows/registry.js";
-import type { WorkflowEngine } from "../core/workflow-engine.js";
-import { parseGitHubWebhook, type GitHubWebhookEvent } from "./github-handler.js";
-import { parseSlackWebhook, type SlackWebhookEvent, type SlackChallengeResponse } from "./slack-handler.js";
-import { parseGenericWebhook, type GenericWebhookEvent } from "./generic-handler.js";
-import { ValidationError } from "../core/errors.js";
+import { ValidationError } from '../core/errors.js';
+import type { WorkflowEngine } from '../core/workflow-engine.js';
+import type { WorkflowRegistry } from '../workflows/registry.js';
+import { type GenericWebhookEvent, parseGenericWebhook } from './generic-handler.js';
+import { type GitHubWebhookEvent, parseGitHubWebhook } from './github-handler.js';
+import {
+  type SlackChallengeResponse,
+  type SlackWebhookEvent,
+  parseSlackWebhook,
+} from './slack-handler.js';
 
 type WebhookEvent = GitHubWebhookEvent | SlackWebhookEvent | GenericWebhookEvent;
 
@@ -42,8 +46,8 @@ export class WebhookRouter {
     const event = this.parseEvent(source, headers, body);
 
     // Handle Slack challenge (not a real event)
-    if ("challenge" in event) {
-      return { status: "challenge", challenge: event.challenge };
+    if ('challenge' in event) {
+      return { status: 'challenge', challenge: event.challenge };
     }
 
     // Find matching trigger
@@ -61,7 +65,7 @@ export class WebhookRouter {
       return { status: run.status, runId: run.runId };
     }
 
-    return { status: "no_match" };
+    return { status: 'no_match' };
   }
 
   private parseEvent(
@@ -70,11 +74,11 @@ export class WebhookRouter {
     body: string,
   ): WebhookEvent | SlackChallengeResponse {
     switch (source) {
-      case "github":
+      case 'github':
         return parseGitHubWebhook(headers, body, this.secrets.githubSecret);
-      case "slack":
+      case 'slack':
         return parseSlackWebhook(headers, body, this.secrets.slackSigningSecret);
-      case "generic":
+      case 'generic':
         return parseGenericWebhook(headers, body);
       default:
         throw new ValidationError(`Unknown webhook source: "${source}"`);

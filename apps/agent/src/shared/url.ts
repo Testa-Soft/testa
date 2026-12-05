@@ -16,8 +16,8 @@
  *    instead of silently becoming `https://not%20a%20website`
  */
 
-import { z } from "zod";
-import { ValidationError } from "../core/errors.js";
+import { z } from 'zod';
+import { ValidationError } from '../core/errors.js';
 
 /**
  * A scheme prefix: `foo:` NOT followed by a digit. The negative lookahead is
@@ -25,10 +25,10 @@ import { ValidationError } from "../core/errors.js";
  */
 const SCHEME_RE = /^([a-z][a-z0-9+.-]*):(?!\d)/i;
 
-const ALLOWED_PROTOCOLS: readonly string[] = ["http:", "https:"];
+const ALLOWED_PROTOCOLS: readonly string[] = ['http:', 'https:'];
 
 /** Hosts allowed to have no dot — everything else must look like a domain. */
-const DOTLESS_HOSTS: readonly string[] = ["localhost"];
+const DOTLESS_HOSTS: readonly string[] = ['localhost'];
 
 /** Strips wrapping single/double quotes left over from copy-paste. */
 function unquote(value: string): string {
@@ -42,7 +42,7 @@ function unquote(value: string): string {
  * @throws {ValidationError} when the input is empty, uses a non-http(s)
  *   scheme, or has no plausible host.
  */
-export function normalizeWebsiteUrl(input: string, field = "url"): string {
+export function normalizeWebsiteUrl(input: string, field = 'url'): string {
   const raw = unquote(input.trim()).trim();
   if (!raw) {
     throw new ValidationError(`Missing ${field}: enter a website address`);
@@ -50,37 +50,27 @@ export function normalizeWebsiteUrl(input: string, field = "url"): string {
 
   const scheme = SCHEME_RE.exec(raw)?.[1]?.toLowerCase();
   if (scheme && !ALLOWED_PROTOCOLS.includes(`${scheme}:`)) {
-    throw new ValidationError(
-      `Invalid ${field} "${raw}": must use http or https`,
-    );
+    throw new ValidationError(`Invalid ${field} "${raw}": must use http or https`);
   }
 
   // `//host/path` is protocol-relative — default it to https rather than
   // letting it be read as a path.
-  const candidate = scheme
-    ? raw
-    : `https://${raw.startsWith("//") ? raw.slice(2) : raw}`;
+  const candidate = scheme ? raw : `https://${raw.startsWith('//') ? raw.slice(2) : raw}`;
 
   let parsed: URL;
   try {
     parsed = new URL(candidate);
   } catch {
-    throw new ValidationError(
-      `Invalid ${field} "${raw}": not a valid website address`,
-    );
+    throw new ValidationError(`Invalid ${field} "${raw}": not a valid website address`);
   }
 
   if (!ALLOWED_PROTOCOLS.includes(parsed.protocol)) {
-    throw new ValidationError(
-      `Invalid ${field} "${raw}": must use http or https`,
-    );
+    throw new ValidationError(`Invalid ${field} "${raw}": must use http or https`);
   }
 
   const host = parsed.hostname;
-  if (!host || (!host.includes(".") && !DOTLESS_HOSTS.includes(host))) {
-    throw new ValidationError(
-      `Invalid ${field} "${raw}": missing a valid website host`,
-    );
+  if (!host || (!host.includes('.') && !DOTLESS_HOSTS.includes(host))) {
+    throw new ValidationError(`Invalid ${field} "${raw}": missing a valid website host`);
   }
 
   return parsed.href;
@@ -108,11 +98,8 @@ export const WebsiteUrlSchema = z.string().transform((value, ctx) => {
     return normalizeWebsiteUrl(value);
   } catch (err) {
     ctx.addIssue({
-      code: "custom",
-      message:
-        err instanceof Error
-          ? err.message
-          : `Invalid website URL "${value}"`,
+      code: 'custom',
+      message: err instanceof Error ? err.message : `Invalid website URL "${value}"`,
     });
     return z.NEVER;
   }

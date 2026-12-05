@@ -6,7 +6,7 @@
  * logic that decides "regression: yes/no" lives here where vitest can assert
  * it deterministically. If this is wrong, every unattended verdict is wrong.
  */
-import type { SiteSpec } from "./sites.js";
+import type { SiteSpec } from './sites.js';
 
 /** The per-run metrics the evaluator needs (a structural subset of the
  *  harness's RunResult, so RunResult[] is assignable here). */
@@ -57,40 +57,49 @@ export function evaluateSite(
   const e = site.expect;
   const quarantine = new Set(e.knownFailing ?? []);
   const isKnown = (key: string): boolean =>
-    quarantine.has(key) || (key.startsWith("baseline:") && quarantine.has("baseline"));
+    quarantine.has(key) || (key.startsWith('baseline:') && quarantine.has('baseline'));
 
   // ─── Hard assertions (each passes if a MAJORITY of K runs satisfy it) ───
   const raw: ReadonlyArray<{ key: string; label: string; passed: boolean }> = [
-    { key: "ok", label: "majority of runs errored", passed: majority(runs.map((r) => r.ok)) },
+    { key: 'ok', label: 'majority of runs errored', passed: majority(runs.map((r) => r.ok)) },
     {
-      key: "minPages",
-      label: `minPages >= ${e.minPages} (got ${runs.map((r) => r.pageCount).join("/")})`,
+      key: 'minPages',
+      label: `minPages >= ${e.minPages} (got ${runs.map((r) => r.pageCount).join('/')})`,
       passed: majority(runs.map((r) => r.pageCount >= e.minPages)),
     },
     ...(e.sameOriginOnly
-      ? [{
-          key: "sameOriginOnly",
-          label: `sameOriginOnly (off-origin e.g. ${runs.flatMap((r) => r.offOriginUrls).slice(0, 3).join(", ")})`,
-          passed: majority(runs.map((r) => r.offOriginUrls.length === 0)),
-        }]
+      ? [
+          {
+            key: 'sameOriginOnly',
+            label: `sameOriginOnly (off-origin e.g. ${runs
+              .flatMap((r) => r.offOriginUrls)
+              .slice(0, 3)
+              .join(', ')})`,
+            passed: majority(runs.map((r) => r.offOriginUrls.length === 0)),
+          },
+        ]
       : []),
     ...(e.reachesTerminalOrSignup
-      ? [{
-          key: "reachesTerminalOrSignup",
-          label: "reachesTerminalOrSignup",
-          passed: majority(runs.map((r) => r.hasTerminalOrSignup)),
-        }]
+      ? [
+          {
+            key: 'reachesTerminalOrSignup',
+            label: 'reachesTerminalOrSignup',
+            passed: majority(runs.map((r) => r.hasTerminalOrSignup)),
+          },
+        ]
       : []),
     ...(e.mustReachPathPattern
-      ? [{
-          key: "mustReachPathPattern",
-          label: `mustReachPathPattern /${e.mustReachPathPattern}/`,
-          passed: majority(runs.map((r) => r.reachedPathPattern)),
-        }]
+      ? [
+          {
+            key: 'mustReachPathPattern',
+            label: `mustReachPathPattern /${e.mustReachPathPattern}/`,
+            passed: majority(runs.map((r) => r.reachedPathPattern)),
+          },
+        ]
       : []),
     {
-      key: "maxDurationMs",
-      label: `maxDurationMs <= ${e.maxDurationMs} (got ${runs.map((r) => r.durationMs).join("/")})`,
+      key: 'maxDurationMs',
+      label: `maxDurationMs <= ${e.maxDurationMs} (got ${runs.map((r) => r.durationMs).join('/')})`,
       passed: majority(runs.map((r) => r.durationMs <= e.maxDurationMs)),
     },
   ];
@@ -125,12 +134,12 @@ export function evaluateSite(
   const passedKeys = new Set(checks.filter((c) => c.passed).map((c) => c.key));
   const fixed: string[] = [];
   for (const k of quarantine) {
-    if (k === "baseline") {
+    if (k === 'baseline') {
       if (removed.length === 0 && (baseline?.length ?? 0) > 0) {
-        fixed.push("baseline (all baseline states reached again)");
+        fixed.push('baseline (all baseline states reached again)');
       }
-    } else if (k.startsWith("baseline:")) {
-      if (!removed.includes(k.slice("baseline:".length))) fixed.push(k);
+    } else if (k.startsWith('baseline:')) {
+      if (!removed.includes(k.slice('baseline:'.length))) fixed.push(k);
     } else if (passedKeys.has(k)) {
       fixed.push(k);
     }

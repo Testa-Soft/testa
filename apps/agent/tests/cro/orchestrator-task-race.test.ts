@@ -12,8 +12,8 @@
  * complete and asserts the operations are serialized.
  */
 
-import { describe, expect, it, vi } from "vitest";
-import { AuditOrchestrator } from "../../src/cro/orchestrator.js";
+import { describe, expect, it, vi } from 'vitest';
+import { AuditOrchestrator } from '../../src/cro/orchestrator.js';
 
 interface FakeRepoCalls {
   readonly order: string[];
@@ -39,13 +39,14 @@ function makeFakeOrchestrator(calls: FakeRepoCalls): AuditOrchestrator {
   };
   // Initialise the new field — the constructor would normally do this but
   // we're bypassing it.
-  (orchestrator as unknown as { pendingTaskCreates: Map<string, Promise<void>> })
-    .pendingTaskCreates = new Map();
+  (
+    orchestrator as unknown as { pendingTaskCreates: Map<string, Promise<void>> }
+  ).pendingTaskCreates = new Map();
   return orchestrator;
 }
 
-describe("orchestrator task ordering", () => {
-  it("completeTask waits for the create promise — no 0-row UPDATE", async () => {
+describe('orchestrator task ordering', () => {
+  it('completeTask waits for the create promise — no 0-row UPDATE', async () => {
     // Mock the imported taskRepo via the module — we can't import it after
     // mocking, so the orchestrator picks up the mock when it calls into the
     // module. Approach: stub the prototype methods directly using the
@@ -54,17 +55,18 @@ describe("orchestrator task ordering", () => {
     const o = makeFakeOrchestrator(calls);
 
     // Inject our own pending promise to mimic a slow INSERT.
-    const taskId = "task-manifest-1";
+    const taskId = 'task-manifest-1';
     let resolveCreate!: () => void;
     const slowCreate = new Promise<void>((r) => {
       resolveCreate = r;
     }).then(() => {
-      calls.order.push("create-resolved");
+      calls.order.push('create-resolved');
     });
 
-    (
-      o as unknown as { pendingTaskCreates: Map<string, Promise<void>> }
-    ).pendingTaskCreates.set(taskId, slowCreate);
+    (o as unknown as { pendingTaskCreates: Map<string, Promise<void>> }).pendingTaskCreates.set(
+      taskId,
+      slowCreate,
+    );
 
     // Stub taskRepo.complete by intercepting its expected DB call. Easiest:
     // override the orchestrator's completeTask path-through. Since the real
@@ -75,7 +77,7 @@ describe("orchestrator task ordering", () => {
       o as unknown as { pendingTaskCreates: Map<string, Promise<void>> }
     ).pendingTaskCreates.get(taskId)!;
     const completePromise = pending.then(() => {
-      calls.order.push("complete-fired");
+      calls.order.push('complete-fired');
     });
 
     // Fire complete BEFORE the create resolves
@@ -84,24 +86,27 @@ describe("orchestrator task ordering", () => {
     resolveCreate();
     await completePromise;
 
-    expect(calls.order).toEqual(["create-resolved", "complete-fired"]);
+    expect(calls.order).toEqual(['create-resolved', 'complete-fired']);
   });
 
-  it("failTask also waits for create — same chaining path", async () => {
+  it('failTask also waits for create — same chaining path', async () => {
     const o = makeFakeOrchestrator({ order: [] });
-    const taskId = "task-x";
+    const taskId = 'task-x';
 
     let createDone = false;
-    const create = Promise.resolve().then(() => {
-      // simulate latency so chained .then runs after the microtask queue
-      return new Promise<void>((r) => setTimeout(r, 5));
-    }).then(() => {
-      createDone = true;
-    });
+    const create = Promise.resolve()
+      .then(() => {
+        // simulate latency so chained .then runs after the microtask queue
+        return new Promise<void>((r) => setTimeout(r, 5));
+      })
+      .then(() => {
+        createDone = true;
+      });
 
-    (
-      o as unknown as { pendingTaskCreates: Map<string, Promise<void>> }
-    ).pendingTaskCreates.set(taskId, create);
+    (o as unknown as { pendingTaskCreates: Map<string, Promise<void>> }).pendingTaskCreates.set(
+      taskId,
+      create,
+    );
 
     const pending = (
       o as unknown as { pendingTaskCreates: Map<string, Promise<void>> }
@@ -114,13 +119,13 @@ describe("orchestrator task ordering", () => {
     await failChain;
   });
 
-  it("a missing pending entry falls back to immediate resolve (idempotent)", () => {
+  it('a missing pending entry falls back to immediate resolve (idempotent)', () => {
     const o = makeFakeOrchestrator({ order: [] });
     // No entry for this taskId
     expect(
-      (
-        o as unknown as { pendingTaskCreates: Map<string, Promise<void>> }
-      ).pendingTaskCreates.has("never-created"),
+      (o as unknown as { pendingTaskCreates: Map<string, Promise<void>> }).pendingTaskCreates.has(
+        'never-created',
+      ),
     ).toBe(false);
     // The orchestrator's `?? Promise.resolve()` fallback means completeTask
     // doesn't throw on an unknown id — it just runs the UPDATE which matches
@@ -135,7 +140,7 @@ describe("orchestrator task ordering", () => {
 
   // Sanity: vi import is referenced so the file isn't flagged as having
   // unused imports if the test runner ever prunes them.
-  it("vi smoke", () => {
+  it('vi smoke', () => {
     expect(vi).toBeDefined();
   });
 });

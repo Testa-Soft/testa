@@ -10,9 +10,9 @@
  * blocks until the schema exists; subsequent calls are no-ops.
  */
 
-import { Pool, types } from "pg";
-import type { TaskRow, TaskStatus } from "./types.js";
-import { CRO } from "../../config.js";
+import { Pool, types } from 'pg';
+import { CRO } from '../../config.js';
+import type { TaskRow, TaskStatus } from './types.js';
 
 // Return Postgres TIMESTAMP / TIMESTAMPTZ as strings (matches the previous
 // SQLite shape: routes serialize these directly into JSON responses).
@@ -157,9 +157,9 @@ async function ensureReady(): Promise<void> {
  * SQLite file path); it is now ignored. Connection comes from `DATABASE_URL`.
  */
 export function createCroDatabase(_dbPath?: string): Db {
-  const connectionString = process.env["DATABASE_URL"];
+  const connectionString = process.env['DATABASE_URL'];
   if (!connectionString) {
-    throw new Error("DATABASE_URL is not set — required for the CRO Postgres database");
+    throw new Error('DATABASE_URL is not set — required for the CRO Postgres database');
   }
 
   // Neon (and most managed Postgres providers) require TLS. Local Postgres
@@ -176,13 +176,13 @@ export function createCroDatabase(_dbPath?: string): Db {
   });
 
   // Surface pool-level errors instead of crashing the process.
-  pool.on("error", (err) => {
-    console.error("[cro-db] pool error:", err.message);
+  pool.on('error', (err) => {
+    console.error('[cro-db] pool error:', err.message);
   });
 
   // Kick off migrations once. All repo methods await this before their first query.
   migrationsReady = runMigrations(pool).catch((err) => {
-    console.error("[cro-db] migrations failed:", err);
+    console.error('[cro-db] migrations failed:', err);
     throw err;
   });
 
@@ -198,29 +198,36 @@ export async function cleanupExpiredRecords(db: Db): Promise<void> {
     // audit's test ideas aren't deleted before the user generates a roadmap.
     // Parameterized via make_interval — never interpolate the value into SQL.
     const h = CRO.retentionHours;
-    const cutoff = "NOW() - make_interval(hours => $1::int)";
+    const cutoff = 'NOW() - make_interval(hours => $1::int)';
     const r1 = await db.query(`DELETE FROM analyses WHERE created_at < ${cutoff}`, [h]);
     const r2 = await db.query(`DELETE FROM roadmaps WHERE created_at < ${cutoff}`, [h]);
     const r3 = await db.query(`DELETE FROM feedback WHERE timestamp < ${cutoff}`, [h]);
     const r4 = await db.query(`DELETE FROM jobs WHERE created_at < ${cutoff}`, [h]);
     const r5 = await db.query(`DELETE FROM tasks WHERE created_at < ${cutoff}`, [h]);
     const total =
-      (r1.rowCount ?? 0) + (r2.rowCount ?? 0) + (r3.rowCount ?? 0) + (r4.rowCount ?? 0) + (r5.rowCount ?? 0);
+      (r1.rowCount ?? 0) +
+      (r2.rowCount ?? 0) +
+      (r3.rowCount ?? 0) +
+      (r4.rowCount ?? 0) +
+      (r5.rowCount ?? 0);
     if (total > 0) {
       console.log(
         `TTL cleanup: removed ${r1.rowCount ?? 0} analyses, ${r2.rowCount ?? 0} roadmaps, ${r3.rowCount ?? 0} feedback, ${r4.rowCount ?? 0} jobs, ${r5.rowCount ?? 0} tasks`,
       );
     }
   } catch (err) {
-    console.error("TTL cleanup error:", err);
+    console.error('TTL cleanup error:', err);
   }
 }
 
 export function startCleanupInterval(db: Db): ReturnType<typeof setInterval> {
-  cleanupExpiredRecords(db).catch((err) => console.error("TTL cleanup error:", err));
-  return setInterval(() => {
-    cleanupExpiredRecords(db).catch((err) => console.error("TTL cleanup error:", err));
-  }, 60 * 60 * 1000);
+  cleanupExpiredRecords(db).catch((err) => console.error('TTL cleanup error:', err));
+  return setInterval(
+    () => {
+      cleanupExpiredRecords(db).catch((err) => console.error('TTL cleanup error:', err));
+    },
+    60 * 60 * 1000,
+  );
 }
 
 // ── Feedback repo ──
@@ -228,7 +235,7 @@ export function startCleanupInterval(db: Db): ReturnType<typeof setInterval> {
 export const feedbackRepo = {
   async insert(db: Db, testName: string, hypothesis: string, vote: number): Promise<void> {
     await ensureReady();
-    await db.query("INSERT INTO feedback (test_name, hypothesis, vote) VALUES ($1, $2, $3)", [
+    await db.query('INSERT INTO feedback (test_name, hypothesis, vote) VALUES ($1, $2, $3)', [
       testName,
       hypothesis,
       vote,
@@ -237,17 +244,14 @@ export const feedbackRepo = {
 
   async listAll(db: Db): Promise<unknown[]> {
     await ensureReady();
-    const r = await db.query("SELECT * FROM feedback ORDER BY timestamp DESC");
+    const r = await db.query('SELECT * FROM feedback ORDER BY timestamp DESC');
     return r.rows;
   },
 
-  async getLikedRecent(
-    db: Db,
-    limit = 10,
-  ): Promise<{ test_name: string; hypothesis: string }[]> {
+  async getLikedRecent(db: Db, limit = 10): Promise<{ test_name: string; hypothesis: string }[]> {
     await ensureReady();
     const r = await db.query<{ test_name: string; hypothesis: string }>(
-      "SELECT test_name, hypothesis FROM feedback WHERE vote = 1 ORDER BY timestamp DESC LIMIT $1",
+      'SELECT test_name, hypothesis FROM feedback WHERE vote = 1 ORDER BY timestamp DESC LIMIT $1',
       [limit],
     );
     return r.rows;
@@ -259,17 +263,17 @@ export const feedbackRepo = {
 export const analysisRepo = {
   async save(db: Db, id: string, data: string): Promise<void> {
     await ensureReady();
-    await db.query("INSERT INTO analyses (id, data) VALUES ($1, $2)", [id, data]);
+    await db.query('INSERT INTO analyses (id, data) VALUES ($1, $2)', [id, data]);
   },
 
   async update(db: Db, id: string, data: string): Promise<void> {
     await ensureReady();
-    await db.query("UPDATE analyses SET data = $1 WHERE id = $2", [data, id]);
+    await db.query('UPDATE analyses SET data = $1 WHERE id = $2', [data, id]);
   },
 
   async getById(db: Db, id: string): Promise<string | null> {
     await ensureReady();
-    const r = await db.query<{ data: string }>("SELECT data FROM analyses WHERE id = $1", [id]);
+    const r = await db.query<{ data: string }>('SELECT data FROM analyses WHERE id = $1', [id]);
     return r.rows[0]?.data ?? null;
   },
 };
@@ -279,12 +283,12 @@ export const analysisRepo = {
 export const roadmapRepo = {
   async save(db: Db, id: string, data: string): Promise<void> {
     await ensureReady();
-    await db.query("INSERT INTO roadmaps (id, data) VALUES ($1, $2)", [id, data]);
+    await db.query('INSERT INTO roadmaps (id, data) VALUES ($1, $2)', [id, data]);
   },
 
   async getById(db: Db, id: string): Promise<string | null> {
     await ensureReady();
-    const r = await db.query<{ data: string }>("SELECT data FROM roadmaps WHERE id = $1", [id]);
+    const r = await db.query<{ data: string }>('SELECT data FROM roadmaps WHERE id = $1', [id]);
     return r.rows[0]?.data ?? null;
   },
 };
@@ -326,7 +330,7 @@ export const jobRepo = {
   async updateStatus(db: Db, id: string, status: string, step?: string): Promise<void> {
     await ensureReady();
     await db.query(
-      "UPDATE jobs SET status = $1, step = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3",
+      'UPDATE jobs SET status = $1, step = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3',
       [status, step ?? null, id],
     );
   },
@@ -347,28 +351,24 @@ export const jobRepo = {
     );
   },
 
-  async updateMetadata(
-    db: Db,
-    id: string,
-    metadata: Record<string, unknown>,
-  ): Promise<void> {
+  async updateMetadata(db: Db, id: string, metadata: Record<string, unknown>): Promise<void> {
     await ensureReady();
-    await db.query(
-      "UPDATE jobs SET metadata = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2",
-      [JSON.stringify(metadata), id],
-    );
+    await db.query('UPDATE jobs SET metadata = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [
+      JSON.stringify(metadata),
+      id,
+    ]);
   },
 
   async getById(db: Db, id: string): Promise<JobRow | null> {
     await ensureReady();
-    const r = await db.query<JobRow>("SELECT * FROM jobs WHERE id = $1", [id]);
+    const r = await db.query<JobRow>('SELECT * FROM jobs WHERE id = $1', [id]);
     return r.rows[0] ?? null;
   },
 
   async getByParentId(db: Db, parentId: string): Promise<JobRow[]> {
     await ensureReady();
     const r = await db.query<JobRow>(
-      "SELECT * FROM jobs WHERE parent_id = $1 ORDER BY created_at",
+      'SELECT * FROM jobs WHERE parent_id = $1 ORDER BY created_at',
       [parentId],
     );
     return r.rows;
@@ -378,7 +378,7 @@ export const jobRepo = {
   async heartbeat(db: Db, id: string): Promise<void> {
     await ensureReady();
     await db.query(
-      "UPDATE jobs SET heartbeat_at = NOW(), updated_at = CURRENT_TIMESTAMP WHERE id = $1",
+      'UPDATE jobs SET heartbeat_at = NOW(), updated_at = CURRENT_TIMESTAMP WHERE id = $1',
       [id],
     );
   },
@@ -521,12 +521,7 @@ export const jobRepo = {
    *
    * Deterministic failures should NOT come here — use `fail` for those.
    */
-  async scheduleRetry(
-    db: Db,
-    id: string,
-    delaySec: number,
-    error: string,
-  ): Promise<number> {
+  async scheduleRetry(db: Db, id: string, delaySec: number, error: string): Promise<number> {
     await ensureReady();
     const r = await db.query<{ retry_count: number }>(
       `UPDATE jobs
@@ -611,12 +606,7 @@ export const taskRepo = {
     }
   },
 
-  async fail(
-    db: Db,
-    id: string,
-    error: string,
-    metadata?: Record<string, unknown>,
-  ): Promise<void> {
+  async fail(db: Db, id: string, error: string, metadata?: Record<string, unknown>): Promise<void> {
     await ensureReady();
     if (metadata) {
       await db.query(
@@ -633,23 +623,22 @@ export const taskRepo = {
 
   async getByJobId(db: Db, jobId: string): Promise<TaskRow[]> {
     await ensureReady();
-    const r = await db.query<TaskRow>(
-      "SELECT * FROM tasks WHERE job_id = $1 ORDER BY created_at",
-      [jobId],
-    );
+    const r = await db.query<TaskRow>('SELECT * FROM tasks WHERE job_id = $1 ORDER BY created_at', [
+      jobId,
+    ]);
     return r.rows;
   },
 
   async getById(db: Db, id: string): Promise<TaskRow | null> {
     await ensureReady();
-    const r = await db.query<TaskRow>("SELECT * FROM tasks WHERE id = $1", [id]);
+    const r = await db.query<TaskRow>('SELECT * FROM tasks WHERE id = $1', [id]);
     return r.rows[0] ?? null;
   },
 
   async countByStatus(db: Db, jobId: string): Promise<Record<TaskStatus, number>> {
     await ensureReady();
     const r = await db.query<{ status: TaskStatus; count: string }>(
-      "SELECT status, COUNT(*)::text as count FROM tasks WHERE job_id = $1 GROUP BY status",
+      'SELECT status, COUNT(*)::text as count FROM tasks WHERE job_id = $1 GROUP BY status',
       [jobId],
     );
     const counts: Record<TaskStatus, number> = {
@@ -735,7 +724,7 @@ export const llmCallLogRepo = {
   async listByAuditId(db: Db, auditId: string): Promise<LlmCallLogRow[]> {
     await ensureReady();
     const r = await db.query<LlmCallLogRow>(
-      "SELECT * FROM llm_call_log WHERE audit_id = $1 ORDER BY started_at ASC",
+      'SELECT * FROM llm_call_log WHERE audit_id = $1 ORDER BY started_at ASC',
       [auditId],
     );
     return r.rows;
@@ -743,17 +732,14 @@ export const llmCallLogRepo = {
 
   async getById(db: Db, id: string): Promise<LlmCallLogRow | null> {
     await ensureReady();
-    const r = await db.query<LlmCallLogRow>(
-      "SELECT * FROM llm_call_log WHERE id = $1",
-      [id],
-    );
+    const r = await db.query<LlmCallLogRow>('SELECT * FROM llm_call_log WHERE id = $1', [id]);
     return r.rows[0] ?? null;
   },
 
   async listRecent(db: Db, limit = 100): Promise<LlmCallLogRow[]> {
     await ensureReady();
     const r = await db.query<LlmCallLogRow>(
-      "SELECT * FROM llm_call_log ORDER BY started_at DESC LIMIT $1",
+      'SELECT * FROM llm_call_log ORDER BY started_at DESC LIMIT $1',
       [limit],
     );
     return r.rows;
@@ -768,12 +754,7 @@ export interface PromptOverrideRow {
 }
 
 export const promptOverrideRepo = {
-  async upsert(
-    db: Db,
-    name: string,
-    content: string,
-    updatedBy?: string,
-  ): Promise<void> {
+  async upsert(db: Db, name: string, content: string, updatedBy?: string): Promise<void> {
     await ensureReady();
     await db.query(
       `INSERT INTO prompt_overrides (name, content, updated_at, updated_by)
@@ -788,37 +769,30 @@ export const promptOverrideRepo = {
 
   async getByName(db: Db, name: string): Promise<PromptOverrideRow | null> {
     await ensureReady();
-    const r = await db.query<PromptOverrideRow>(
-      "SELECT * FROM prompt_overrides WHERE name = $1",
-      [name],
-    );
+    const r = await db.query<PromptOverrideRow>('SELECT * FROM prompt_overrides WHERE name = $1', [
+      name,
+    ]);
     return r.rows[0] ?? null;
   },
 
   async listAll(db: Db): Promise<PromptOverrideRow[]> {
     await ensureReady();
-    const r = await db.query<PromptOverrideRow>(
-      "SELECT * FROM prompt_overrides ORDER BY name",
-    );
+    const r = await db.query<PromptOverrideRow>('SELECT * FROM prompt_overrides ORDER BY name');
     return r.rows;
   },
 
   async delete(db: Db, name: string): Promise<void> {
     await ensureReady();
-    await db.query("DELETE FROM prompt_overrides WHERE name = $1", [name]);
+    await db.query('DELETE FROM prompt_overrides WHERE name = $1', [name]);
   },
 
   /** Replace all overrides with the given map atomically. */
-  async replaceAll(
-    db: Db,
-    overrides: Record<string, string>,
-    updatedBy?: string,
-  ): Promise<void> {
+  async replaceAll(db: Db, overrides: Record<string, string>, updatedBy?: string): Promise<void> {
     await ensureReady();
     const client = await db.connect();
     try {
-      await client.query("BEGIN");
-      await client.query("DELETE FROM prompt_overrides");
+      await client.query('BEGIN');
+      await client.query('DELETE FROM prompt_overrides');
       for (const [name, content] of Object.entries(overrides)) {
         await client.query(
           `INSERT INTO prompt_overrides (name, content, updated_at, updated_by)
@@ -826,9 +800,9 @@ export const promptOverrideRepo = {
           [name, content, updatedBy ?? null],
         );
       }
-      await client.query("COMMIT");
+      await client.query('COMMIT');
     } catch (err) {
-      await client.query("ROLLBACK").catch(() => {});
+      await client.query('ROLLBACK').catch(() => {});
       throw err;
     } finally {
       client.release();
@@ -865,22 +839,19 @@ export const promptPresetRepo = {
   async listAll(db: Db): Promise<PromptPresetRow[]> {
     await ensureReady();
     const r = await db.query<PromptPresetRow>(
-      "SELECT * FROM prompt_presets ORDER BY created_at DESC",
+      'SELECT * FROM prompt_presets ORDER BY created_at DESC',
     );
     return r.rows;
   },
 
   async getById(db: Db, id: string): Promise<PromptPresetRow | null> {
     await ensureReady();
-    const r = await db.query<PromptPresetRow>(
-      "SELECT * FROM prompt_presets WHERE id = $1",
-      [id],
-    );
+    const r = await db.query<PromptPresetRow>('SELECT * FROM prompt_presets WHERE id = $1', [id]);
     return r.rows[0] ?? null;
   },
 
   async delete(db: Db, id: string): Promise<void> {
     await ensureReady();
-    await db.query("DELETE FROM prompt_presets WHERE id = $1", [id]);
+    await db.query('DELETE FROM prompt_presets WHERE id = $1', [id]);
   },
 };

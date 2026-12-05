@@ -1,10 +1,7 @@
-import type { Page } from "playwright";
-import sharp from "sharp";
-import { prepareForScreenshot } from "./page-utils.js";
-import {
-  restoreFixedOverlays,
-  shiftFixedOverlaysForFullPage,
-} from "./fixed-overlays.js";
+import type { Page } from 'playwright';
+import sharp from 'sharp';
+import { restoreFixedOverlays, shiftFixedOverlaysForFullPage } from './fixed-overlays.js';
+import { prepareForScreenshot } from './page-utils.js';
 
 /**
  * Full-page screenshot capture + JPEG encoding.
@@ -23,8 +20,8 @@ const DEFAULT_QUALITY_STEP = 15;
 
 /** Encoding for a full-page capture — lossless PNG or a JPEG at `quality`. */
 export type FullPageEncoding =
-  | { readonly type: "png" }
-  | { readonly type: "jpeg"; readonly quality: number };
+  | { readonly type: 'png' }
+  | { readonly type: 'jpeg'; readonly quality: number };
 
 /**
  * Take a full-page screenshot with viewport-fixed chrome relocated to the
@@ -38,10 +35,7 @@ export type FullPageEncoding =
  * The restore runs in a `finally` so a screenshot failure can never leave
  * the live DOM in a capture-only state.
  */
-export async function captureFullPage(
-  page: Page,
-  encoding: FullPageEncoding,
-): Promise<Buffer> {
+export async function captureFullPage(page: Page, encoding: FullPageEncoding): Promise<Buffer> {
   const shift = await shiftFixedOverlaysForFullPage(page);
   try {
     return await page.screenshot({ fullPage: true, ...encoding });
@@ -66,7 +60,7 @@ export interface EncodeFullPageJpegOptions {
  */
 export async function takeFullPagePng(page: Page): Promise<Buffer> {
   await prepareForScreenshot(page);
-  return captureFullPage(page, { type: "png" });
+  return captureFullPage(page, { type: 'png' });
 }
 
 /**

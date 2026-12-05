@@ -8,7 +8,7 @@
  * limits for analysis.
  */
 
-import { QUEUE } from "../../config.js";
+import { QUEUE } from '../../config.js';
 
 export interface QueueDef {
   /** Human-readable queue name (logs, advisory-lock key). */
@@ -30,7 +30,7 @@ export interface QueueDef {
  */
 export function getQueues(): QueueDef[] {
   return [
-    { name: "analysis", types: ["audit", "roadmap"], cap: QUEUE.analysisConcurrency },
-    { name: "crawl", types: ["crawl"], cap: QUEUE.crawlConcurrency },
+    { name: 'analysis', types: ['audit', 'roadmap'], cap: QUEUE.analysisConcurrency },
+    { name: 'crawl', types: ['crawl'], cap: QUEUE.crawlConcurrency },
   ];
 }

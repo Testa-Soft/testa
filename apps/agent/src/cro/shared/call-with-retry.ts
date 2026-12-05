@@ -10,7 +10,7 @@
  * awaiting it) — acceptable trade-off given the SDKs' API surface.
  */
 
-import { withTimeout } from "../../workflows/funnel-crawl/crawler/async-utils.js";
+import { withTimeout } from '../../workflows/funnel-crawl/crawler/async-utils.js';
 
 export interface RetryLogger {
   info(msg: string): void;
@@ -63,11 +63,9 @@ export class RetryExhaustedError extends Error {
   readonly attempts: readonly AttemptRecord[];
 
   constructor(label: string, attempts: readonly AttemptRecord[]) {
-    const summary = attempts
-      .map((a) => `#${a.attempt} ${a.durationMs}ms: ${a.error}`)
-      .join(" | ");
+    const summary = attempts.map((a) => `#${a.attempt} ${a.durationMs}ms: ${a.error}`).join(' | ');
     super(`[${label}] gave up after ${attempts.length} attempt(s): ${summary}`);
-    this.name = "RetryExhaustedError";
+    this.name = 'RetryExhaustedError';
     this.label = label;
     this.attempts = attempts;
   }
@@ -125,7 +123,7 @@ export async function callWithRetry<T>(
       if (isLast || !retryable) {
         logger.error(
           `[${opts.label}] attempt ${attempt}/${maxAttempts} failed in ${ms}ms: ${msg}` +
-            (isLast ? " (no attempts left)" : " (non-retryable)"),
+            (isLast ? ' (no attempts left)' : ' (non-retryable)'),
         );
         throw new RetryExhaustedError(opts.label, attempts);
       }

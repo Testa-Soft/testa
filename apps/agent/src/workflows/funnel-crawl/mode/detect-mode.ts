@@ -1,6 +1,6 @@
-import type { Page } from "playwright";
-import type { PageSnapshot } from "../types.js";
-import type { Mode, ModeDetection, ModeSignals } from "./types.js";
+import type { Page } from 'playwright';
+import type { PageSnapshot } from '../types.js';
+import type { Mode, ModeDetection, ModeSignals } from './types.js';
 
 // ─── URL pattern signals ───
 
@@ -69,31 +69,33 @@ export async function extractModeSignals(
 ): Promise<ModeSignals> {
   const probe = await page
     .evaluate(() => {
-      const metaGenerator = document
-        .querySelector('meta[name="generator"]')
-        ?.getAttribute("content")
-        ?.toLowerCase() ?? "";
-      const ogType = document
-        .querySelector('meta[property="og:type"]')
-        ?.getAttribute("content")
-        ?.toLowerCase() ?? "";
+      const metaGenerator =
+        document.querySelector('meta[name="generator"]')?.getAttribute('content')?.toLowerCase() ??
+        '';
+      const ogType =
+        document
+          .querySelector('meta[property="og:type"]')
+          ?.getAttribute('content')
+          ?.toLowerCase() ?? '';
 
-      const hasShopifyGenerator = metaGenerator.includes("shopify");
+      const hasShopifyGenerator = metaGenerator.includes('shopify');
       const w = window as unknown as { Shopify?: unknown };
-      const hasShopifyWindow = typeof w.Shopify !== "undefined";
-      const scripts = Array.from(document.querySelectorAll("script[src]"))
-        .map((s) => (s as HTMLScriptElement).src);
-      const hasShopifyCdn = scripts.some((s) => s.includes("cdn.shopify.com"));
+      const hasShopifyWindow = typeof w.Shopify !== 'undefined';
+      const scripts = Array.from(document.querySelectorAll('script[src]')).map(
+        (s) => (s as HTMLScriptElement).src,
+      );
+      const hasShopifyCdn = scripts.some((s) => s.includes('cdn.shopify.com'));
 
       const hasShopifyMarker = hasShopifyGenerator || hasShopifyWindow || hasShopifyCdn;
 
-      const ogTypeProduct = ogType === "product";
+      const ogTypeProduct = ogType === 'product';
       const priceElCount = document.querySelectorAll(
         '[class*="price" i], [data-price], [itemprop="price"]',
       ).length;
-      const addToCart = document.querySelector(
-        'button[name="add"], [class*="add-to-cart" i], [class*="addtocart" i], [data-action*="cart" i]',
-      ) !== null;
+      const addToCart =
+        document.querySelector(
+          'button[name="add"], [class*="add-to-cart" i], [class*="addtocart" i], [data-action*="cart" i]',
+        ) !== null;
 
       // Tighter rules for "looks like ecommerce" — any of:
       //  - og:type=product (canonical for product detail pages)
@@ -101,16 +103,14 @@ export async function extractModeSignals(
       //  - 8+ price elements alone (catalog / category index has many
       //    product cards; senukai-style home pages have 20+)
       const hasGenericEcommerceMarker =
-        ogTypeProduct ||
-        (priceElCount >= 3 && addToCart) ||
-        priceElCount >= 8;
+        ogTypeProduct || (priceElCount >= 3 && addToCart) || priceElCount >= 8;
 
       return { hasShopifyMarker, hasGenericEcommerceMarker };
     })
     .catch(() => ({ hasShopifyMarker: false, hasGenericEcommerceMarker: false }));
 
   const buttonTexts = snapshot.elements
-    .filter((el) => el.tag === "button" || el.tag === "a")
+    .filter((el) => el.tag === 'button' || el.tag === 'a')
     .map((el) => el.text)
     .filter((t) => t.length > 0);
   const linkTexts = snapshot.links.map((l) => l.text).filter((t) => t.length > 0);
@@ -130,8 +130,7 @@ export async function extractModeSignals(
     linkTexts,
     hasShopifyMarker: probe.hasShopifyMarker,
     hasGenericEcommerceMarker:
-      probe.hasGenericEcommerceMarker ||
-      productLinkCount >= ECOMMERCE_LINK_DENSITY_THRESHOLD,
+      probe.hasGenericEcommerceMarker || productLinkCount >= ECOMMERCE_LINK_DENSITY_THRESHOLD,
   };
 }
 
@@ -154,8 +153,8 @@ export function classifyMode(signals: ModeSignals): ModeDetection {
 
   // Rule 1: Shopify marker is the strongest single signal.
   if (signals.hasShopifyMarker) {
-    reasons.push("shopify marker present");
-    return { mode: "ecommerce", confidence: "high", signals: reasons };
+    reasons.push('shopify marker present');
+    return { mode: 'ecommerce', confidence: 'high', signals: reasons };
   }
 
   // Rule 2: explicit funnel URL pattern.
@@ -163,7 +162,7 @@ export function classifyMode(signals: ModeSignals): ModeDetection {
   const path = url?.pathname ?? signals.url;
   if (FUNNEL_URL_RE.test(path)) {
     reasons.push(`funnel URL pattern: ${path}`);
-    return { mode: "funnel", confidence: "high", signals: reasons };
+    return { mode: 'funnel', confidence: 'high', signals: reasons };
   }
 
   // Rule 3: funnel CTA dominance — a button with funnel-entry text AND
@@ -174,16 +173,16 @@ export function classifyMode(signals: ModeSignals): ModeDetection {
   const navLinkCount = signals.linkTexts.length;
   if (funnelCtas.length > 0 && (headingsHaveFunnel || navLinkCount < 6)) {
     reasons.push(
-      `funnel CTA "${funnelCtas[0]}"${headingsHaveFunnel ? " + quiz heading" : ""}${navLinkCount < 6 ? ` + light nav (${navLinkCount} links)` : ""}`,
+      `funnel CTA "${funnelCtas[0]}"${headingsHaveFunnel ? ' + quiz heading' : ''}${navLinkCount < 6 ? ` + light nav (${navLinkCount} links)` : ''}`,
     );
-    return { mode: "funnel", confidence: "medium", signals: reasons };
+    return { mode: 'funnel', confidence: 'medium', signals: reasons };
   }
 
   // Rule 4: generic ecommerce markers — og:type=product OR multiple
   // price elements + an add-to-cart button.
   if (signals.hasGenericEcommerceMarker) {
-    reasons.push("generic ecommerce markers (og:type=product or price+add-to-cart)");
-    return { mode: "ecommerce", confidence: "medium", signals: reasons };
+    reasons.push('generic ecommerce markers (og:type=product or price+add-to-cart)');
+    return { mode: 'ecommerce', confidence: 'medium', signals: reasons };
   }
 
   // Rule 5: ecommerce URL hint OR ecommerce CTA vocabulary.
@@ -191,13 +190,13 @@ export function classifyMode(signals: ModeSignals): ModeDetection {
   const ecomCtaHit = signals.buttonTexts.some((t) => ECOMMERCE_CTA_RE.test(t));
   if (ecomUrlHit || ecomCtaHit) {
     if (ecomUrlHit) reasons.push(`ecommerce URL hint: ${path}`);
-    if (ecomCtaHit) reasons.push("ecommerce CTA text");
-    return { mode: "ecommerce", confidence: "low", signals: reasons };
+    if (ecomCtaHit) reasons.push('ecommerce CTA text');
+    return { mode: 'ecommerce', confidence: 'low', signals: reasons };
   }
 
   // Rule 6: default — landing.
-  reasons.push("no strong signals — default");
-  return { mode: "landing", confidence: "low", signals: reasons };
+  reasons.push('no strong signals — default');
+  return { mode: 'landing', confidence: 'low', signals: reasons };
 }
 
 /**
@@ -216,9 +215,9 @@ export async function detectMode(
     return classifyMode(signals);
   } catch {
     return {
-      mode: "landing",
-      confidence: "low",
-      signals: ["detection failed — landing default"],
+      mode: 'landing',
+      confidence: 'low',
+      signals: ['detection failed — landing default'],
     };
   }
 }
@@ -229,7 +228,7 @@ export async function detectMode(
  * the env name is defined in one place.
  */
 export function isLegacyModeForced(): boolean {
-  return process.env["CRAWLER_LEGACY_MODE"] === "true";
+  return process.env['CRAWLER_LEGACY_MODE'] === 'true';
 }
 
 /**
@@ -237,8 +236,8 @@ export function isLegacyModeForced(): boolean {
  * undefined when the input is unset or "auto" (i.e., run the detector).
  */
 export function resolveExplicitMode(input: string | undefined): Mode | undefined {
-  if (!input || input === "auto") return undefined;
-  if (input === "funnel" || input === "ecommerce" || input === "landing") {
+  if (!input || input === 'auto') return undefined;
+  if (input === 'funnel' || input === 'ecommerce' || input === 'landing') {
     return input;
   }
   return undefined;

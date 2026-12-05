@@ -18,13 +18,12 @@
  * gate any compatibility shims.
  */
 
-import { randomBytes } from "node:crypto";
+import { randomBytes } from 'node:crypto';
 
-const BASE62_ALPHABET =
-  "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+const BASE62_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 
-const AUDIT_PREFIX = "aud_";
-const ROADMAP_PREFIX = "rmp_";
+const AUDIT_PREFIX = 'aud_';
+const ROADMAP_PREFIX = 'rmp_';
 const SUFFIX_LENGTH = 12;
 
 const AUDIT_ID_REGEX = /^aud_[A-Za-z0-9]{12}$/;
@@ -87,7 +86,7 @@ function randomBase62(length: number): string {
   // modulo. This keeps the distribution uniform without rejection
   // sampling. 2x bytes is plenty for 62-base.
   const bytes = randomBytes(length * 2);
-  let out = "";
+  let out = '';
   for (let i = 0; i < length; i++) {
     out += BASE62_ALPHABET[bytes[i]! % BASE62_ALPHABET.length];
   }

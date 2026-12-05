@@ -6,42 +6,42 @@
  *   app.route("/", croApp);
  */
 
-import { Hono } from "hono";
-import type Anthropic from "@anthropic-ai/sdk";
-import { createGeminiClient, isGeminiConfigured } from "./shared/gemini.js";
-import { createAnthropicClient } from "../ai/anthropic-provider.js";
-import { createCroDatabase, startCleanupInterval, type Db } from "./shared/db.js";
-import { JobQueueWorker } from "./queue/job-queue.js";
-import { croAuthMiddleware } from "./middleware.js";
+import type Anthropic from '@anthropic-ai/sdk';
+import { Hono } from 'hono';
+import { createAnthropicClient } from '../ai/anthropic-provider.js';
+import { croAuthMiddleware } from './middleware.js';
+import { JobQueueWorker } from './queue/job-queue.js';
+import { type Db, createCroDatabase, startCleanupInterval } from './shared/db.js';
+import { createGeminiClient, isGeminiConfigured } from './shared/gemini.js';
 
-import { createAnalysisService } from "./analysis/service.js";
-import { createRoadmapService } from "./roadmap/service.js";
-import { createFeedbackService } from "./feedback/service.js";
-import { createIterateService } from "./iterate/service.js";
-import { createOutcomeService } from "./outcome/service.js";
+import { createAnalysisService } from './analysis/service.js';
+import { createFeedbackService } from './feedback/service.js';
+import { createIterateService } from './iterate/service.js';
+import { createOutcomeService } from './outcome/service.js';
+import { createRoadmapService } from './roadmap/service.js';
 
-import { createAnalysisRoutes } from "./analysis/routes.js";
-import { createRoadmapRoutes } from "./roadmap/routes.js";
-import { createFeedbackRoutes } from "./feedback/routes.js";
-import { createIterateRoutes } from "./iterate/routes.js";
-import { createOutcomeRoutes } from "./outcome/routes.js";
-import { createQuizRoutes } from "./quiz/routes.js";
-import { createAuditRoutes } from "./audit/routes.js";
-import { createCroServiceRoutes } from "./services/routes.js";
-import { createConsoleRoutes } from "./console/routes.js";
-import { installLlmCallRecorder } from "./console/llm-recorder.js";
-import { refreshPromptCache } from "./console/prompt-registry.js";
-import { CroServices } from "./services.js";
-import { AuditOrchestrator } from "./orchestrator.js";
-import { ClaudeClient } from "../ai/claude-client.js";
-import { createCrawlerLogger } from "../logger.js";
-import { MODELS, QUEUE } from "../config.js";
-import type { CroConfig } from "./shared/types.js";
+import { ClaudeClient } from '../ai/claude-client.js';
+import { MODELS, QUEUE } from '../config.js';
+import { createCrawlerLogger } from '../logger.js';
+import { createAnalysisRoutes } from './analysis/routes.js';
+import { createAuditRoutes } from './audit/routes.js';
+import { installLlmCallRecorder } from './console/llm-recorder.js';
+import { refreshPromptCache } from './console/prompt-registry.js';
+import { createConsoleRoutes } from './console/routes.js';
+import { createFeedbackRoutes } from './feedback/routes.js';
+import { createIterateRoutes } from './iterate/routes.js';
+import { AuditOrchestrator } from './orchestrator.js';
+import { createOutcomeRoutes } from './outcome/routes.js';
+import { createQuizRoutes } from './quiz/routes.js';
+import { createRoadmapRoutes } from './roadmap/routes.js';
+import { CroServices } from './services.js';
+import { createCroServiceRoutes } from './services/routes.js';
+import type { CroConfig } from './shared/types.js';
 
 export function createCroRoutes(config: CroConfig): Hono {
   if (!config.anthropicApiKey) {
     throw new Error(
-      "ANTHROPIC_API_KEY is required — powers every CRO LLM call after the Gemini exit",
+      'ANTHROPIC_API_KEY is required — powers every CRO LLM call after the Gemini exit',
     );
   }
   // Default provider is env-driven (LLM_PROVIDER=bedrock recommended for
@@ -57,15 +57,12 @@ export function createCroRoutes(config: CroConfig): Hono {
   // when GEMINI_VERTEX_API_KEY is set, else direct Gemini API. The
   // `geminiApiKey` config field is treated as an enable-flag at this
   // layer — when truthy, instantiate; the factory reads env directly.
-  const gemini =
-    config.geminiApiKey || isGeminiConfigured()
-      ? createGeminiClient()
-      : undefined;
+  const gemini = config.geminiApiKey || isGeminiConfigured() ? createGeminiClient() : undefined;
   const db: Db = createCroDatabase();
-  const appUrl = config.appUrl ?? "http://localhost:3005";
+  const appUrl = config.appUrl ?? 'http://localhost:3005';
 
   console.log(
-    `CRO module up — provider=claude${gemini ? " (+ gemini for variation gen)" : " (no gemini)"}`,
+    `CRO module up — provider=claude${gemini ? ' (+ gemini for variation gen)' : ' (no gemini)'}`,
   );
 
   // Start TTL cleanup interval
@@ -78,7 +75,7 @@ export function createCroRoutes(config: CroConfig): Hono {
   installLlmCallRecorder(db);
   refreshPromptCache(db).catch((err) => {
     console.error(
-      "[cro-console] prompt cache warmup failed:",
+      '[cro-console] prompt cache warmup failed:',
       err instanceof Error ? err.message : String(err),
     );
   });
@@ -100,7 +97,7 @@ export function createCroRoutes(config: CroConfig): Hono {
     db,
     appUrl,
     claude: new ClaudeClient({ model: MODELS.funnelCrawl }),
-    logger: createCrawlerLogger("audit"),
+    logger: createCrawlerLogger('audit'),
     ...(gemini ? { gemini } : {}),
   });
 
@@ -111,10 +108,10 @@ export function createCroRoutes(config: CroConfig): Hono {
   const app = new Hono();
 
   // Public health check
-  app.get("/api/ping", (c) => {
+  app.get('/api/ping', (c) => {
     return c.json({
-      status: "alive",
-      message: "CRO API is up",
+      status: 'alive',
+      message: 'CRO API is up',
       timestamp: new Date().toISOString(),
     });
   });
@@ -129,36 +126,36 @@ export function createCroRoutes(config: CroConfig): Hono {
   const quizRoutes = createQuizRoutes(analysisService, roadmapService);
 
   // Public GET endpoints (no auth)
-  app.get("/api/analyses/:id", (c) => analysisRoutes.fetch(c.req.raw, c.env));
-  app.get("/api/roadmaps/:id", (c) => roadmapRoutes.fetch(c.req.raw, c.env));
-  app.get("/api/generate-roadmap", (c) => roadmapRoutes.fetch(c.req.raw, c.env));
+  app.get('/api/analyses/:id', (c) => analysisRoutes.fetch(c.req.raw, c.env));
+  app.get('/api/roadmaps/:id', (c) => roadmapRoutes.fetch(c.req.raw, c.env));
+  app.get('/api/generate-roadmap', (c) => roadmapRoutes.fetch(c.req.raw, c.env));
 
   // Protected endpoints (auth required)
-  app.use("/api/analyze", auth);
-  app.use("/api/analyze-urls", auth);
-  app.use("/api/feedback", auth);
-  app.use("/api/feedback/*", auth);
-  app.use("/api/iterate", auth);
-  app.use("/api/generate-roadmap", auth);
-  app.use("/api/roadmaps/save", auth);
-  app.use("/api/analyze-outcome", auth);
-  app.use("/api/quiz/*", auth);
-  app.use("/api/audit", auth);
-  app.use("/api/audit/*", auth);
-  app.use("/api/cro/*", auth);
-  app.use("/api/console/*", auth);
+  app.use('/api/analyze', auth);
+  app.use('/api/analyze-urls', auth);
+  app.use('/api/feedback', auth);
+  app.use('/api/feedback/*', auth);
+  app.use('/api/iterate', auth);
+  app.use('/api/generate-roadmap', auth);
+  app.use('/api/roadmaps/save', auth);
+  app.use('/api/analyze-outcome', auth);
+  app.use('/api/quiz/*', auth);
+  app.use('/api/audit', auth);
+  app.use('/api/audit/*', auth);
+  app.use('/api/cro/*', auth);
+  app.use('/api/console/*', auth);
 
   // Mount all domain routes
-  app.route("/", analysisRoutes);
-  app.route("/", roadmapRoutes);
-  app.route("/", feedbackRoutes);
-  app.route("/", iterateRoutes);
-  app.route("/", outcomeRoutes);
-  app.route("/", quizRoutes);
+  app.route('/', analysisRoutes);
+  app.route('/', roadmapRoutes);
+  app.route('/', feedbackRoutes);
+  app.route('/', iterateRoutes);
+  app.route('/', outcomeRoutes);
+  app.route('/', quizRoutes);
 
   // Mount audit routes (enqueue-only; the queue worker dispatches).
   const auditRoutes = createAuditRoutes(db, appUrl);
-  app.route("/", auditRoutes);
+  app.route('/', auditRoutes);
 
   // Durable inbox job queue. Relays `pending` audit/roadmap jobs into
   // execution under a per-queue concurrency cap so simultaneous requests
@@ -170,7 +167,7 @@ export function createCroRoutes(config: CroConfig): Hono {
     const queueWorker = new JobQueueWorker({ orchestrator, db, appUrl });
     queueWorker.start();
   } else {
-    console.log("[cro-queue] worker disabled on this process (QUEUE_WORKER_ENABLED=false)");
+    console.log('[cro-queue] worker disabled on this process (QUEUE_WORKER_ENABLED=false)');
   }
 
   // Granular CRO service routes — variation generation requires Gemini
@@ -181,12 +178,12 @@ export function createCroRoutes(config: CroConfig): Hono {
   if (gemini) {
     const croServices = new CroServices({ gemini, anthropic });
     const serviceRoutes = createCroServiceRoutes(croServices);
-    app.route("/", serviceRoutes);
+    app.route('/', serviceRoutes);
   }
 
   // Operator console (audit inspection + prompt overrides + replay)
   const consoleRoutes = createConsoleRoutes(db, appUrl, anthropic);
-  app.route("/", consoleRoutes);
+  app.route('/', consoleRoutes);
 
   return app;
 }

@@ -1,4 +1,4 @@
-import type { RawPageRecord } from "../schemas.js";
+import type { RawPageRecord } from '../schemas.js';
 
 /**
  * Safety ceiling on the number of DISTINCT screenshot states we'll
@@ -215,7 +215,7 @@ export class CrawlSession {
     this.collectedPages[idx] = {
       ...last,
       isTerminal: true,
-      pageType: "checkout",
+      pageType: 'checkout',
       reasoning,
     };
     this.terminalCount += 1;
@@ -279,9 +279,7 @@ export class CrawlSession {
    * Returns the number of pages removed.
    */
   pruneQuizPages(sampleEvery: number, keepLast: number): number {
-    const quizPages = this.collectedPages.filter(
-      (p) => p.pageType === "quiz" && !p.isTerminal,
-    );
+    const quizPages = this.collectedPages.filter((p) => p.pageType === 'quiz' && !p.isTerminal);
     if (quizPages.length <= keepLast + 1) return 0; // nothing worth pruning
 
     // Determine which quiz pages to keep

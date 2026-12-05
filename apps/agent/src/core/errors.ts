@@ -5,7 +5,7 @@ export class WorkflowError extends Error {
     public readonly cause?: unknown,
   ) {
     super(message);
-    this.name = "WorkflowError";
+    this.name = 'WorkflowError';
   }
 }
 
@@ -15,15 +15,15 @@ export class StepError extends WorkflowError {
     message: string,
     cause?: unknown,
   ) {
-    super(`Step "${stepId}": ${message}`, "STEP_ERROR", cause);
-    this.name = "StepError";
+    super(`Step "${stepId}": ${message}`, 'STEP_ERROR', cause);
+    this.name = 'StepError';
   }
 }
 
 export class DagValidationError extends WorkflowError {
   constructor(message: string) {
-    super(message, "DAG_VALIDATION_ERROR");
-    this.name = "DagValidationError";
+    super(message, 'DAG_VALIDATION_ERROR');
+    this.name = 'DagValidationError';
   }
 }
 
@@ -33,8 +33,8 @@ export class ToolError extends WorkflowError {
     message: string,
     cause?: unknown,
   ) {
-    super(`Tool "${toolName}": ${message}`, "TOOL_ERROR", cause);
-    this.name = "ToolError";
+    super(`Tool "${toolName}": ${message}`, 'TOOL_ERROR', cause);
+    this.name = 'ToolError';
   }
 }
 
@@ -43,18 +43,15 @@ export class ValidationError extends WorkflowError {
     message: string,
     public readonly details?: readonly string[],
   ) {
-    super(message, "VALIDATION_ERROR");
-    this.name = "ValidationError";
+    super(message, 'VALIDATION_ERROR');
+    this.name = 'ValidationError';
   }
 }
 
 export class AiError extends WorkflowError {
-  constructor(
-    message: string,
-    cause?: unknown,
-  ) {
-    super(message, "AI_ERROR", cause);
-    this.name = "AiError";
+  constructor(message: string, cause?: unknown) {
+    super(message, 'AI_ERROR', cause);
+    this.name = 'AiError';
   }
 }
 
@@ -71,8 +68,8 @@ export class LlmUnavailableError extends WorkflowError {
     public readonly llmErrorCount: number,
     cause?: unknown,
   ) {
-    super(message, "LLM_UNAVAILABLE", cause);
-    this.name = "LlmUnavailableError";
+    super(message, 'LLM_UNAVAILABLE', cause);
+    this.name = 'LlmUnavailableError';
   }
 }
 
@@ -106,8 +103,8 @@ export function isRetryableFailure(err: unknown): boolean {
   }
 
   if (err instanceof LlmUnavailableError) return true;
-  const name = err instanceof Error ? err.name : "";
-  if (name === "RetryExhaustedError") return true;
+  const name = err instanceof Error ? err.name : '';
+  if (name === 'RetryExhaustedError') return true;
   if (status === 429 || status === 503 || status === 529) return true;
   return /\b(429|503|529)\b|rate.?limit|too many requests|overloaded|unavailable|high demand|timeout|deadline_exceeded|etimedout|econnreset|econnrefused|socket hang up|fetch failed|resource_exhausted|\bquota\b/.test(
     msg,

@@ -3,36 +3,39 @@
  * Prints pages / terminals / shape per site. NOT a vitest test — networked,
  * costs money. Delete after use.
  */
-import "dotenv/config";
-import { ClaudeClient } from "../src/ai/claude-client.js";
-import { MODELS } from "../src/config.js";
-import { createCrawlFunnelStep } from "../src/workflows/funnel-crawl/steps/crawl-funnel-step.js";
-import { createAgentContext } from "../src/core/agent-context.js";
-import type { CrawlerLogger } from "../src/workflows/funnel-crawl/types.js";
+import 'dotenv/config';
+import { ClaudeClient } from '../src/ai/claude-client.js';
+import { MODELS } from '../src/config.js';
+import { createAgentContext } from '../src/core/agent-context.js';
+import { createCrawlFunnelStep } from '../src/workflows/funnel-crawl/steps/crawl-funnel-step.js';
+import type { CrawlerLogger } from '../src/workflows/funnel-crawl/types.js';
 
 const SITES = [
-  { name: "bioma", url: "https://bioma.health/weight-loss" },
-  { name: "perfectbody", url: "https://perfectbody.me/v2" },
-  { name: "ratepunk", url: "https://flights.ratepunk.com" },
-  { name: "noreo", url: "https://noreo.lt" },
+  { name: 'bioma', url: 'https://bioma.health/weight-loss' },
+  { name: 'perfectbody', url: 'https://perfectbody.me/v2' },
+  { name: 'ratepunk', url: 'https://flights.ratepunk.com' },
+  { name: 'noreo', url: 'https://noreo.lt' },
 ];
 
-const onlyArg = process.argv.indexOf("--only");
-const only = onlyArg >= 0 ? process.argv[onlyArg + 1]?.split(",") : undefined;
+const onlyArg = process.argv.indexOf('--only');
+const only = onlyArg >= 0 ? process.argv[onlyArg + 1]?.split(',') : undefined;
 
 function pathOf(u: string): string {
   try {
-    return new URL(u).pathname.replace(/\/checkouts\/[^/]+\/[^/]+.*$/i, "/checkouts/") || "/";
+    return new URL(u).pathname.replace(/\/checkouts\/[^/]+\/[^/]+.*$/i, '/checkouts/') || '/';
   } catch {
     return u;
   }
 }
 
 function quiet(prefix: string): CrawlerLogger {
-  const verbose = process.env.VERBOSE === "1";
+  const verbose = process.env.VERBOSE === '1';
   return {
     info: (m) => {
-      if (verbose || /subagent|terminal|Promoted|Funnel entered|psp:|Dispatching|iter \d+\]/i.test(m)) {
+      if (
+        verbose ||
+        /subagent|terminal|Promoted|Funnel entered|psp:|Dispatching|iter \d+\]/i.test(m)
+      ) {
         console.log(`  [${prefix}] ${m}`);
       }
     },
@@ -54,10 +57,10 @@ async function main(): Promise<void> {
       maxPages: 40,
       enoughPages: 25,
       maxDurationMs: 480_000,
-      testEmail: "qa+12344@kilo.health",
+      testEmail: 'qa+12344@kilo.health',
     };
     const step = createCrawlFunnelStep({ claude, logger: quiet(site.name) });
-    const ctx = createAgentContext({ runId, workflowName: "crawl4", params: input });
+    const ctx = createAgentContext({ runId, workflowName: 'crawl4', params: input });
 
     console.log(`\n▶ ${site.name} (${site.url})`);
     const t0 = Date.now();
@@ -69,15 +72,21 @@ async function main(): Promise<void> {
       console.log(
         `  → ${out.pages.length} pages, ${terms.length} terminal(s), ${Math.round((Date.now() - t0) / 1000)}s`,
       );
-      const shape = [...new Set(out.pages.map((p) => `${p.isTerminal ? "★" : " "} ${p.pageType} ${pathOf(p.url)}`))].sort();
+      const shape = [
+        ...new Set(
+          out.pages.map((p) => `${p.isTerminal ? '★' : ' '} ${p.pageType} ${pathOf(p.url)}`),
+        ),
+      ].sort();
       for (const s of shape) console.log(`     ${s}`);
     } catch (err) {
-      console.error(`  ✗ ${site.name} errored: ${err instanceof Error ? err.message : String(err)}`);
+      console.error(
+        `  ✗ ${site.name} errored: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 }
 
 main().catch((e) => {
-  console.error("crashed:", e);
+  console.error('crashed:', e);
   process.exit(2);
 });

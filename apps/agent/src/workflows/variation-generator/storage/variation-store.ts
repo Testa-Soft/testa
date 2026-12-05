@@ -1,25 +1,23 @@
-import { promises as fs } from "node:fs";
-import path from "node:path";
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import {
   assertSafeRunId,
   labelToSlug,
-  seqSlug,
   nameToSlug,
-} from "../../funnel-crawl/storage/slug.js";
+  seqSlug,
+} from '../../funnel-crawl/storage/slug.js';
 
 /**
  * Absolute filesystem root for variation outputs.
  * Env: VARIATION_ROOT (default: ./storage/variations)
  */
-export const VARIATION_ROOT = path.resolve(
-  process.env["VARIATION_ROOT"] ?? "./storage/variations",
-);
+export const VARIATION_ROOT = path.resolve(process.env['VARIATION_ROOT'] ?? './storage/variations');
 
 /**
  * URL prefix under which variations are served by the Hono API.
  * Must match the mount point of the `variationRoutes` router.
  */
-export const VARIATION_URL_PREFIX = "/variations";
+export const VARIATION_URL_PREFIX = '/variations';
 
 export interface VariationRef {
   readonly absolutePath: string;
@@ -86,34 +84,27 @@ export class VariationStore {
     await fs.mkdir(this.runRoot, { recursive: true });
   }
 
-  async writeSource(buffer: Buffer, ext = ".jpg"): Promise<VariationRef> {
+  async writeSource(buffer: Buffer, ext = '.jpg'): Promise<VariationRef> {
     return this.writeFile(`source${ext}`, buffer);
   }
 
-  async writeVariation(
-    seq: number,
-    hypothesis: string,
-    buffer: Buffer,
-  ): Promise<VariationRef> {
+  async writeVariation(seq: number, hypothesis: string, buffer: Buffer): Promise<VariationRef> {
     const slug = labelToSlug(hypothesis);
     const filename = `${seqSlug(seq, slug)}.png`;
     return this.writeFile(filename, buffer);
   }
 
   async writeManifest(json: unknown): Promise<VariationRef> {
-    const buffer = Buffer.from(JSON.stringify(json, null, 2), "utf8");
-    return this.writeFile("manifest.json", buffer);
+    const buffer = Buffer.from(JSON.stringify(json, null, 2), 'utf8');
+    return this.writeFile('manifest.json', buffer);
   }
 
-  private async writeFile(
-    relativePath: string,
-    buffer: Buffer,
-  ): Promise<VariationRef> {
+  private async writeFile(relativePath: string, buffer: Buffer): Promise<VariationRef> {
     const absolutePath = path.join(this.runRoot, relativePath);
     await fs.mkdir(path.dirname(absolutePath), { recursive: true });
     await fs.writeFile(absolutePath, buffer);
 
-    const posixRel = relativePath.split(path.sep).join("/");
+    const posixRel = relativePath.split(path.sep).join('/');
     const apiPath = `${VARIATION_URL_PREFIX}/${this.runId}/${posixRel}`;
 
     return {

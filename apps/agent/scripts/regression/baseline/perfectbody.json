@@ -1,7 +1,1 @@
-[
-  "form /v2/email",
-  "landing /v2/checkout",
-  "quiz /v2/quiz",
-  "unknown /v2",
-  "unknown /v2/quiz"
-]
+["form /v2/email", "landing /v2/checkout", "quiz /v2/quiz", "unknown /v2", "unknown /v2/quiz"]

@@ -1,13 +1,13 @@
-import { z } from "zod";
-import type { WorkflowStep } from "../../../core/types.js";
-import { StepError } from "../../../core/errors.js";
-import { writeManifest } from "../storage/manifest-writer.js";
+import { z } from 'zod';
+import { StepError } from '../../../core/errors.js';
+import type { WorkflowStep } from '../../../core/types.js';
 import {
-  ClassifyStepOutputSchema,
-  FunnelCrawlOutputSchema,
   type ClassifyStepOutput,
+  ClassifyStepOutputSchema,
   type FunnelCrawlOutput,
-} from "../schemas.js";
+  FunnelCrawlOutputSchema,
+} from '../schemas.js';
+import { writeManifest } from '../storage/manifest-writer.js';
 
 /**
  * Write the crawl manifest to disk and produce the final workflow output
@@ -15,26 +15,18 @@ import {
  * turns raw crawl records into semantically slugged ones and builds the
  * `sectionIndex` that this step persists into the manifest.
  */
-export const writeManifestStep: WorkflowStep<
-  Record<string, unknown>,
-  FunnelCrawlOutput
-> = {
-  id: "write-manifest",
-  name: "Write Manifest",
-  description:
-    "Serializes manifest.json for the run and returns the final output with API URLs",
-  dependencies: ["classify-sections"],
+export const writeManifestStep: WorkflowStep<Record<string, unknown>, FunnelCrawlOutput> = {
+  id: 'write-manifest',
+  name: 'Write Manifest',
+  description: 'Serializes manifest.json for the run and returns the final output with API URLs',
+  dependencies: ['classify-sections'],
   inputSchema: z.record(z.string(), z.unknown()),
   outputSchema: FunnelCrawlOutputSchema,
 
   async execute(_input, context) {
-    const classified =
-      context.getStepOutput<ClassifyStepOutput>("classify-sections");
+    const classified = context.getStepOutput<ClassifyStepOutput>('classify-sections');
     if (!classified) {
-      throw new StepError(
-        "write-manifest",
-        "classify-sections step produced no output",
-      );
+      throw new StepError('write-manifest', 'classify-sections step produced no output');
     }
 
     // Defensive re-validation — the engine already validated, but we
@@ -42,7 +34,7 @@ export const writeManifestStep: WorkflowStep<
     const parsed = ClassifyStepOutputSchema.safeParse(classified);
     if (!parsed.success) {
       throw new StepError(
-        "write-manifest",
+        'write-manifest',
         `classify-sections output did not match schema: ${parsed.error.message}`,
       );
     }
@@ -52,7 +44,7 @@ export const writeManifestStep: WorkflowStep<
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       throw new StepError(
-        "write-manifest",
+        'write-manifest',
         `Failed to write manifest: ${msg}`,
         err instanceof Error ? err : undefined,
       );

@@ -1,5 +1,5 @@
-import type { Page } from "playwright";
-import type { SectionInfo } from "../types.js";
+import type { Page } from 'playwright';
+import type { SectionInfo } from '../types.js';
 
 /**
  * Rectangle describing what was actually captured for a section. Always
@@ -101,8 +101,7 @@ export async function captureSectionScreenshots(
   const scrollSettleMs = opts.scrollSettleMs ?? DEFAULT_SCROLL_SETTLE_MS;
   const minSectionSide = opts.minSectionSide ?? DEFAULT_MIN_SECTION_SIDE;
   const maxSections = opts.maxSections ?? DEFAULT_MAX_SECTIONS;
-  const singleSectionTimeoutMs =
-    opts.singleSectionTimeoutMs ?? DEFAULT_SINGLE_SECTION_TIMEOUT_MS;
+  const singleSectionTimeoutMs = opts.singleSectionTimeoutMs ?? DEFAULT_SINGLE_SECTION_TIMEOUT_MS;
   const maxSlicesPerSection = Math.max(
     1,
     opts.maxSlicesPerSection ?? DEFAULT_MAX_SLICES_PER_SECTION,
@@ -153,16 +152,10 @@ export async function captureSectionScreenshots(
     // `maxSlicesPerSection` slices, enough to cover roughly 4 viewports
     // of content by default. Anything beyond that is truncated (the
     // full-page artifact always exists alongside).
-    const totalHeightToCover = Math.min(
-      docClampedHeight,
-      maxSlicesPerSection * viewportHeight,
-    );
+    const totalHeightToCover = Math.min(docClampedHeight, maxSlicesPerSection * viewportHeight);
     const sliceCount = Math.max(
       1,
-      Math.min(
-        maxSlicesPerSection,
-        Math.ceil(totalHeightToCover / viewportHeight),
-      ),
+      Math.min(maxSlicesPerSection, Math.ceil(totalHeightToCover / viewportHeight)),
     );
 
     for (let sliceIdx = 0; sliceIdx < sliceCount; sliceIdx++) {
@@ -196,12 +189,8 @@ export async function captureSectionScreenshots(
         // screenshot. Scroll-linked animations commit for this specific
         // scroll position, which is the whole reason we do per-slice
         // capture for tall sections.
-        const rawScrollTarget =
-          sliceDocTop + sliceDocHeight / 2 - viewportHeight / 2;
-        const scrollTarget = Math.max(
-          0,
-          Math.min(rawScrollTarget, maxScrollTop),
-        );
+        const rawScrollTarget = sliceDocTop + sliceDocHeight / 2 - viewportHeight / 2;
+        const scrollTarget = Math.max(0, Math.min(rawScrollTarget, maxScrollTop));
 
         await page.evaluate((top) => {
           window.scrollTo(0, top);
@@ -213,17 +202,14 @@ export async function captureSectionScreenshots(
         // Convert the document-coord slice top into a viewport-coord
         // clip Y. Clamped to [0, viewportHeight) so tiny rounding drifts
         // don't push us out of range.
-        const viewportClipY = Math.max(
-          0,
-          Math.min(sliceDocTop - scrollTarget, viewportHeight - 1),
-        );
+        const viewportClipY = Math.max(0, Math.min(sliceDocTop - scrollTarget, viewportHeight - 1));
         const viewportClipHeight = Math.max(
           1,
           Math.min(sliceDocHeight, viewportHeight - viewportClipY),
         );
 
         const buffer = await page.screenshot({
-          type: "jpeg",
+          type: 'jpeg',
           quality: jpegQuality,
           clip: {
             x: 0,
@@ -239,9 +225,7 @@ export async function captureSectionScreenshots(
         // slugs (e.g. "hero", "hero_part_2", "hero_part_3") without any
         // schema change downstream.
         const sliceInfo: SectionInfo =
-          sliceIdx === 0
-            ? info
-            : { ...info, label: `${info.label} part ${sliceIdx + 1}` };
+          sliceIdx === 0 ? info : { ...info, label: `${info.label} part ${sliceIdx + 1}` };
 
         results.push({ info: sliceInfo, capturedBounds, buffer });
       } catch {

@@ -8,8 +8,8 @@
 export function generateSlug(name: string): string {
   return name
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
 }
 
 /**
@@ -35,21 +35,21 @@ export function addSlugsToTestIdeas<T extends { name: string }>(
  * Helper to parse range strings into a representative number (midpoint or lower bound).
  */
 export function parseRangeToNumber(range: string): number {
-  if (!range || range === "Unknown") return 0;
+  if (!range || range === 'Unknown') return 0;
 
-  const clean = range.replace(/,/g, "");
+  const clean = range.replace(/,/g, '');
 
-  if (clean.toLowerCase().includes("over")) {
+  if (clean.toLowerCase().includes('over')) {
     const match = clean.match(/\d+/);
     return match ? parseInt(match[0], 10) : 0;
   }
 
-  if (clean.toLowerCase().includes("less than")) {
+  if (clean.toLowerCase().includes('less than')) {
     const match = clean.match(/\d+/);
     return match ? parseInt(match[0], 10) / 2 : 0;
   }
 
-  const parts = clean.split("-").map((p) => parseInt(p.trim(), 10));
+  const parts = clean.split('-').map((p) => parseInt(p.trim(), 10));
   if (parts.length === 2 && !isNaN(parts[0]!) && !isNaN(parts[1]!)) {
     return (parts[0]! + parts[1]!) / 2;
   }

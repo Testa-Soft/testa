@@ -1,21 +1,21 @@
-import { describe, expect, it } from "vitest";
-import { getRecipe } from "../../../../src/workflows/funnel-crawl/crawler/action-recipes.js";
+import { describe, expect, it } from 'vitest';
+import { getRecipe } from '../../../../src/workflows/funnel-crawl/crawler/action-recipes.js';
+import type { PageClassification } from '../../../../src/workflows/funnel-crawl/crawler/page-classifier.js';
 import type {
   PageSnapshot,
   PageSnapshotElement,
-} from "../../../../src/workflows/funnel-crawl/types.js";
-import type { PageClassification } from "../../../../src/workflows/funnel-crawl/crawler/page-classifier.js";
+} from '../../../../src/workflows/funnel-crawl/types.js';
 
 function el(overrides: Partial<PageSnapshotElement>): PageSnapshotElement {
   return {
-    tag: "button",
+    tag: 'button',
     type: null,
-    text: "",
+    text: '',
     href: null,
     name: null,
     placeholder: null,
     required: false,
-    selector: "button.x",
+    selector: 'button.x',
     aboveFold: true,
     ...overrides,
   };
@@ -23,9 +23,9 @@ function el(overrides: Partial<PageSnapshotElement>): PageSnapshotElement {
 
 function snap(elements: readonly PageSnapshotElement[]): PageSnapshot {
   return {
-    title: "",
+    title: '',
     headings: [],
-    bodyText: "",
+    bodyText: '',
     elements,
     forms: [],
     links: [],
@@ -33,74 +33,72 @@ function snap(elements: readonly PageSnapshotElement[]): PageSnapshot {
 }
 
 const landingClassification: PageClassification = {
-  pageType: "landing",
+  pageType: 'landing',
   confidence: 0.5,
   signals: [],
 };
 
-describe("getRecipe — ecommerce buy walk", () => {
-  it("returns checkout click when a Checkout button is present (priority 1)", () => {
+describe('getRecipe — ecommerce buy walk', () => {
+  it('returns checkout click when a Checkout button is present (priority 1)', () => {
     const result = getRecipe(
       snap([
-        el({ text: "Add to cart", selector: "button.atc" }),
-        el({ text: "Checkout", selector: "button.checkout" }),
+        el({ text: 'Add to cart', selector: 'button.atc' }),
+        el({ text: 'Checkout', selector: 'button.checkout' }),
       ]),
       landingClassification,
-      "ecommerce",
+      'ecommerce',
     );
     expect(result).toHaveLength(1);
-    expect(result[0]!.label).toBe("Checkout");
-    expect(result[0]!.selector).toBe("button.checkout");
+    expect(result[0]!.label).toBe('Checkout');
+    expect(result[0]!.selector).toBe('button.checkout');
   });
 
-  it("returns Add to cart click when no checkout but ATC visible (priority 2)", () => {
+  it('returns Add to cart click when no checkout but ATC visible (priority 2)', () => {
     const result = getRecipe(
       snap([
-        el({ text: "Add to cart", selector: "button.atc" }),
-        el({ text: "Read reviews", selector: "button.reviews" }),
+        el({ text: 'Add to cart', selector: 'button.atc' }),
+        el({ text: 'Read reviews', selector: 'button.reviews' }),
       ]),
       landingClassification,
-      "ecommerce",
+      'ecommerce',
     );
     expect(result).toHaveLength(1);
-    expect(result[0]!.label).toBe("Add to cart");
+    expect(result[0]!.label).toBe('Add to cart');
   });
 
-  it("matches Shopify-canonical button[name=add]", () => {
+  it('matches Shopify-canonical button[name=add]', () => {
+    const result = getRecipe(
+      snap([el({ text: '', name: 'add', selector: 'form button[name="add"]' })]),
+      landingClassification,
+      'ecommerce',
+    );
+    expect(result).toHaveLength(1);
+    expect(result[0]!.label).toBe('Add to cart');
+  });
+
+  it('matches Lithuanian Pirkti / Krepšelis', () => {
+    const result = getRecipe(
+      snap([el({ text: 'Pirkti', selector: 'button.pirkti' })]),
+      landingClassification,
+      'ecommerce',
+    );
+    expect(result).toHaveLength(1);
+    expect(result[0]!.label).toBe('Pirkti');
+  });
+
+  it('matches Atsiskaityti (Lithuanian checkout)', () => {
     const result = getRecipe(
       snap([
-        el({ text: "", name: "add", selector: 'form button[name="add"]' }),
+        el({ text: 'Pirkti', selector: 'button.pirkti' }),
+        el({ text: 'Atsiskaityti', selector: 'a.checkout' }),
       ]),
       landingClassification,
-      "ecommerce",
+      'ecommerce',
     );
-    expect(result).toHaveLength(1);
-    expect(result[0]!.label).toBe("Add to cart");
+    expect(result[0]!.label).toBe('Atsiskaityti');
   });
 
-  it("matches Lithuanian Pirkti / Krepšelis", () => {
-    const result = getRecipe(
-      snap([el({ text: "Pirkti", selector: "button.pirkti" })]),
-      landingClassification,
-      "ecommerce",
-    );
-    expect(result).toHaveLength(1);
-    expect(result[0]!.label).toBe("Pirkti");
-  });
-
-  it("matches Atsiskaityti (Lithuanian checkout)", () => {
-    const result = getRecipe(
-      snap([
-        el({ text: "Pirkti", selector: "button.pirkti" }),
-        el({ text: "Atsiskaityti", selector: "a.checkout" }),
-      ]),
-      landingClassification,
-      "ecommerce",
-    );
-    expect(result[0]!.label).toBe("Atsiskaityti");
-  });
-
-  it("Checkout takes priority over ATC only in ecommerce mode (funnel mode goes through normal recipe)", () => {
+  it('Checkout takes priority over ATC only in ecommerce mode (funnel mode goes through normal recipe)', () => {
     // In funnel mode, both ATC and Checkout exist in CTA_PRIORITY so findBestCta
     // returns checkout (score 100 for "checkout"). In ecommerce mode, the buy-walk
     // recipe makes the priority explicit and the FIRST match (checkout) wins —
@@ -108,22 +106,22 @@ describe("getRecipe — ecommerce buy walk", () => {
     // doesn't depend on universal CTA scoring.
     const ecomResult = getRecipe(
       snap([
-        el({ text: "Add to cart", selector: "button.atc" }),
-        el({ text: "Checkout", selector: "button.checkout" }),
+        el({ text: 'Add to cart', selector: 'button.atc' }),
+        el({ text: 'Checkout', selector: 'button.checkout' }),
       ]),
       landingClassification,
-      "ecommerce",
+      'ecommerce',
     );
-    expect(ecomResult[0]!.selector).toBe("button.checkout");
+    expect(ecomResult[0]!.selector).toBe('button.checkout');
   });
 
-  it("falls through to page-type recipe when no buy/checkout button matches", () => {
+  it('falls through to page-type recipe when no buy/checkout button matches', () => {
     // Truly inert text — no CTA pattern matches in any mode. Buy-walk
     // returns []; landing recipe's findBestCta returns null; final []
     const result = getRecipe(
-      snap([el({ text: "Lorem ipsum dolor", selector: "button.x" })]),
+      snap([el({ text: 'Lorem ipsum dolor', selector: 'button.x' })]),
       landingClassification,
-      "ecommerce",
+      'ecommerce',
     );
     expect(result).toHaveLength(0);
   });

@@ -10,14 +10,14 @@
  * For ≤BATCH_SIZE screenshots the caller should skip this and use the single-call path.
  */
 
-import type Anthropic from "@anthropic-ai/sdk";
-import { z } from "zod";
-import type { ImagePart, AnalysisResult } from "./types.js";
-import { generateWithClaude } from "./claude-cro.js";
-import { buildObservationPrompt, buildSynthesisPrompt } from "./prompts.js";
-import { getPrompt } from "../console/prompt-registry.js";
-import { MODELS } from "../../config.js";
-import { pLimit } from "../../workflows/funnel-crawl/crawler/async-utils.js";
+import type Anthropic from '@anthropic-ai/sdk';
+import { z } from 'zod';
+import { MODELS } from '../../config.js';
+import { pLimit } from '../../workflows/funnel-crawl/crawler/async-utils.js';
+import { getPrompt } from '../console/prompt-registry.js';
+import { generateWithClaude } from './claude-cro.js';
+import { buildObservationPrompt, buildSynthesisPrompt } from './prompts.js';
+import type { AnalysisResult, ImagePart } from './types.js';
 
 // ── Configuration ──
 
@@ -34,7 +34,7 @@ export const DEFAULT_BATCH_SIZE = 30;
  * proves materially higher than what we measure today.
  */
 const PHASE1_CONCURRENCY = (() => {
-  const raw = process.env["PHASE1_CONCURRENCY"];
+  const raw = process.env['PHASE1_CONCURRENCY'];
   const n = raw ? Number(raw) : NaN;
   return Number.isFinite(n) && n > 0 ? n : 2;
 })();
@@ -89,9 +89,7 @@ export const OBSERVATION_SCHEMA_HINT = `{
 // ── Observation text formatter (for reuse in roadmap) ──
 
 /** Format batch observations as a text summary for use in text-only prompts. */
-export function formatObservationsAsText(
-  observations: readonly BatchObservation[],
-): string {
+export function formatObservationsAsText(observations: readonly BatchObservation[]): string {
   const allObs = observations.flatMap((b) => b.pageObservations);
   const allPatterns = observations.flatMap((b) => b.crossPagePatterns);
   const allQuickWins = observations.flatMap((b) => b.quickWins);
@@ -100,20 +98,20 @@ export function formatObservationsAsText(
     .map(
       (o) =>
         `PAGE: "${o.pageTitle}" (${o.pageUrl})
-  Issues: ${o.issues.join("; ")}
-  Opportunities: ${o.opportunities.join("; ")}
+  Issues: ${o.issues.join('; ')}
+  Opportunities: ${o.opportunities.join('; ')}
   Heuristics: usability=${o.heuristicNotes.usability}, clarity=${o.heuristicNotes.clarity}, friction=${o.heuristicNotes.friction}, trust=${o.heuristicNotes.trust}, style=${o.heuristicNotes.style}`,
     )
-    .join("\n\n");
+    .join('\n\n');
 
   const patterns =
     allPatterns.length > 0
-      ? `\n\nCROSS-PAGE PATTERNS:\n${allPatterns.map((p) => `- ${p}`).join("\n")}`
-      : "";
+      ? `\n\nCROSS-PAGE PATTERNS:\n${allPatterns.map((p) => `- ${p}`).join('\n')}`
+      : '';
   const quickWins =
     allQuickWins.length > 0
-      ? `\n\nQUICK WINS:\n${allQuickWins.map((w) => `- ${w}`).join("\n")}`
-      : "";
+      ? `\n\nQUICK WINS:\n${allQuickWins.map((w) => `- ${w}`).join('\n')}`
+      : '';
 
   return `${allObs.length} pages analyzed:\n${pages}${patterns}${quickWins}`;
 }
@@ -145,7 +143,7 @@ export function buildAnalysisContextText(analysisResult: AnalysisResult): string
     }
   }
 
-  return lines.join("\n");
+  return lines.join('\n');
 }
 
 // ── Manifest summary builder ──
@@ -158,10 +156,8 @@ export interface ManifestPageSummary {
 }
 
 function buildManifestSummaryText(pages: readonly ManifestPageSummary[]): string {
-  const lines = pages.map(
-    (p) => `  [${p.seq}] ${p.pageRole} — "${p.title}" (${p.url})`,
-  );
-  return `FULL FUNNEL OVERVIEW (${pages.length} pages total):\n${lines.join("\n")}`;
+  const lines = pages.map((p) => `  [${p.seq}] ${p.pageRole} — "${p.title}" (${p.url})`);
+  return `FULL FUNNEL OVERVIEW (${pages.length} pages total):\n${lines.join('\n')}`;
 }
 
 // ── Phase 1: Observe a single batch ──
@@ -173,22 +169,20 @@ async function observeBatch(
   batchIndex: number,
 ): Promise<BatchObservation> {
   const label = `batch-${batchIndex + 1}`;
-  console.log(
-    `[CRO:batch] Phase 1 ${label}: observing ${imageParts.length} screenshots...`,
-  );
+  console.log(`[CRO:batch] Phase 1 ${label}: observing ${imageParts.length} screenshots...`);
   const start = Date.now();
 
   const prompt = buildObservationPrompt(manifestSummary, imageParts.length);
 
   const result = await generateWithClaude(client, {
     model: MODELS.claudeHaiku,
-    system: getPrompt("observation.system"),
+    system: getPrompt('observation.system'),
     prompt,
     imageParts,
     maxTokens: 16384,
     schema: batchObservationSchema,
     schemaHint: OBSERVATION_SCHEMA_HINT,
-    observability: { promptName: "observation.system", taskName: "visual-analysis" },
+    observability: { promptName: 'observation.system', taskName: 'visual-analysis' },
   });
 
   console.log(
@@ -229,14 +223,14 @@ async function synthesizeTestIdeas(
   const result = await generateWithClaude(client, {
     model: MODELS.claudeHaiku,
     geminiModel: MODELS.geminiIdeaGen,
-    system: getPrompt("synthesis.system"),
+    system: getPrompt('synthesis.system'),
     prompt,
     imageParts: [], // text-only — no images needed
     maxTokens: 8192,
     schema: opts.schema,
     schemaHint: opts.schemaHint,
     normalize: opts.normalize,
-    observability: { promptName: "synthesis.system", taskName: "test-synthesizer" },
+    observability: { promptName: 'synthesis.system', taskName: 'test-synthesizer' },
   });
 
   console.log(
@@ -296,17 +290,12 @@ export async function runBatchedAnalysis(
   for (let i = 0; i < numBatches; i++) {
     const start = i * batchSize;
     const batchImages = opts.imageParts.slice(start, start + batchSize);
-    batchTasks.push(() =>
-      observeBatch(client, batchImages, manifestSummary, i),
-    );
+    batchTasks.push(() => observeBatch(client, batchImages, manifestSummary, i));
   }
 
   const observations = await pLimit(PHASE1_CONCURRENCY, batchTasks);
   const phase1Ms = Date.now() - pipelineStart;
-  const totalObservations = observations.reduce(
-    (sum, o) => sum + o.pageObservations.length,
-    0,
-  );
+  const totalObservations = observations.reduce((sum, o) => sum + o.pageObservations.length, 0);
   console.log(
     `[CRO:batch] Phase 1 complete: ${totalObservations} page observations ` +
       `from ${numBatches} batches in ${phase1Ms}ms`,

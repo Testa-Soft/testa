@@ -5,9 +5,9 @@
  * may take 10-30s due to browser startup + navigation.
  */
 
-import { Hono } from "hono";
-import type { CroServices } from "../services.js";
-import { serverError } from "../../api/middleware/error-handler.js";
+import { Hono } from 'hono';
+import { serverError } from '../../api/middleware/error-handler.js';
+import type { CroServices } from '../services.js';
 
 export function createCroServiceRoutes(services: CroServices): Hono {
   const app = new Hono();
@@ -18,12 +18,12 @@ export function createCroServiceRoutes(services: CroServices): Hono {
    * Body: { url, runId?, name?, viewportWidth?, viewportHeight?, captureSections? }
    * Returns: { runId, url, title, fullPageScreenshot, sections }
    */
-  app.post("/api/cro/capture", async (c) => {
+  app.post('/api/cro/capture', async (c) => {
     const body = await c.req.json();
     const { url } = body;
 
-    if (!url || typeof url !== "string") {
-      return c.json({ error: "url is required" }, 400);
+    if (!url || typeof url !== 'string') {
+      return c.json({ error: 'url is required' }, 400);
     }
 
     try {
@@ -48,18 +48,18 @@ export function createCroServiceRoutes(services: CroServices): Hono {
    * Body: { url, title, pageType?, screenshotBase64 }
    * Returns: { observation }
    */
-  app.post("/api/cro/analyze", async (c) => {
+  app.post('/api/cro/analyze', async (c) => {
     const body = await c.req.json();
     const { url, title, screenshotBase64 } = body;
 
-    if (!url || typeof url !== "string") {
-      return c.json({ error: "url is required" }, 400);
+    if (!url || typeof url !== 'string') {
+      return c.json({ error: 'url is required' }, 400);
     }
-    if (!title || typeof title !== "string") {
-      return c.json({ error: "title is required" }, 400);
+    if (!title || typeof title !== 'string') {
+      return c.json({ error: 'title is required' }, 400);
     }
-    if (!screenshotBase64 || typeof screenshotBase64 !== "string") {
-      return c.json({ error: "screenshotBase64 is required" }, 400);
+    if (!screenshotBase64 || typeof screenshotBase64 !== 'string') {
+      return c.json({ error: 'screenshotBase64 is required' }, 400);
     }
 
     try {
@@ -82,21 +82,18 @@ export function createCroServiceRoutes(services: CroServices): Hono {
    * Body: { pages: [{ url, title, pageType?, screenshotBase64 }] }
    * Returns: { observations }
    */
-  app.post("/api/cro/analyze-batch", async (c) => {
+  app.post('/api/cro/analyze-batch', async (c) => {
     const body = await c.req.json();
     const { pages } = body;
 
     if (!pages || !Array.isArray(pages) || pages.length === 0) {
-      return c.json({ error: "pages array is required and must not be empty" }, 400);
+      return c.json({ error: 'pages array is required and must not be empty' }, 400);
     }
 
     for (let i = 0; i < pages.length; i++) {
       const page = pages[i];
       if (!page.url || !page.title || !page.screenshotBase64) {
-        return c.json(
-          { error: `pages[${i}] must have url, title, and screenshotBase64` },
-          400,
-        );
+        return c.json({ error: `pages[${i}] must have url, title, and screenshotBase64` }, 400);
       }
     }
 
@@ -114,15 +111,15 @@ export function createCroServiceRoutes(services: CroServices): Hono {
    * Body: { screenshotBase64, hypothesis, businessContext? }
    * Returns: { imageBase64, hypothesis }
    */
-  app.post("/api/cro/variation", async (c) => {
+  app.post('/api/cro/variation', async (c) => {
     const body = await c.req.json();
     const { screenshotBase64, hypothesis } = body;
 
-    if (!screenshotBase64 || typeof screenshotBase64 !== "string") {
-      return c.json({ error: "screenshotBase64 is required" }, 400);
+    if (!screenshotBase64 || typeof screenshotBase64 !== 'string') {
+      return c.json({ error: 'screenshotBase64 is required' }, 400);
     }
-    if (!hypothesis || typeof hypothesis !== "string") {
-      return c.json({ error: "hypothesis is required" }, 400);
+    if (!hypothesis || typeof hypothesis !== 'string') {
+      return c.json({ error: 'hypothesis is required' }, 400);
     }
 
     try {
@@ -144,15 +141,15 @@ export function createCroServiceRoutes(services: CroServices): Hono {
    * Body: { observations: VisualAnalystObservation[], businessContext: string }
    * Returns: { analysis: AnalysisResult }
    */
-  app.post("/api/cro/synthesize", async (c) => {
+  app.post('/api/cro/synthesize', async (c) => {
     const body = await c.req.json();
     const { observations, businessContext } = body;
 
     if (!observations || !Array.isArray(observations) || observations.length === 0) {
-      return c.json({ error: "observations array is required and must not be empty" }, 400);
+      return c.json({ error: 'observations array is required and must not be empty' }, 400);
     }
-    if (!businessContext || typeof businessContext !== "string") {
-      return c.json({ error: "businessContext is required" }, 400);
+    if (!businessContext || typeof businessContext !== 'string') {
+      return c.json({ error: 'businessContext is required' }, 400);
     }
 
     try {

@@ -1,12 +1,12 @@
-import { z } from "zod";
-import type { WorkflowStep } from "../../../core/types.js";
+import type { z } from 'zod';
+import type { WorkflowStep } from '../../../core/types.js';
 import {
-  GenerateStepOutputSchema,
-  VariationOutputSchema,
   type GenerateStepOutput,
+  GenerateStepOutputSchema,
   type VariationOutput,
-} from "../schemas.js";
-import { VariationStore } from "../storage/variation-store.js";
+  VariationOutputSchema,
+} from '../schemas.js';
+import { VariationStore } from '../storage/variation-store.js';
 
 /**
  * Step 2: Persist generated variations to disk and write manifest.json.
@@ -18,38 +18,32 @@ import { VariationStore } from "../storage/variation-store.js";
  *
  * Produces the final `VariationOutput` with API URLs.
  */
-export const writeResultsStep: WorkflowStep<
-  GenerateStepOutput,
-  VariationOutput
-> = {
-  id: "write-results",
-  name: "Write Results",
-  description: "Persists variations to disk and writes manifest.json",
-  dependencies: ["generate-variations"],
+export const writeResultsStep: WorkflowStep<GenerateStepOutput, VariationOutput> = {
+  id: 'write-results',
+  name: 'Write Results',
+  description: 'Persists variations to disk and writes manifest.json',
+  dependencies: ['generate-variations'],
   inputSchema: GenerateStepOutputSchema as z.ZodType<GenerateStepOutput>,
   outputSchema: VariationOutputSchema,
 
   async execute(_input, context) {
-    const genOutput =
-      context.getStepOutput<GenerateStepOutput>("generate-variations");
+    const genOutput = context.getStepOutput<GenerateStepOutput>('generate-variations');
     if (!genOutput) {
-      throw new Error(
-        "Missing output from generate-variations step",
-      );
+      throw new Error('Missing output from generate-variations step');
     }
 
     const store = new VariationStore(genOutput.runId);
     await store.init();
 
     // Write source image
-    const sourceExt = genOutput.mimeType === "image/png" ? ".png" : ".jpg";
-    const sourceBuffer = Buffer.from(genOutput.sourceImageBase64, "base64");
+    const sourceExt = genOutput.mimeType === 'image/png' ? '.png' : '.jpg';
+    const sourceBuffer = Buffer.from(genOutput.sourceImageBase64, 'base64');
     const sourceRef = await store.writeSource(sourceBuffer, sourceExt);
 
     // Write each variation
     const variationRefs = await Promise.all(
       genOutput.variations.map(async (v, i) => {
-        const buffer = Buffer.from(v.imageBase64, "base64");
+        const buffer = Buffer.from(v.imageBase64, 'base64');
         const ref = await store.writeVariation(i + 1, v.hypothesis, buffer);
         return {
           hypothesis: v.hypothesis,

@@ -3,11 +3,7 @@
  * promise rejects with a new Error whose message is `label`. Otherwise
  * it resolves (or rejects) with the inner result and clears the timer.
  */
-export async function withTimeout<T>(
-  promise: Promise<T>,
-  ms: number,
-  label: string,
-): Promise<T> {
+export async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error(label)), ms);
@@ -24,10 +20,7 @@ export async function withTimeout<T>(
  * returned results array. Spawns at most `min(limit, tasks.length)`
  * workers that share a cursor over the task array.
  */
-export async function pLimit<T>(
-  limit: number,
-  tasks: readonly (() => Promise<T>)[],
-): Promise<T[]> {
+export async function pLimit<T>(limit: number, tasks: readonly (() => Promise<T>)[]): Promise<T[]> {
   if (tasks.length === 0) return [];
   const results: T[] = new Array(tasks.length);
   let cursor = 0;

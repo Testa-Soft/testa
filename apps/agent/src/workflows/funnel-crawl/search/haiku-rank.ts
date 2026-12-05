@@ -16,13 +16,10 @@
  * cause file writes, renames, or anything outside its pure return value.
  */
 
-import type { ClaudeClient } from "../../../ai/claude-client.js";
-import { AiError } from "../../../core/errors.js";
-import type { SectionIndexEntry } from "../schemas.js";
-import {
-  SearchRankingSchema,
-  type SectionSearchMatch,
-} from "./search-schemas.js";
+import type { ClaudeClient } from '../../../ai/claude-client.js';
+import { AiError } from '../../../core/errors.js';
+import type { SectionIndexEntry } from '../schemas.js';
+import { SearchRankingSchema, type SectionSearchMatch } from './search-schemas.js';
 
 /** Default timeout for the Haiku call. */
 export const HAIKU_RANK_DEFAULT_TIMEOUT_MS = 10_000;
@@ -64,7 +61,7 @@ function toCandidate(entry: SectionIndexEntry, index: number): Candidate {
   return {
     index,
     label: entry.label,
-    headingText: entry.headingText ?? "",
+    headingText: entry.headingText ?? '',
     pageUrl: entry.pageUrl,
     pageRole: entry.pageRole,
     sectionRole: entry.sectionRole,
@@ -80,10 +77,10 @@ export function buildRankingPrompt(
 ): string {
   const candidateLines = candidates
     .map((c) => {
-      const heading = c.headingText ? ` | heading: "${c.headingText}"` : "";
+      const heading = c.headingText ? ` | heading: "${c.headingText}"` : '';
       return `${c.index}. page=${c.pageRole} (${c.pageUrl}) | section=${c.sectionRole} | label: "${c.label}"${heading} | hook=${c.hook}`;
     })
-    .join("\n");
+    .join('\n');
 
   return `Query: ${query}
 
@@ -112,7 +109,7 @@ export async function rankHaiku(
   options: RankHaikuOptions = {},
 ): Promise<SectionSearchMatch[]> {
   if (sections.length === 0) {
-    throw new AiError("rankHaiku called with zero sections");
+    throw new AiError('rankHaiku called with zero sections');
   }
 
   const timeoutMs = options.timeoutMs ?? HAIKU_RANK_DEFAULT_TIMEOUT_MS;
@@ -148,7 +145,7 @@ export async function rankHaiku(
   }
 
   if (matches.length === 0) {
-    throw new AiError("Haiku ranker returned zero valid matches");
+    throw new AiError('Haiku ranker returned zero valid matches');
   }
 
   return matches;

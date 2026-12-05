@@ -18,11 +18,11 @@ export interface RawAnchor {
 /** Max candidate links handed to the model per `goto`. Keeps the prompt lean. */
 export const DEFAULT_LINK_CAP = 30;
 
-const collapseWhitespace = (s: string): string => s.replace(/\s+/g, " ").trim();
+const collapseWhitespace = (s: string): string => s.replace(/\s+/g, ' ').trim();
 
 /** Strip the `#fragment` so `/x` and `/x#foo` dedupe to one candidate. */
 const stripHash = (href: string): string => {
-  const i = href.indexOf("#");
+  const i = href.indexOf('#');
   return i === -1 ? href : href.slice(0, i);
 };
 

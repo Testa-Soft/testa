@@ -15,22 +15,22 @@
  *   DD_SERVICE / DD_ENV / DD_VERSION — Datadog log correlation fields
  */
 
-import pino from "pino";
-import { fileURLToPath } from "node:url";
-import type { CrawlerLogger } from "./workflows/funnel-crawl/types.js";
-import { ambientLogFields } from "./observability/llm-context.js";
+import { fileURLToPath } from 'node:url';
+import pino from 'pino';
+import { ambientLogFields } from './observability/llm-context.js';
+import type { CrawlerLogger } from './workflows/funnel-crawl/types.js';
 
-const LOG_LEVEL = process.env["LOG_LEVEL"] ?? "info";
-const LOG_FILE = process.env["LOG_FILE"] ?? "./logs/testa-agent.log";
-const IS_PROD = process.env["NODE_ENV"] === "production";
+const LOG_LEVEL = process.env['LOG_LEVEL'] ?? 'info';
+const LOG_FILE = process.env['LOG_FILE'] ?? './logs/testa-agent.log';
+const IS_PROD = process.env['NODE_ENV'] === 'production';
 
 // Datadog correlation fields (only injected when DD_SERVICE is set)
-const ddService = process.env["DD_SERVICE"];
+const ddService = process.env['DD_SERVICE'];
 const ddBase = ddService
   ? {
-      "dd.service": ddService,
-      "dd.env": process.env["DD_ENV"] ?? "unknown",
-      "dd.version": process.env["DD_VERSION"] ?? "0.0.0",
+      'dd.service': ddService,
+      'dd.env': process.env['DD_ENV'] ?? 'unknown',
+      'dd.version': process.env['DD_VERSION'] ?? '0.0.0',
     }
   : {};
 
@@ -39,30 +39,30 @@ const ddBase = ddService
 const targets: pino.TransportTargetOptions[] = [
   // 1. stdout — pretty in dev, raw JSON in prod
   IS_PROD
-    ? { target: "pino/file", options: { destination: 1 }, level: LOG_LEVEL }
-    : { target: "pino-pretty", options: { destination: 1 }, level: LOG_LEVEL },
+    ? { target: 'pino/file', options: { destination: 1 }, level: LOG_LEVEL }
+    : { target: 'pino-pretty', options: { destination: 1 }, level: LOG_LEVEL },
   // 2. rolling file — always JSON
   {
-    target: "pino-roll",
-    options: { file: LOG_FILE, frequency: "daily", mkdir: true },
+    target: 'pino-roll',
+    options: { file: LOG_FILE, frequency: 'daily', mkdir: true },
     level: LOG_LEVEL,
   },
 ];
 
 // 3. Datadog HTTP intake — only when DD_API_KEY is provided. Resolved
 //    via a file URL so pino's worker can locate the compiled transport.
-const ddApiKey = process.env["DD_API_KEY"];
+const ddApiKey = process.env['DD_API_KEY'];
 if (ddApiKey) {
-  const ddTransportUrl = new URL("./observability/dd-log-transport.js", import.meta.url);
+  const ddTransportUrl = new URL('./observability/dd-log-transport.js', import.meta.url);
   targets.push({
     target: fileURLToPath(ddTransportUrl),
-    level: process.env["DD_LOG_LEVEL"] ?? LOG_LEVEL,
+    level: process.env['DD_LOG_LEVEL'] ?? LOG_LEVEL,
     options: {
       apiKey: ddApiKey,
-      site: process.env["DD_SITE"] ?? "datadoghq.com",
-      service: process.env["DD_SERVICE"] ?? "testa-agent",
-      env: process.env["DD_ENV"] ?? process.env["NODE_ENV"] ?? "development",
-      version: process.env["DD_VERSION"] ?? "0.0.0",
+      site: process.env['DD_SITE'] ?? 'datadoghq.com',
+      service: process.env['DD_SERVICE'] ?? 'testa-agent',
+      env: process.env['DD_ENV'] ?? process.env['NODE_ENV'] ?? 'development',
+      version: process.env['DD_VERSION'] ?? '0.0.0',
     },
   });
 }
@@ -111,7 +111,7 @@ export function createCrawlerLogger(name: string): CrawlerLogger {
  * `console.*` call — including third-party libs — gets structured + persisted.
  */
 export function installConsoleOverride(): void {
-  const consoleLogger = createLogger("console");
+  const consoleLogger = createLogger('console');
 
   /* eslint-disable no-console */
   console.log = (...args: unknown[]) => consoleLogger.info(formatArgs(args));
@@ -126,7 +126,5 @@ export function installConsoleOverride(): void {
 
 /** Collapse console-style variadic args into a single string message. */
 function formatArgs(args: unknown[]): string {
-  return args
-    .map((a) => (typeof a === "string" ? a : JSON.stringify(a)))
-    .join(" ");
+  return args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ');
 }

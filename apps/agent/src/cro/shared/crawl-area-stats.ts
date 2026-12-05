@@ -5,7 +5,7 @@
  * pageRole + sectionRole) and returns only categories with count > 0.
  */
 
-import type { CrawlAreaStat } from "./types.js";
+import type { CrawlAreaStat } from './types.js';
 
 /** A page with at least the fields we need for stats computation. */
 interface StatsPage {
@@ -37,54 +37,52 @@ const CATEGORY_DEFS: readonly CategoryDef[] = [
     // sees an honest count when both are crawled (a "/" + "/v2" site
     // would otherwise show "2 landings" and the user can't tell which
     // is which).
-    slug: "home",
-    category: "Home Page",
-    matchPage: (role) => role === "home",
-    matchSection: (role) => role === "hero",
+    slug: 'home',
+    category: 'Home Page',
+    matchPage: (role) => role === 'home',
+    matchSection: (role) => role === 'hero',
   },
   {
-    slug: "landing-page",
-    category: "Landing Page",
-    matchPage: (role) => role === "landing",
+    slug: 'landing-page',
+    category: 'Landing Page',
+    matchPage: (role) => role === 'landing',
     matchSection: () => false,
   },
   {
-    slug: "quiz-forms",
-    category: "Quiz & Forms",
-    matchPage: (_role, pageType) => pageType === "quiz" || pageType === "form",
-    matchSection: (role) => role === "form",
+    slug: 'quiz-forms',
+    category: 'Quiz & Forms',
+    matchPage: (_role, pageType) => pageType === 'quiz' || pageType === 'form',
+    matchSection: (role) => role === 'form',
   },
   {
-    slug: "pricing",
-    category: "Pricing & Plans",
-    matchPage: (role) => role === "pricing",
-    matchSection: (role) => role === "pricing",
+    slug: 'pricing',
+    category: 'Pricing & Plans',
+    matchPage: (role) => role === 'pricing',
+    matchSection: (role) => role === 'pricing',
   },
   {
-    slug: "checkout",
-    category: "Cart & Checkout",
-    matchPage: (role, pageType) => role === "checkout" || pageType === "checkout",
+    slug: 'checkout',
+    category: 'Cart & Checkout',
+    matchPage: (role, pageType) => role === 'checkout' || pageType === 'checkout',
     matchSection: () => false,
   },
   {
-    slug: "trust-proof",
-    category: "Trust & Social Proof",
+    slug: 'trust-proof',
+    category: 'Trust & Social Proof',
     matchPage: () => false,
-    matchSection: (role) =>
-      role === "testimonials" || role === "logos" || role === "stats",
+    matchSection: (role) => role === 'testimonials' || role === 'logos' || role === 'stats',
   },
   {
-    slug: "product",
-    category: "Product Pages",
-    matchPage: (role) =>
-      role === "product" || role === "product_listing" || role === "results",
+    slug: 'product',
+    category: 'Product Pages',
+    matchPage: (role) => role === 'product' || role === 'product_listing' || role === 'results',
     matchSection: () => false,
   },
   {
-    slug: "cta",
-    category: "CTAs",
+    slug: 'cta',
+    category: 'CTAs',
     matchPage: () => false,
-    matchSection: (role) => role === "cta_banner",
+    matchSection: (role) => role === 'cta_banner',
   },
 ];
 

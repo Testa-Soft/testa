@@ -8,7 +8,7 @@
  *
  * Reference: http://www.hackerfactor.com/blog/?/archives/529-Kind-of-Like-That.html
  */
-import sharp from "sharp";
+import sharp from 'sharp';
 
 /**
  * Maximum Hamming distance (out of 64 bits) to consider two images
@@ -29,7 +29,7 @@ export const SIMILARITY_THRESHOLD = 10;
  */
 export async function computeDHash(buffer: Buffer): Promise<bigint> {
   const { data } = await sharp(buffer)
-    .resize(9, 8, { fit: "fill" })
+    .resize(9, 8, { fit: 'fill' })
     .greyscale()
     .raw()
     .toBuffer({ resolveWithObject: true });

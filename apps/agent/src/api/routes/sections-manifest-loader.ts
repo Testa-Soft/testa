@@ -12,13 +12,13 @@
  * against any future regression in `assertSafeRunId`.
  */
 
-import { promises as fs } from "node:fs";
-import path from "node:path";
-import { SCREENSHOT_ROOT } from "../../workflows/funnel-crawl/storage/screenshot-store.js";
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import {
-  FunnelCrawlOutputSchema,
   type FunnelCrawlOutput,
-} from "../../workflows/funnel-crawl/schemas.js";
+  FunnelCrawlOutputSchema,
+} from '../../workflows/funnel-crawl/schemas.js';
+import { SCREENSHOT_ROOT } from '../../workflows/funnel-crawl/storage/screenshot-store.js';
 
 export interface LoadedManifest {
   readonly manifest: FunnelCrawlOutput;
@@ -34,9 +34,7 @@ export interface LoadedManifest {
  *   - manifest.json invalid JSON
  *   - manifest.json fails schema validation
  */
-export async function loadManifest(
-  runId: string,
-): Promise<LoadedManifest | null> {
+export async function loadManifest(runId: string): Promise<LoadedManifest | null> {
   const runRoot = path.resolve(SCREENSHOT_ROOT, runId);
 
   // Secondary traversal guard on the resolved path — defense in depth
@@ -48,10 +46,10 @@ export async function loadManifest(
     return null;
   }
 
-  const manifestPath = path.join(runRoot, "manifest.json");
+  const manifestPath = path.join(runRoot, 'manifest.json');
   let raw: string;
   try {
-    raw = await fs.readFile(manifestPath, "utf8");
+    raw = await fs.readFile(manifestPath, 'utf8');
   } catch {
     return null;
   }

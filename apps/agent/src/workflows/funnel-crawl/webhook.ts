@@ -1,4 +1,4 @@
-import type { FunnelCrawlOutput } from "./schemas.js";
+import type { FunnelCrawlOutput } from './schemas.js';
 
 /**
  * Webhook payload matching the old testa-funnel-crawler Apify actor.
@@ -40,7 +40,7 @@ export function buildWebhookPayload(
   output: FunnelCrawlOutput,
   baseUrl: string,
 ): CrawlWebhookPayload {
-  const base = baseUrl.replace(/\/+$/, "");
+  const base = baseUrl.replace(/\/+$/, '');
 
   const screenshots = output.pages.map((page) => ({
     screenshot_url: `${base}/screenshots/${output.runId}/${page.fullPageScreenshot}`,
@@ -76,11 +76,11 @@ export async function fireCrawlWebhook(options: {
   const log = logger ?? { info: console.log, error: console.error };
 
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
+    'Content-Type': 'application/json',
   };
 
   if (webhookSecret) {
-    headers["X-Webhook-Secret"] = webhookSecret;
+    headers['X-Webhook-Secret'] = webhookSecret;
   }
 
   try {
@@ -89,7 +89,7 @@ export async function fireCrawlWebhook(options: {
     );
 
     const response = await fetch(webhookUrl, {
-      method: "POST",
+      method: 'POST',
       headers,
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(30_000),
@@ -101,7 +101,7 @@ export async function fireCrawlWebhook(options: {
     }
 
     log.error(
-      `[webhook] Endpoint returned ${response.status}: ${await response.text().catch(() => "(no body)")}`,
+      `[webhook] Endpoint returned ${response.status}: ${await response.text().catch(() => '(no body)')}`,
     );
     return false;
   } catch (err) {

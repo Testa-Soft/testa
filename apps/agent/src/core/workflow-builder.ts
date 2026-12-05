@@ -1,11 +1,11 @@
-import type { z } from "zod";
-import type { Workflow, WorkflowStep } from "./types.js";
-import { topologicalLayers } from "./dag.js";
-import { DagValidationError } from "./errors.js";
+import type { z } from 'zod';
+import { topologicalLayers } from './dag.js';
+import { DagValidationError } from './errors.js';
+import type { Workflow, WorkflowStep } from './types.js';
 
 export class WorkflowBuilder {
   private readonly _name: string;
-  private _description = "";
+  private _description = '';
   private _inputSchema: z.ZodType | null = null;
   private readonly _steps = new Map<string, WorkflowStep>();
 
@@ -33,7 +33,7 @@ export class WorkflowBuilder {
 
   build(): Workflow {
     if (this._steps.size === 0) {
-      throw new DagValidationError("Workflow must have at least one step");
+      throw new DagValidationError('Workflow must have at least one step');
     }
 
     const stepIds = [...this._steps.keys()];

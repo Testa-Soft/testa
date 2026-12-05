@@ -63,7 +63,7 @@ const COMMON = {
   // the perf GUARD (flags a crawl that drifts toward the wall = non-convergence).
   maxDurationMs: 600_000,
   enoughPages: 25,
-  testEmail: "qa+12344@kilo.health",
+  testEmail: 'qa+12344@kilo.health',
 } as const;
 
 // Thresholds calibrated against a baseline sweep (2026-06-03, Haiku):
@@ -74,8 +74,8 @@ const COMMON = {
 // in-flight off-origin/dialog/Sonnet fixes must make pass.
 export const SITES: readonly SiteSpec[] = [
   {
-    name: "ratepunk",
-    startUrl: "https://ratepunk.com",
+    name: 'ratepunk',
+    startUrl: 'https://ratepunk.com',
     params: { ...COMMON },
     expect: {
       minPages: 3,
@@ -92,12 +92,12 @@ export const SITES: readonly SiteSpec[] = [
       // harness will report these FIXED once the scroll-into-view lands, at
       // which point delete this list. Do NOT --update-baseline ratepunk (that
       // would bake the broken 2-page state in and hide the regression).
-      knownFailing: ["minPages", "reachesTerminalOrSignup", "baseline"],
+      knownFailing: ['minPages', 'reachesTerminalOrSignup', 'baseline'],
     },
   },
   {
-    name: "perfectbody",
-    startUrl: "https://perfectbody.me/v2",
+    name: 'perfectbody',
+    startUrl: 'https://perfectbody.me/v2',
     params: { ...COMMON },
     // Baseline recalibrated 2026-09-10 to the site's RESTRUCTURED funnel:
     //   - perfectbody removed the name-collection form (/v2/name) and the
@@ -125,8 +125,8 @@ export const SITES: readonly SiteSpec[] = [
     },
   },
   {
-    name: "bioma",
-    startUrl: "https://bioma.health/weight-loss",
+    name: 'bioma',
+    startUrl: 'https://bioma.health/weight-loss',
     params: { ...COMMON },
     expect: {
       minPages: 5,
@@ -141,8 +141,8 @@ export const SITES: readonly SiteSpec[] = [
     },
   },
   {
-    name: "tryholo",
-    startUrl: "https://tryholo.ai",
+    name: 'tryholo',
+    startUrl: 'https://tryholo.ai',
     params: { ...COMMON },
     expect: {
       minPages: 4,
@@ -153,8 +153,8 @@ export const SITES: readonly SiteSpec[] = [
     slow: true,
   },
   {
-    name: "noreo",
-    startUrl: "https://noreo.lt",
+    name: 'noreo',
+    startUrl: 'https://noreo.lt',
     // The subagent buy-walk turns noreo from a 3-page stall into a deep
     // storefront/catalog crawl. With no reachable real terminal (the localized
     // /checkouts buy-walk is the quarantined known-hard case), the crawl will
@@ -171,7 +171,7 @@ export const SITES: readonly SiteSpec[] = [
       sameOriginOnly: true,
       reachesTerminalOrSignup: true,
       maxDurationMs: 300_000,
-      mustReachPathPattern: "/checkouts?/",
+      mustReachPathPattern: '/checkouts?/',
       // KNOWN LIMITATION (2026-06-13, post-R20): the overlay blocker is
       // dismissed and the cart drawer is preserved as conversion, so noreo
       // reaches /cart + product pages, but completing the LOCALIZED buy-walk
@@ -181,12 +181,12 @@ export const SITES: readonly SiteSpec[] = [
       // off-origin, errors, or dropping below minPages). Delete entries here
       // the moment a run reports them FIXED. See memory
       // crawler-conversion-first-regressions.md.
-      knownFailing: ["reachesTerminalOrSignup", "mustReachPathPattern", "baseline"],
+      knownFailing: ['reachesTerminalOrSignup', 'mustReachPathPattern', 'baseline'],
     },
   },
   {
-    name: "soclegis",
-    startUrl: "https://soclegis.lt",
+    name: 'soclegis',
+    startUrl: 'https://soclegis.lt',
     params: { ...COMMON, maxPages: 20, enoughPages: 12 },
     expect: {
       minPages: 2, // small brochure site; baseline captured 3

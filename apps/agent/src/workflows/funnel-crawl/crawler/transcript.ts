@@ -1,4 +1,4 @@
-import type { RoundCompleteEvent } from "../../../ai/claude-client.js";
+import type { RoundCompleteEvent } from '../../../ai/claude-client.js';
 
 export interface TranscriptEntry {
   readonly tier: 2 | 3;

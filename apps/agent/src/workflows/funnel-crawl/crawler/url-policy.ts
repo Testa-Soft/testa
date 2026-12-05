@@ -24,11 +24,29 @@
  * For everything else we use the last two labels.
  */
 const MULTI_PART_TLDS = new Set([
-  "co.uk", "org.uk", "gov.uk", "ac.uk", "me.uk",
-  "com.au", "net.au", "org.au", "gov.au", "edu.au",
-  "co.nz", "org.nz", "govt.nz",
-  "com.br", "com.mx", "com.ar", "com.sg", "com.hk",
-  "co.jp", "co.kr", "co.in", "co.za", "co.il",
+  'co.uk',
+  'org.uk',
+  'gov.uk',
+  'ac.uk',
+  'me.uk',
+  'com.au',
+  'net.au',
+  'org.au',
+  'gov.au',
+  'edu.au',
+  'co.nz',
+  'org.nz',
+  'govt.nz',
+  'com.br',
+  'com.mx',
+  'com.ar',
+  'com.sg',
+  'com.hk',
+  'co.jp',
+  'co.kr',
+  'co.in',
+  'co.za',
+  'co.il',
 ]);
 
 /** Payment processors / checkout hosts that are legitimate conversion
@@ -42,13 +60,13 @@ const PAYMENT_HOST_RE =
  * `example.com`. Returns the input lower-cased if it has too few labels.
  */
 export function registrableDomain(hostname: string): string {
-  const host = hostname.toLowerCase().replace(/\.$/, "");
-  const labels = host.split(".");
+  const host = hostname.toLowerCase().replace(/\.$/, '');
+  const labels = host.split('.');
   if (labels.length <= 2) return host;
 
-  const lastTwo = labels.slice(-2).join(".");
+  const lastTwo = labels.slice(-2).join('.');
   if (MULTI_PART_TLDS.has(lastTwo)) {
-    return labels.slice(-3).join(".");
+    return labels.slice(-3).join('.');
   }
   return lastTwo;
 }
@@ -64,10 +82,7 @@ export function isSameSite(host: string, baseHost: string): boolean {
  * started at `startUrl`. Same registrable domain → yes. Known payment
  * host → yes. Malformed URLs or anything else → no.
  */
-export function isAllowedNavigation(
-  targetUrl: string,
-  startUrl: string,
-): boolean {
+export function isAllowedNavigation(targetUrl: string, startUrl: string): boolean {
   let target: URL;
   let start: URL;
   try {
@@ -78,7 +93,7 @@ export function isAllowedNavigation(
   }
 
   // Only http(s) — block mailto:, tel:, chrome-extension:, etc.
-  if (target.protocol !== "http:" && target.protocol !== "https:") {
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') {
     return false;
   }
 

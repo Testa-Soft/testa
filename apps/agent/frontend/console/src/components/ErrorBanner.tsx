@@ -1,5 +1,5 @@
-import { AlertCircle } from "lucide-react";
-import type { ApiError } from "../lib/api";
+import { AlertCircle } from 'lucide-react';
+import type { ApiError } from '../lib/api';
 
 export function ErrorBanner({ err }: { err: unknown }) {
   if (!err) return null;
@@ -11,9 +11,7 @@ export function ErrorBanner({ err }: { err: unknown }) {
       <div className="text-sm text-red-700">
         <div className="font-medium">{message}</div>
         {e.requestId && (
-          <div className="text-xs text-red-600/80 mt-1 font-mono">
-            requestId: {e.requestId}
-          </div>
+          <div className="text-xs text-red-600/80 mt-1 font-mono">requestId: {e.requestId}</div>
         )}
       </div>
     </div>

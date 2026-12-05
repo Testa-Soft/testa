@@ -27,7 +27,7 @@ import {
   SEMANTIC_SEGMENT_RE,
   SEMANTIC_SLUG_MAX_LEN,
   SEMANTIC_SLUG_RE,
-} from "../schemas.js";
+} from '../schemas.js';
 
 /**
  * Sanitize one segment into the canonical `[a-z0-9_-]+` form while
@@ -48,12 +48,12 @@ import {
  */
 function sanitizeSemanticSegment(raw: string, maxLen: number): string {
   const lowered = raw.toLowerCase();
-  const controlReplaced = lowered.replace(/[\u0000-\u001f\u007f]/g, "_");
-  const safeChars = controlReplaced.replace(/[^a-z0-9_-]/g, "_");
-  const collapsed = safeChars.replace(/_+/g, "_");
-  const trimmed = collapsed.replace(/^[_-]+|[_-]+$/g, "");
+  const controlReplaced = lowered.replace(/[\u0000-\u001f\u007f]/g, '_');
+  const safeChars = controlReplaced.replace(/[^a-z0-9_-]/g, '_');
+  const collapsed = safeChars.replace(/_+/g, '_');
+  const trimmed = collapsed.replace(/^[_-]+|[_-]+$/g, '');
   const capped = trimmed.slice(0, maxLen);
-  return capped.replace(/[_-]+$/g, "");
+  return capped.replace(/[_-]+$/g, '');
 }
 
 /**
@@ -63,20 +63,20 @@ function sanitizeSemanticSegment(raw: string, maxLen: number): string {
  * by appending `-x` so allocator collision suffixes still behave.
  */
 const RESERVED_SEGMENTS = new Set<string>([
-  ".",
-  "..",
-  "manifest",
-  "pages",
-  "sections",
-  "full",
-  "api",
-  "system",
+  '.',
+  '..',
+  'manifest',
+  'pages',
+  'sections',
+  'full',
+  'api',
+  'system',
   // Windows-reserved device names (case-insensitive — we're already
   // lowercased by `safeSlug`, so these are the only forms to worry about).
-  "con",
-  "nul",
-  "prn",
-  "aux",
+  'con',
+  'nul',
+  'prn',
+  'aux',
 ]);
 
 /**
@@ -90,12 +90,9 @@ const RESERVED_SEGMENTS = new Set<string>([
  * alphanumeric content at all (caller should then use the supplied
  * fallback).
  */
-export function toSemanticSegment(
-  raw: string | undefined | null,
-  maxLen: number,
-): string | null {
+export function toSemanticSegment(raw: string | undefined | null, maxLen: number): string | null {
   if (raw === undefined || raw === null) return null;
-  if (typeof raw !== "string" || raw.length === 0) return null;
+  if (typeof raw !== 'string' || raw.length === 0) return null;
 
   const sanitized = sanitizeSemanticSegment(raw, maxLen);
   if (sanitized.length === 0) return null;
@@ -127,10 +124,7 @@ export function buildSemanticSlug(input: {
   readonly hook: string;
 }): string | null {
   const pageRole = toSemanticSegment(input.pageRole, PAGE_ROLE_MAX_LEN);
-  const sectionRole = toSemanticSegment(
-    input.sectionRole,
-    SECTION_ROLE_MAX_LEN,
-  );
+  const sectionRole = toSemanticSegment(input.sectionRole, SECTION_ROLE_MAX_LEN);
   const hook = toSemanticSegment(input.hook, HOOK_MAX_LEN);
 
   if (pageRole === null || sectionRole === null || hook === null) {
@@ -162,18 +156,14 @@ export function assertSafeSemanticSegment(
   value: unknown,
   segmentName: string,
 ): asserts value is string {
-  if (typeof value !== "string") {
-    throw new Error(
-      `Invalid ${segmentName}: expected string, got ${typeof value}`,
-    );
+  if (typeof value !== 'string') {
+    throw new Error(`Invalid ${segmentName}: expected string, got ${typeof value}`);
   }
   if (value.length === 0) {
     throw new Error(`Invalid ${segmentName}: empty string`);
   }
   if (!SEMANTIC_SEGMENT_RE.test(value)) {
-    throw new Error(
-      `Unsafe ${segmentName} "${value}": must match ${SEMANTIC_SEGMENT_RE}`,
-    );
+    throw new Error(`Unsafe ${segmentName} "${value}": must match ${SEMANTIC_SEGMENT_RE}`);
   }
   if (RESERVED_SEGMENTS.has(value)) {
     throw new Error(`Reserved ${segmentName} "${value}"`);
@@ -186,26 +176,18 @@ export function assertSafeSemanticSegment(
  * we additionally check each sub-segment against the reserved list and
  * enforce the length cap.
  */
-export function assertSafeSemanticSlug(
-  value: unknown,
-): asserts value is string {
-  if (typeof value !== "string") {
-    throw new Error(
-      `Invalid semantic slug: expected string, got ${typeof value}`,
-    );
+export function assertSafeSemanticSlug(value: unknown): asserts value is string {
+  if (typeof value !== 'string') {
+    throw new Error(`Invalid semantic slug: expected string, got ${typeof value}`);
   }
   if (value.length === 0) {
-    throw new Error("Invalid semantic slug: empty string");
+    throw new Error('Invalid semantic slug: empty string');
   }
   if (value.length > SEMANTIC_SLUG_MAX_LEN) {
-    throw new Error(
-      `Semantic slug "${value}" exceeds max length ${SEMANTIC_SLUG_MAX_LEN}`,
-    );
+    throw new Error(`Semantic slug "${value}" exceeds max length ${SEMANTIC_SLUG_MAX_LEN}`);
   }
   if (!SEMANTIC_SLUG_RE.test(value)) {
-    throw new Error(
-      `Unsafe semantic slug "${value}": must match ${SEMANTIC_SLUG_RE}`,
-    );
+    throw new Error(`Unsafe semantic slug "${value}": must match ${SEMANTIC_SLUG_RE}`);
   }
 
   // Defense in depth: the regex is technically ambiguous for slugs that
@@ -215,32 +197,26 @@ export function assertSafeSemanticSlug(
   // Reject any such run outright — canonical sanitized segments never
   // contain `__` internally.
   if (/_{3,}/.test(value)) {
-    throw new Error(
-      `Unsafe semantic slug "${value}": contains a run of 3+ underscores`,
-    );
+    throw new Error(`Unsafe semantic slug "${value}": contains a run of 3+ underscores`);
   }
   // Similarly the `__` separator must appear exactly once.
   const doubleUnderscoreCount = (value.match(/__/g) ?? []).length;
   if (doubleUnderscoreCount !== 1) {
-    throw new Error(
-      `Unsafe semantic slug "${value}": must contain exactly one "__" separator`,
-    );
+    throw new Error(`Unsafe semantic slug "${value}": must contain exactly one "__" separator`);
   }
 
   // Split and validate each named segment individually. The regex already
   // proves the shape, so these splits cannot throw.
-  const [pageRole, rest] = value.split("/", 2) as [string, string];
-  const [sectionRole, hookWithSuffix] = rest.split("__", 2) as [string, string];
+  const [pageRole, rest] = value.split('/', 2) as [string, string];
+  const [sectionRole, hookWithSuffix] = rest.split('__', 2) as [string, string];
   // Strip the optional `-N` suffix before reserved-name check on hook.
-  const hook = hookWithSuffix.replace(/-\d+$/, "");
+  const hook = hookWithSuffix.replace(/-\d+$/, '');
 
   if (RESERVED_SEGMENTS.has(pageRole)) {
     throw new Error(`Reserved page role "${pageRole}" in slug "${value}"`);
   }
   if (RESERVED_SEGMENTS.has(sectionRole)) {
-    throw new Error(
-      `Reserved section role "${sectionRole}" in slug "${value}"`,
-    );
+    throw new Error(`Reserved section role "${sectionRole}" in slug "${value}"`);
   }
   if (RESERVED_SEGMENTS.has(hook)) {
     throw new Error(`Reserved hook "${hook}" in slug "${value}"`);

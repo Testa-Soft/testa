@@ -11,9 +11,9 @@
  *   - message:    "AUDIT_STARTED auditId=abc123 runId=xyz789 url=https://..."
  */
 
-import type pino from "pino";
+import type pino from 'pino';
 
-type Level = "trace" | "debug" | "info" | "warn" | "error" | "fatal";
+type Level = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
 
 interface EventFields {
   readonly event: string;
@@ -31,21 +31,21 @@ interface EventFields {
 export function fmtEvent(fields: EventFields): string {
   const { event, ...rest } = fields;
   const parts = Object.entries(rest)
-    .filter(([, v]) => v !== undefined && v !== null && v !== "")
+    .filter(([, v]) => v !== undefined && v !== null && v !== '')
     .map(([k, v]) => {
       const raw =
-        typeof v === "string"
+        typeof v === 'string'
           ? v
-          : typeof v === "number" || typeof v === "boolean"
+          : typeof v === 'number' || typeof v === 'boolean'
             ? String(v)
             : JSON.stringify(v);
       // Cap each value at 200 chars so a giant payload doesn't blow up
       // the message line. Full value still lives on the structured field.
-      const truncated = raw.length > 200 ? raw.slice(0, 200) + "…" : raw;
+      const truncated = raw.length > 200 ? raw.slice(0, 200) + '…' : raw;
       // Quote values containing spaces so logfmt-style parsers stay happy.
       return /\s/.test(truncated) ? `${k}="${truncated}"` : `${k}=${truncated}`;
     });
-  return parts.length > 0 ? `${event} ${parts.join(" ")}` : event;
+  return parts.length > 0 ? `${event} ${parts.join(' ')}` : event;
 }
 
 /**

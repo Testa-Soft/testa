@@ -250,7 +250,14 @@
             "url": {
               "raw": "{{baseUrl}}/screenshots/{{runId}}/pages/001-example-page/sections/001-hero.jpg",
               "host": ["{{baseUrl}}"],
-              "path": ["screenshots", "{{runId}}", "pages", "001-example-page", "sections", "001-hero.jpg"]
+              "path": [
+                "screenshots",
+                "{{runId}}",
+                "pages",
+                "001-example-page",
+                "sections",
+                "001-hero.jpg"
+              ]
             },
             "description": "Returns a per-section screenshot JPEG.\n\nPath format: `/screenshots/{runId}/pages/{seq}-{pageSlug}/sections/{seq}-{sectionSlug}.jpg`\n\nGet actual paths from the manifest."
           }

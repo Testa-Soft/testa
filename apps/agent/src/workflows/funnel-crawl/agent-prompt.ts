@@ -1,5 +1,5 @@
-import { getTestEmail } from "./crawler/field-matcher.js";
-import type { Mode } from "./mode/types.js";
+import { getTestEmail } from './crawler/field-matcher.js';
+import type { Mode } from './mode/types.js';
 
 /**
  * Per-mode system prompt selector for the Tier-3 crawler agent.
@@ -16,11 +16,11 @@ import type { Mode } from "./mode/types.js";
  */
 export function buildCrawlerSystemPromptForMode(mode: Mode | undefined): string {
   switch (mode) {
-    case "ecommerce":
+    case 'ecommerce':
       return buildEcommerceAgentPrompt();
-    case "landing":
+    case 'landing':
       return buildLandingAgentPrompt();
-    case "funnel":
+    case 'funnel':
     default:
       return buildCrawlerSystemPrompt();
   }

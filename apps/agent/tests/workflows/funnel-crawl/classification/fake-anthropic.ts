@@ -1,3 +1,4 @@
+import type Anthropic from '@anthropic-ai/sdk';
 /**
  * Test-only Anthropic client stub, shared by the classification tests.
  *
@@ -11,13 +12,12 @@
  * The helper below lets individual tests script the responses sequence,
  * inject a rejection, or count call invocations.
  */
-import { vi } from "vitest";
-import type Anthropic from "@anthropic-ai/sdk";
+import { vi } from 'vitest';
 
 export interface FakeAnthropicContent {
   readonly content: ReadonlyArray<
-    | { readonly type: "tool_use"; readonly name: string; readonly input: unknown }
-    | { readonly type: "text"; readonly text: string }
+    | { readonly type: 'tool_use'; readonly name: string; readonly input: unknown }
+    | { readonly type: 'text'; readonly text: string }
   >;
 }
 
@@ -48,11 +48,8 @@ export function makeFakeAnthropic(impl: FakeCreateImpl): FakeAnthropic {
  * name + structured input. Pass the result to `makeFakeAnthropic` as
  * the return value of the `create` implementation.
  */
-export function toolUseBlock(
-  name: string,
-  input: unknown,
-): FakeAnthropicContent {
-  return { content: [{ type: "tool_use", name, input }] };
+export function toolUseBlock(name: string, input: unknown): FakeAnthropicContent {
+  return { content: [{ type: 'tool_use', name, input }] };
 }
 
 /**
@@ -60,7 +57,7 @@ export function toolUseBlock(
  * test the `no-tool-block` silent-failure path.
  */
 export function textOnlyBlock(text: string): FakeAnthropicContent {
-  return { content: [{ type: "text", text }] };
+  return { content: [{ type: 'text', text }] };
 }
 
 /**
@@ -69,9 +66,7 @@ export function textOnlyBlock(text: string): FakeAnthropicContent {
  * makes missing-expected-call bugs fail loudly instead of returning
  * `undefined`.
  */
-export function scriptedAnthropic(
-  responses: ReadonlyArray<FakeAnthropicContent>,
-): FakeAnthropic {
+export function scriptedAnthropic(responses: ReadonlyArray<FakeAnthropicContent>): FakeAnthropic {
   let i = 0;
   return makeFakeAnthropic(() => {
     if (i >= responses.length) {
@@ -91,9 +86,11 @@ export function scriptedAnthropic(
  * The thrown object is shaped like a real Anthropic SDK error so the
  * harness can read `.status` if needed.
  */
-export function erroringAnthropic(
-  error: { readonly status?: number; readonly message: string; readonly name?: string },
-): FakeAnthropic {
+export function erroringAnthropic(error: {
+  readonly status?: number;
+  readonly message: string;
+  readonly name?: string;
+}): FakeAnthropic {
   return makeFakeAnthropic(() => {
     const err = new Error(error.message) as Error & { status?: number };
     if (error.status !== undefined) err.status = error.status;

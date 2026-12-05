@@ -12,19 +12,23 @@
  * flipped it to `running`.
  */
 
-import type { AuditOrchestrator, AuditAnalysisResult, RoadmapGenerationResult } from "../orchestrator.js";
-import { jobRepo, type Db } from "../shared/db.js";
-import type { AuditRequest, RoadmapRequest } from "../shared/types.js";
-import { runWithLlmContext } from "../../observability/llm-context.js";
-import { createLogger } from "../../logger.js";
-import { isRetryableFailure } from "../../core/errors.js";
-import { RETRY, computeBackoffSec } from "../../config.js";
+import { RETRY, computeBackoffSec } from '../../config.js';
+import { isRetryableFailure } from '../../core/errors.js';
+import { createLogger } from '../../logger.js';
+import { runWithLlmContext } from '../../observability/llm-context.js';
+import type {
+  AuditAnalysisResult,
+  AuditOrchestrator,
+  RoadmapGenerationResult,
+} from '../orchestrator.js';
+import { type Db, jobRepo } from '../shared/db.js';
+import type { AuditRequest, RoadmapRequest } from '../shared/types.js';
 
 // Milestone logger. Emits crobot-aligned event codes (UPPER_SNAKE_CASE `event`
 // field + snake_case correlation keys) at pipeline completion/failure so the
 // two services' logs read and query the same way. These callbacks fire outside
 // the run's async context, so correlation ids are passed explicitly here.
-const log = createLogger("cro-audit");
+const log = createLogger('cro-audit');
 
 /**
  * Decide what happens to a failed job. A TRANSIENT LLM/capacity failure (see
@@ -51,19 +55,17 @@ export async function settleFailedJob(
     const priorRetries = job?.retry_count ?? 0;
     if (priorRetries < RETRY.maxAttempts) {
       const delaySec = computeBackoffSec(priorRetries);
-      const attempt = await jobRepo
-        .scheduleRetry(db, jobId, delaySec, msg)
-        .catch(() => 0);
+      const attempt = await jobRepo.scheduleRetry(db, jobId, delaySec, msg).catch(() => 0);
       log.warn(
         {
-          event: `${eventBase.replace(/_FAILED$/, "")}_RETRY_SCHEDULED`,
+          event: `${eventBase.replace(/_FAILED$/, '')}_RETRY_SCHEDULED`,
           ...fields,
           retry_attempt: attempt,
           max_attempts: RETRY.maxAttempts,
           delay_sec: delaySec,
           error: msg,
         },
-        `${eventBase.replace(/_FAILED$/, "")}_RETRY_SCHEDULED`,
+        `${eventBase.replace(/_FAILED$/, '')}_RETRY_SCHEDULED`,
       );
       return;
     }
@@ -142,13 +144,13 @@ export function startAudit(
       await jobRepo.complete(db, auditId, v1Result);
       log.info(
         {
-          event: "CRO_AUDIT_ANALYSIS_COMPLETED",
+          event: 'CRO_AUDIT_ANALYSIS_COMPLETED',
           analysis_id: result.analysisId,
           job_id: auditId,
           url: request.startUrl,
           test_ideas_count: result.testIdeas.length,
         },
-        "CRO_AUDIT_ANALYSIS_COMPLETED",
+        'CRO_AUDIT_ANALYSIS_COMPLETED',
       );
       // Persist the orchestrator-generated analysisId on the job so roadmap
       // creation can resolve it. Merge into existing metadata so we don't
@@ -189,11 +191,11 @@ export function startAudit(
           // worker relays it under the analysis-queue cap, just like a
           // route-submitted roadmap. Do NOT start it inline here, or it would
           // bypass the concurrency cap.
-          await jobRepo.create(db, roadmapId, "roadmap", roadmapRequest, auditId);
+          await jobRepo.create(db, roadmapId, 'roadmap', roadmapRequest, auditId);
           console.log(
             `[audit] Auto-chaining roadmap ${roadmapId} for audit ${auditId} ` +
               `(autoRoadmap=true, ${likedSlugs.length}/${result.testIdeas.length} ` +
-              `test ideas auto-liked: ${likedSlugs.join(", ")}) — enqueued as pending`,
+              `test ideas auto-liked: ${likedSlugs.join(', ')}) — enqueued as pending`,
           );
         } catch (chainErr) {
           const msg = chainErr instanceof Error ? chainErr.message : String(chainErr);
@@ -204,7 +206,7 @@ export function startAudit(
       }
     })
     .catch(async (err) => {
-      await settleFailedJob(db, auditId, err, "CRO_AUDIT_ANALYSIS_FAILED", {
+      await settleFailedJob(db, auditId, err, 'CRO_AUDIT_ANALYSIS_FAILED', {
         job_id: auditId,
         url: request.startUrl,
       });
@@ -212,10 +214,7 @@ export function startAudit(
 }
 
 function generateAutoRoadmapId(): string {
-  return (
-    Math.random().toString(36).substring(2, 13) +
-    Math.random().toString(36).substring(2, 13)
-  );
+  return Math.random().toString(36).substring(2, 13) + Math.random().toString(36).substring(2, 13);
 }
 
 /**
@@ -233,14 +232,10 @@ function pickRandomLikedSlugs(
 ): string[] {
   if (testIdeas.length === 0) return [];
 
-  const slugs = testIdeas
-    .map((t) => t.slug ?? t.id ?? "")
-    .filter((s) => s.length > 0);
+  const slugs = testIdeas.map((t) => t.slug ?? t.id ?? '').filter((s) => s.length > 0);
   if (slugs.length === 0) return [];
 
-  const targetCount = slugs.length >= 5
-    ? (Math.random() < 0.5 ? 3 : 4)
-    : Math.min(3, slugs.length);
+  const targetCount = slugs.length >= 5 ? (Math.random() < 0.5 ? 3 : 4) : Math.min(3, slugs.length);
 
   // Fisher–Yates shuffle then slice — uniform random subset.
   const shuffled = [...slugs];
@@ -268,7 +263,7 @@ export function startRoadmap(
     {
       auditId: request.analysisId,
       jobId: roadmapId,
-      taskName: "roadmap",
+      taskName: 'roadmap',
       analysisId: request.analysisId,
       roadmapId,
     },
@@ -289,16 +284,16 @@ export function startRoadmap(
       await jobRepo.complete(db, roadmapId, toV1RoadmapShape(result, appUrl));
       log.info(
         {
-          event: "CRO_AUDIT_ROADMAP_COMPLETED",
+          event: 'CRO_AUDIT_ROADMAP_COMPLETED',
           roadmap_id: roadmapId,
           analysis_id: request.analysisId,
           job_id: roadmapId,
         },
-        "CRO_AUDIT_ROADMAP_COMPLETED",
+        'CRO_AUDIT_ROADMAP_COMPLETED',
       );
     })
     .catch(async (err) => {
-      await settleFailedJob(db, roadmapId, err, "CRO_AUDIT_ROADMAP_FAILED", {
+      await settleFailedJob(db, roadmapId, err, 'CRO_AUDIT_ROADMAP_FAILED', {
         roadmap_id: roadmapId,
         analysis_id: request.analysisId,
       });

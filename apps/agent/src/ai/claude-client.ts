@@ -1,15 +1,12 @@
-import type Anthropic from "@anthropic-ai/sdk";
-import type { z } from "zod";
-import type { ToolRegistry } from "../tools/tool-registry.js";
-import { AiError } from "../core/errors.js";
-import { withLlmCall } from "../observability/llm-instrument.js";
-import { MODELS } from "../config.js";
-import {
-  createAnthropicClient,
-  type AnthropicProvider,
-} from "./anthropic-provider.js";
-import { callWithRetry } from "../cro/shared/call-with-retry.js";
-import { createLogger } from "../logger.js";
+import type Anthropic from '@anthropic-ai/sdk';
+import type { z } from 'zod';
+import { MODELS } from '../config.js';
+import { AiError } from '../core/errors.js';
+import { callWithRetry } from '../cro/shared/call-with-retry.js';
+import { createLogger } from '../logger.js';
+import { withLlmCall } from '../observability/llm-instrument.js';
+import type { ToolRegistry } from '../tools/tool-registry.js';
+import { type AnthropicProvider, createAnthropicClient } from './anthropic-provider.js';
 
 const DEFAULT_MODEL = MODELS.claudeDefault;
 const MAX_TOOL_ROUNDS = 20;
@@ -18,7 +15,7 @@ const CLAUDE_TIMEOUT_MS = 5 * 60 * 1000;
 const CLAUDE_MAX_ATTEMPTS = 3;
 const CLAUDE_BACKOFF_MS = [10_000, 30_000];
 
-const log = createLogger("claude-client");
+const log = createLogger('claude-client');
 const retryLogger = {
   info: (m: string) => log.info(m),
   warning: (m: string) => log.warn(m),
@@ -107,20 +104,13 @@ export class ClaudeClient {
    * Send a message and handle the full tool-calling loop.
    * Returns the final text response after all tool calls are resolved.
    */
-  async complete(
-    prompt: string,
-    options: CompletionOptions = {},
-  ): Promise<string> {
-    const messages: Anthropic.Messages.MessageParam[] = [
-      { role: "user", content: prompt },
-    ];
+  async complete(prompt: string, options: CompletionOptions = {}): Promise<string> {
+    const messages: Anthropic.Messages.MessageParam[] = [{ role: 'user', content: prompt }];
     const rawTools = options.tools?.toClaudeFormat();
     // Mark the LAST tool with cache_control so the entire tool array
     // (which is stable across rounds within a single complete() call) is
     // covered by Anthropic's positional prompt caching.
-    const tools = rawTools?.length
-      ? withCachedLastTool(rawTools)
-      : rawTools;
+    const tools = rawTools?.length ? withCachedLastTool(rawTools) : rawTools;
     // Same idea for the system prompt — convert from bare string to the
     // structured form so it can carry an ephemeral cache_control marker.
     // After 5 minutes of inactivity the cache evicts; within that window
@@ -128,9 +118,9 @@ export class ClaudeClient {
     const systemBlocks: Anthropic.Messages.TextBlockParam[] = options.system
       ? [
           {
-            type: "text",
+            type: 'text',
             text: options.system,
-            cache_control: { type: "ephemeral" },
+            cache_control: { type: 'ephemeral' },
           },
         ]
       : [];
@@ -157,17 +147,15 @@ export class ClaudeClient {
       // ultimately succeeds on attempt 2 or 3.
       const response = await callWithRetry(
         () =>
-          withLlmCall(
-            { provider: "claude", model: this.model, op: "complete" },
-            () =>
-              this.client.messages.create({
-                model: this.model,
-                max_tokens: options.maxTokens ?? this.defaultMaxTokens,
-                ...(systemBlocks.length ? { system: systemBlocks } : {}),
-                messages: windowedMessages,
-                tools: tools?.length ? tools : undefined,
-                temperature: options.temperature,
-              }),
+          withLlmCall({ provider: 'claude', model: this.model, op: 'complete' }, () =>
+            this.client.messages.create({
+              model: this.model,
+              max_tokens: options.maxTokens ?? this.defaultMaxTokens,
+              ...(systemBlocks.length ? { system: systemBlocks } : {}),
+              messages: windowedMessages,
+              tools: tools?.length ? tools : undefined,
+              temperature: options.temperature,
+            }),
           ),
         {
           label: `claude:${this.model}:complete:round-${round}`,
@@ -198,15 +186,15 @@ export class ClaudeClient {
 
       // Extract text and tool_use blocks
       const textBlocks = response.content.filter(
-        (b): b is Anthropic.Messages.TextBlock => b.type === "text",
+        (b): b is Anthropic.Messages.TextBlock => b.type === 'text',
       );
       const toolUseBlocks = response.content.filter(
-        (b): b is Anthropic.Messages.ToolUseBlock => b.type === "tool_use",
+        (b): b is Anthropic.Messages.ToolUseBlock => b.type === 'tool_use',
       );
 
       // No tool calls — return text
-      if (toolUseBlocks.length === 0 || response.stop_reason !== "tool_use") {
-        return textBlocks.map((b) => b.text).join("\n");
+      if (toolUseBlocks.length === 0 || response.stop_reason !== 'tool_use') {
+        return textBlocks.map((b) => b.text).join('\n');
       }
 
       // Execute tool calls and build tool_result messages
@@ -219,10 +207,7 @@ export class ClaudeClient {
         });
         const toolStart = Date.now();
         try {
-          const result = await options.tools!.execute(
-            toolUse.name,
-            toolUse.input,
-          );
+          const result = await options.tools!.execute(toolUse.name, toolUse.input);
           options.onToolResult?.({
             round,
             toolName: toolUse.name,
@@ -230,7 +215,7 @@ export class ClaudeClient {
             isError: false,
           });
           toolResults.push({
-            type: "tool_result",
+            type: 'tool_result',
             tool_use_id: toolUse.id,
             content: JSON.stringify(result),
           });
@@ -242,7 +227,7 @@ export class ClaudeClient {
             isError: true,
           });
           toolResults.push({
-            type: "tool_result",
+            type: 'tool_result',
             tool_use_id: toolUse.id,
             content: `Error: ${err instanceof Error ? err.message : String(err)}`,
             is_error: true,
@@ -251,11 +236,11 @@ export class ClaudeClient {
       }
 
       // Append assistant response + tool results for next round
-      messages.push({ role: "assistant", content: response.content });
-      messages.push({ role: "user", content: toolResults });
+      messages.push({ role: 'assistant', content: response.content });
+      messages.push({ role: 'user', content: toolResults });
     }
 
-    throw new AiError("Max tool-calling rounds exceeded");
+    throw new AiError('Max tool-calling rounds exceeded');
   }
 
   /**
@@ -295,7 +280,7 @@ export class ClaudeClient {
       }
     }
 
-    throw new AiError("Unreachable");
+    throw new AiError('Unreachable');
   }
 }
 
@@ -312,7 +297,7 @@ function withCachedLastTool(
   const last = out[out.length - 1]!;
   out[out.length - 1] = {
     ...last,
-    cache_control: { type: "ephemeral" },
+    cache_control: { type: 'ephemeral' },
   } as Anthropic.Messages.ToolUnion;
   return out;
 }
@@ -332,16 +317,25 @@ export function extractJson(text: string): string | null {
   if (startIdx === -1) return null;
 
   const startChar = trimmed[startIdx]!;
-  const endChar = startChar === "{" ? "}" : "]";
+  const endChar = startChar === '{' ? '}' : ']';
   let depth = 0;
   let inString = false;
   let escape = false;
 
   for (let i = startIdx; i < trimmed.length; i++) {
     const ch = trimmed[i]!;
-    if (escape) { escape = false; continue; }
-    if (ch === "\\") { escape = true; continue; }
-    if (ch === '"') { inString = !inString; continue; }
+    if (escape) {
+      escape = false;
+      continue;
+    }
+    if (ch === '\\') {
+      escape = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
     if (inString) continue;
     if (ch === startChar) depth++;
     else if (ch === endChar) {

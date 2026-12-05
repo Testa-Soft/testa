@@ -23,23 +23,19 @@
  * returned value as "real LLM output" or "fallback trigger" by
  * reference-comparing against the empty sentinel before merging.
  */
-import type Anthropic from "@anthropic-ai/sdk";
-import type { RawPageRecord, RawSectionRecord } from "../schemas.js";
-import {
-  runScout,
-  type ScoutSpec,
-  type RunScoutOptions,
-} from "../llm/run-scout.js";
+import type Anthropic from '@anthropic-ai/sdk';
+import { type RunScoutOptions, type ScoutSpec, runScout } from '../llm/run-scout.js';
+import type { RawPageRecord, RawSectionRecord } from '../schemas.js';
 import {
   CLASSIFY_PAGE_TOOL_INPUT_SCHEMA,
+  type ClassifyLlmPage,
   ClassifyLlmPageSchema,
   PAGE_ROLE_VOCAB,
   SECTION_ROLE_VOCAB,
   emptyClassifyLlmPage,
-  type ClassifyLlmPage,
-} from "./llm-schemas.js";
+} from './llm-schemas.js';
 
-export const CLASSIFY_PAGE_TOOL_NAME = "classify_page";
+export const CLASSIFY_PAGE_TOOL_NAME = 'classify_page';
 
 export const CLASSIFY_PAGE_SYSTEM_PROMPT = `You are a page structure classifier for marketing and product websites. Your ONLY job is to assign canonical labels to a page and its sections.
 
@@ -48,9 +44,9 @@ You will receive ONE page at a time with:
 - a list of sections, each with a sequence number, label, heading text, and tag
 
 Return:
-- pageRole: exactly one of ${PAGE_ROLE_VOCAB.join(", ")}
+- pageRole: exactly one of ${PAGE_ROLE_VOCAB.join(', ')}
 - sections: an entry { sectionSeq, sectionRole, hook } for every section you can classify
-  - sectionRole: exactly one of ${SECTION_ROLE_VOCAB.join(", ")}
+  - sectionRole: exactly one of ${SECTION_ROLE_VOCAB.join(', ')}
   - hook: short lowercase slug (a-z, 0-9, _, -) capturing the section's distinctive content angle (e.g. "free_trial", "lab_test_flow", "money_back"). 1-60 chars. NEVER put spaces, capital letters, or punctuation.
 
 Rules:
@@ -83,9 +79,7 @@ export interface ClassifyPageInput {
  * Shape a raw page into the minimal text-only payload we send to Haiku.
  * Exported for testability.
  */
-export function toClassifyPageInput(
-  rawPage: RawPageRecord,
-): ClassifyPageInput {
+export function toClassifyPageInput(rawPage: RawPageRecord): ClassifyPageInput {
   return {
     url: rawPage.url,
     title: rawPage.title,
@@ -94,7 +88,7 @@ export function toClassifyPageInput(
   };
 }
 
-function toClassifyInputSection(s: RawSectionRecord): ClassifyPageInput["sections"][number] {
+function toClassifyInputSection(s: RawSectionRecord): ClassifyPageInput['sections'][number] {
   return {
     seq: s.seq,
     label: s.label,
@@ -107,8 +101,7 @@ function toClassifyInputSection(s: RawSectionRecord): ClassifyPageInput["section
 
 export const classifyPageSpec: ScoutSpec<ClassifyLlmPage, ClassifyPageInput> = {
   toolName: CLASSIFY_PAGE_TOOL_NAME,
-  toolDescription:
-    "Classify a page's role and each of its sections with canonical slugs.",
+  toolDescription: "Classify a page's role and each of its sections with canonical slugs.",
   inputSchema: CLASSIFY_PAGE_TOOL_INPUT_SCHEMA,
   systemPrompt: CLASSIFY_PAGE_SYSTEM_PROMPT,
   schema: ClassifyLlmPageSchema,
@@ -151,5 +144,5 @@ export function classifyPage(
  * want.
  */
 export function isClassifyFallback(result: ClassifyLlmPage): boolean {
-  return result.pageRole === "other" && result.sections.length === 0;
+  return result.pageRole === 'other' && result.sections.length === 0;
 }

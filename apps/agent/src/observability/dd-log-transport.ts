@@ -19,8 +19,8 @@
  * counts are surfaced via stderr — visible in Fly's `fly logs`.
  */
 
-import build from "pino-abstract-transport";
-import os from "node:os";
+import os from 'node:os';
+import build from 'pino-abstract-transport';
 
 interface Options {
   readonly apiKey: string;
@@ -41,12 +41,12 @@ interface PinoLogLine {
 }
 
 const PINO_LEVEL_TO_DD: Record<number, string> = {
-  10: "trace",
-  20: "debug",
-  30: "info",
-  40: "warning",
-  50: "error",
-  60: "critical",
+  10: 'trace',
+  20: 'debug',
+  30: 'info',
+  40: 'warning',
+  50: 'error',
+  60: 'critical',
 };
 
 export default async function (opts: Options) {
@@ -67,10 +67,10 @@ export default async function (opts: Options) {
 
     try {
       const res = await fetch(intakeUrl, {
-        method: "POST",
+        method: 'POST',
         headers: {
-          "Content-Type": "application/json",
-          "DD-API-KEY": opts.apiKey,
+          'Content-Type': 'application/json',
+          'DD-API-KEY': opts.apiKey,
         },
         body: JSON.stringify(batch),
       });
@@ -105,17 +105,15 @@ export default async function (opts: Options) {
         const log = line as PinoLogLine;
 
         // Datadog expects ISO timestamps; pino emits epoch ms.
-        const isoTime = log.time
-          ? new Date(log.time).toISOString()
-          : new Date().toISOString();
-        const ddLevel = PINO_LEVEL_TO_DD[log.level ?? 30] ?? "info";
+        const isoTime = log.time ? new Date(log.time).toISOString() : new Date().toISOString();
+        const ddLevel = PINO_LEVEL_TO_DD[log.level ?? 30] ?? 'info';
 
         const enriched: Record<string, unknown> = {
           ...log,
           timestamp: isoTime,
           status: ddLevel,
-          message: log.msg ?? "",
-          ddsource: "nodejs",
+          message: log.msg ?? '',
+          ddsource: 'nodejs',
           service: opts.service,
           hostname,
           ddtags: log.module ? `${ddtags},module:${log.module}` : ddtags,

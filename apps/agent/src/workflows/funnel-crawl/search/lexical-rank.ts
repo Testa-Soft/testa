@@ -28,29 +28,29 @@
  * The response will carry `strategy: "lexical"` in either case.
  */
 
-import type { SectionIndexEntry } from "../schemas.js";
-import type { SectionSearchMatch } from "./search-schemas.js";
+import type { SectionIndexEntry } from '../schemas.js';
+import type { SectionSearchMatch } from './search-schemas.js';
 
 const STOPWORDS = new Set<string>([
-  "the",
-  "a",
-  "an",
-  "on",
-  "in",
-  "of",
-  "for",
-  "to",
-  "and",
-  "or",
-  "is",
-  "at",
-  "by",
-  "be",
-  "it",
-  "with",
-  "as",
-  "this",
-  "that",
+  'the',
+  'a',
+  'an',
+  'on',
+  'in',
+  'of',
+  'for',
+  'to',
+  'and',
+  'or',
+  'is',
+  'at',
+  'by',
+  'be',
+  'it',
+  'with',
+  'as',
+  'this',
+  'that',
 ]);
 
 const MIN_TOKEN_LEN = 2;
@@ -60,7 +60,7 @@ const MIN_TOKEN_LEN = 2;
  * `MIN_TOKEN_LEN`. Deduplicated. Order is not meaningful.
  */
 export function tokenize(input: string | undefined | null): string[] {
-  if (input === undefined || input === null || input === "") return [];
+  if (input === undefined || input === null || input === '') return [];
   const lowered = input.toLowerCase();
   const rawTokens = lowered.split(/[^a-z0-9]+/);
   const seen = new Set<string>();
@@ -117,10 +117,7 @@ function urlPath(url: string): string {
  * Score a section against a set of query tokens. Returns the sum of the
  * section's bag weights for each query token, 0 if none match.
  */
-export function scoreSection(
-  queryTokens: readonly string[],
-  entry: SectionIndexEntry,
-): number {
+export function scoreSection(queryTokens: readonly string[], entry: SectionIndexEntry): number {
   if (queryTokens.length === 0) return 0;
   const { bag } = buildBag(entry);
   let total = 0;
@@ -166,9 +163,7 @@ export function rankLexical(
 
   if (!anyHit) {
     // Zero-score fallback: first K in manifest order.
-    return scored
-      .slice(0, clampedTopK)
-      .map((s, i) => toMatch(s, i + 1, 0));
+    return scored.slice(0, clampedTopK).map((s, i) => toMatch(s, i + 1, 0));
   }
 
   scored.sort((a, b) => {
@@ -182,16 +177,10 @@ export function rankLexical(
     return a.manifestOrder - b.manifestOrder;
   });
 
-  return scored
-    .slice(0, clampedTopK)
-    .map((s, i) => toMatch(s, i + 1, s.score));
+  return scored.slice(0, clampedTopK).map((s, i) => toMatch(s, i + 1, s.score));
 }
 
-function toMatch(
-  scored: ScoredSection,
-  rank: number,
-  score: number,
-): SectionSearchMatch {
+function toMatch(scored: ScoredSection, rank: number, score: number): SectionSearchMatch {
   return {
     rank,
     score,

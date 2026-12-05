@@ -12,10 +12,10 @@
  * wrong matches; this replaces it with a visual, confident decision.
  */
 
-import { z } from "zod";
-import type { SectionIndexEntry } from "../../workflows/funnel-crawl/schemas.js";
-import type { ImagePart } from "./types.js";
-import type { SectionMatch } from "./section-matcher.js";
+import { z } from 'zod';
+import type { SectionIndexEntry } from '../../workflows/funnel-crawl/schemas.js';
+import type { SectionMatch } from './section-matcher.js';
+import type { ImagePart } from './types.js';
 
 /** Sentinel score for an LLM-fallback match (below deterministic 999). */
 export const LLM_MATCH_SCORE = 900;
@@ -36,7 +36,7 @@ export interface MatchableNode {
 export const SectionChoiceSchema = z.object({
   /** 1-based index into the candidate list, or null when none clearly fits. */
   chosenIndex: z.number().int().nullable(),
-  confidence: z.enum(["high", "medium", "low"]),
+  confidence: z.enum(['high', 'medium', 'low']),
   reasoning: z.string(),
 });
 export type SectionChoice = z.infer<typeof SectionChoiceSchema>;
@@ -104,7 +104,7 @@ export async function matchNodesToSectionsMultimodal(
         prompt: buildPrompt(node, candidates),
         imageParts: images,
         schema: SectionChoiceSchema,
-        promptName: "section-match-fallback",
+        promptName: 'section-match-fallback',
       });
     } catch (err) {
       deps.logger.warning(
@@ -116,7 +116,7 @@ export async function matchNodesToSectionsMultimodal(
 
     const idx = choice.chosenIndex;
     const valid = idx !== null && idx >= 1 && idx <= candidates.length;
-    if (!valid || choice.confidence !== "high") {
+    if (!valid || choice.confidence !== 'high') {
       deps.logger.info(
         `[section-match:llm] "${node.name}": no confident section (${choice.confidence}: ${choice.reasoning.slice(0, 100)}) — variation skipped`,
       );
@@ -125,7 +125,9 @@ export async function matchNodesToSectionsMultimodal(
     }
 
     const chosen = candidates[idx - 1]!;
-    deps.logger.info(`[section-match:llm] "${node.name}" → ${chosen.semanticSlug} (high confidence)`);
+    deps.logger.info(
+      `[section-match:llm] "${node.name}" → ${chosen.semanticSlug} (high confidence)`,
+    );
     matches.push({
       testSlug: node.slug,
       hypothesis: node.hypothesis,
@@ -146,16 +148,16 @@ function pickCandidates(
   node: MatchableNode,
   sectionIndex: readonly SectionIndexEntry[],
 ): SectionIndexEntry[] {
-  const tp = (node.targetPage ?? "").trim().toLowerCase();
+  const tp = (node.targetPage ?? '').trim().toLowerCase();
 
-  if (tp !== "") {
+  if (tp !== '') {
     const onPage = sectionIndex.filter(
       (s) => s.pageUrl.toLowerCase().includes(tp) || s.pageRole.toLowerCase() === tp,
     );
     if (onPage.length > 0) return onPage;
   }
 
-  const home = sectionIndex.filter((s) => s.pageRole === "home" || s.pageRole === "landing");
+  const home = sectionIndex.filter((s) => s.pageRole === 'home' || s.pageRole === 'landing');
   return home.length > 0 ? [...home] : [...sectionIndex];
 }
 
@@ -163,15 +165,15 @@ function buildPrompt(node: MatchableNode, candidates: readonly SectionIndexEntry
   const list = candidates
     .map(
       (c, i) =>
-        `${i + 1}. role=${c.sectionRole}, hook=${c.hook}, label="${c.label}"${c.headingText ? `, heading="${c.headingText}"` : ""}`,
+        `${i + 1}. role=${c.sectionRole}, hook=${c.hook}, label="${c.label}"${c.headingText ? `, heading="${c.headingText}"` : ''}`,
     )
-    .join("\n");
+    .join('\n');
 
   return `You match a CRO A/B test idea to the exact page SECTION it targets, so we can generate a redesigned variation image of that section. Picking the WRONG section is worse than picking none.
 
 TEST IDEA
 - name: ${node.name}
-- hypothesis: ${node.hypothesis}${node.targetSectionRole ? `\n- intended section type: ${node.targetSectionRole}` : ""}
+- hypothesis: ${node.hypothesis}${node.targetSectionRole ? `\n- intended section type: ${node.targetSectionRole}` : ''}
 
 The ${candidates.length} candidate sections are attached as images IN ORDER, described here:
 ${list}

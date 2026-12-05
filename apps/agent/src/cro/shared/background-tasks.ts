@@ -8,8 +8,8 @@
  *  - allSettled() / hasFailed() for roadmap-phase polling
  */
 
-import type { CrawlerLogger } from "../../workflows/funnel-crawl/types.js";
-import { taskRepo, type Db } from "./db.js";
+import type { CrawlerLogger } from '../../workflows/funnel-crawl/types.js';
+import { type Db, taskRepo } from './db.js';
 
 // ── Types ──
 
@@ -17,7 +17,7 @@ export interface BackgroundTaskStatus {
   readonly id: string;
   readonly analysisId: string;
   readonly agentName: string;
-  readonly status: "pending" | "running" | "done" | "failed";
+  readonly status: 'pending' | 'running' | 'done' | 'failed';
   readonly startedAt: Date;
   readonly completedAt?: Date;
   readonly error?: string;
@@ -29,7 +29,7 @@ interface MutableTaskState {
   readonly id: string;
   readonly analysisId: string;
   readonly agentName: string;
-  status: "pending" | "running" | "done" | "failed";
+  status: 'pending' | 'running' | 'done' | 'failed';
   readonly startedAt: Date;
   completedAt?: Date;
   error?: string;
@@ -105,7 +105,7 @@ export class BackgroundTaskManager {
       id,
       analysisId: opts.analysisId,
       agentName: opts.agentName,
-      status: "running",
+      status: 'running',
       startedAt: new Date(),
       retryCount: 0,
       maxRetries: opts.maxRetries ?? 2,
@@ -137,7 +137,7 @@ export class BackgroundTaskManager {
   allSettled(analysisId: string): boolean {
     for (const task of this.tasks.values()) {
       if (task.analysisId === analysisId) {
-        if (task.status === "pending" || task.status === "running") {
+        if (task.status === 'pending' || task.status === 'running') {
           return false;
         }
       }
@@ -148,7 +148,7 @@ export class BackgroundTaskManager {
   /** True if any task for an analysis has permanently failed. */
   hasFailed(analysisId: string): boolean {
     for (const task of this.tasks.values()) {
-      if (task.analysisId === analysisId && task.status === "failed") {
+      if (task.analysisId === analysisId && task.status === 'failed') {
         return true;
       }
     }
@@ -202,7 +202,7 @@ export class BackgroundTaskManager {
         const result = await fn();
         const elapsed = Date.now() - attemptStart;
         const totalMs = state.startedAt ? Date.now() - state.startedAt.getTime() : elapsed;
-        state.status = "done";
+        state.status = 'done';
         state.completedAt = new Date();
         this.logger.info(
           `[${state.agentName}] settled → done in ${totalMs}ms ` +
@@ -235,7 +235,7 @@ export class BackgroundTaskManager {
           await new Promise((r) => setTimeout(r, delay + jitter));
         } else {
           const totalMs = state.startedAt ? Date.now() - state.startedAt.getTime() : 0;
-          state.status = "failed";
+          state.status = 'failed';
           state.completedAt = new Date();
           state.error = msg;
           this.logger.error(

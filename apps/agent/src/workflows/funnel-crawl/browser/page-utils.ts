@@ -1,12 +1,8 @@
 /// <reference lib="dom" />
-import crypto from "node:crypto";
-import type { Page } from "playwright";
-import type {
-  CrawlActionTrail,
-  PageSnapshot,
-  SnapshotDiffResult,
-} from "../types.js";
-import { normalizeWebsiteUrl } from "../../../shared/url.js";
+import crypto from 'node:crypto';
+import type { Page } from 'playwright';
+import { normalizeWebsiteUrl } from '../../../shared/url.js';
+import type { CrawlActionTrail, PageSnapshot, SnapshotDiffResult } from '../types.js';
 
 // ─── Constants ───
 
@@ -16,8 +12,8 @@ const POPUP_CLOSE_SELECTORS: readonly string[] = [
   '[aria-label="Close"]',
   '[aria-label*="dismiss" i]',
   '[aria-label*="no thanks" i]',
-  "button.close",
-  "#close",
+  'button.close',
+  '#close',
   '[class*="dismiss"]',
   '[class*="close-button"]',
   '[class*="closeButton"]',
@@ -35,21 +31,21 @@ const POPUP_CLOSE_SELECTORS: readonly string[] = [
   // ecommerce sites. Each vendor uses idiosyncratic class/id naming;
   // these patterns cover the dismiss elements without affecting the rest
   // of the page. See R-popup-expansion regression entry when added.
-  '[data-testid="modalCloseBtn"]',         // Klaviyo modal forms
+  '[data-testid="modalCloseBtn"]', // Klaviyo modal forms
   '[class*="klaviyo"] [aria-label*="close" i]',
-  ".klaviyo-form .needsclick.kl-private-reset-css-Xuajs1",
-  "#privy-x",                              // Privy: dedicated close id
-  ".privy-bar-close",                      // Privy bar
+  '.klaviyo-form .needsclick.kl-private-reset-css-Xuajs1',
+  '#privy-x', // Privy: dedicated close id
+  '.privy-bar-close', // Privy bar
   '[class*="privy"] [class*="close"]',
-  '[id*="om-close"]',                      // OptiMonk
+  '[id*="om-close"]', // OptiMonk
   '[class*="om-close"]',
   '[class*="om-element-close"]',
-  '[id*="wisepops"] [class*="close"]',     // WisePops
-  '[id^="ju_"][id*="close"]',              // Justuno
+  '[id*="wisepops"] [class*="close"]', // WisePops
+  '[id^="ju_"][id*="close"]', // Justuno
   '[class*="ju-close"]',
-  '[class*="attn-no-thanks"]',             // Attentive
+  '[class*="attn-no-thanks"]', // Attentive
   '[class*="attn-close"]',
-  '[class*="sumo-"][class*="close"]',      // Sumo
+  '[class*="sumo-"][class*="close"]', // Sumo
   '[class*="newsletter-popup"] [class*="close"]',
   '[class*="promo-modal"] [class*="close"]',
   '[class*="discount-popup"] [class*="close"]',
@@ -58,56 +54,56 @@ const POPUP_CLOSE_SELECTORS: readonly string[] = [
 ];
 
 const ACCEPT_LABELS: readonly string[] = [
-  "Accept All",
-  "Accept all",
-  "Accept Cookies",
-  "Accept cookies",
-  "Accept",
-  "Allow All",
-  "Allow all",
-  "I Accept",
-  "OK",
-  "Got it",
-  "Agree",
-  "Reject All",
-  "Reject all",
-  "Reject",
+  'Accept All',
+  'Accept all',
+  'Accept Cookies',
+  'Accept cookies',
+  'Accept',
+  'Allow All',
+  'Allow all',
+  'I Accept',
+  'OK',
+  'Got it',
+  'Agree',
+  'Reject All',
+  'Reject all',
+  'Reject',
   // Non-English cookie consent labels
-  "Sutinku",        // LT: I agree
-  "SUTINKU",
-  "Priimti",        // LT: Accept
-  "Akzeptieren",    // DE: Accept
-  "Alle akzeptieren", // DE: Accept all
-  "Accepter",       // FR: Accept
-  "Tout accepter",  // FR: Accept all
-  "Aceptar",        // ES: Accept
-  "Aceptar todo",   // ES: Accept all
-  "Accetta",        // IT: Accept
-  "Accetta tutti",  // IT: Accept all
-  "Aceitar",        // PT: Accept
-  "Zaakceptuj",     // PL: Accept
-  "Souhlasím",      // CZ: I agree
-  "Elfogadom",      // HU: I accept
+  'Sutinku', // LT: I agree
+  'SUTINKU',
+  'Priimti', // LT: Accept
+  'Akzeptieren', // DE: Accept
+  'Alle akzeptieren', // DE: Accept all
+  'Accepter', // FR: Accept
+  'Tout accepter', // FR: Accept all
+  'Aceptar', // ES: Accept
+  'Aceptar todo', // ES: Accept all
+  'Accetta', // IT: Accept
+  'Accetta tutti', // IT: Accept all
+  'Aceitar', // PT: Accept
+  'Zaakceptuj', // PL: Accept
+  'Souhlasím', // CZ: I agree
+  'Elfogadom', // HU: I accept
   // Promo/lead-capture popup dismiss labels (Klaviyo/Privy/etc.).
   // Order matters only inasmuch as we stop at the first visible match;
   // these go after cookie labels so cookie banners win when present.
-  "No thanks",
-  "No, thanks",
-  "No Thanks",
-  "Maybe later",
-  "Maybe Later",
-  "Not now",
-  "Not Now",
-  "Skip",
-  "Skip this",
-  "Close",
-  "Dismiss",
+  'No thanks',
+  'No, thanks',
+  'No Thanks',
+  'Maybe later',
+  'Maybe Later',
+  'Not now',
+  'Not Now',
+  'Skip',
+  'Skip this',
+  'Close',
+  'Dismiss',
   "I'll pass",
-  "Continue shopping",
-  "Continue without",
-  "×",
-  "✕",
-  "X",
+  'Continue shopping',
+  'Continue without',
+  '×',
+  '✕',
+  'X',
 ];
 
 // ─── URL Validation ───
@@ -118,7 +114,7 @@ const ACCEPT_LABELS: readonly string[] = [
  * a single source of truth rather than a second URL parser.
  */
 export function validateStartUrl(startUrl: string): string {
-  return new URL(normalizeWebsiteUrl(startUrl, "startUrl")).hostname;
+  return new URL(normalizeWebsiteUrl(startUrl, 'startUrl')).hostname;
 }
 
 // ─── Popup Dismissal ───
@@ -127,7 +123,7 @@ export async function dismissPopups(page: Page): Promise<void> {
   // Strategy 1: Click visible accept/reject/close buttons by text
   for (const label of ACCEPT_LABELS) {
     try {
-      const btn = page.getByRole("button", { name: label, exact: true }).first();
+      const btn = page.getByRole('button', { name: label, exact: true }).first();
       if (await btn.isVisible({ timeout: 300 })) {
         await btn.click({ timeout: 1000 });
         await page.waitForTimeout(500);
@@ -162,7 +158,7 @@ export async function dismissPopups(page: Page): Promise<void> {
         'dialog[open], [role="dialog"], [aria-modal="true"]',
       );
       for (const d of dialogs) {
-        const text = (d as HTMLElement).innerText || "";
+        const text = (d as HTMLElement).innerText || '';
         if (COOKIE_TEXT_RE.test(text)) {
           d.remove();
         }
@@ -172,7 +168,7 @@ export async function dismissPopups(page: Page): Promise<void> {
   await page.waitForTimeout(300);
 
   // Strategy 4: Press Escape to dismiss modal dialogs
-  await page.keyboard.press("Escape").catch(() => {});
+  await page.keyboard.press('Escape').catch(() => {});
   await page.waitForTimeout(300);
 
   // Strategy 5: Force-remove known overlay containers
@@ -180,13 +176,13 @@ export async function dismissPopups(page: Page): Promise<void> {
     .evaluate(() => {
       const overlaySelectors = [
         // Cookie/consent banners (existing)
-        "#onetrust-consent-sdk",
-        "#onetrust-banner-sdk",
-        "#CybotCookiebotDialog",
+        '#onetrust-consent-sdk',
+        '#onetrust-banner-sdk',
+        '#CybotCookiebotDialog',
         '[class*="cookie-consent"]',
         '[class*="cookie-banner"]',
         '[id*="gdpr"]',
-        ".cc-window",
+        '.cc-window',
         '[class*="modal"][class*="login"]',
         '[class*="modal"][class*="auth"]',
         '[class*="modal"][class*="register"]',
@@ -219,7 +215,7 @@ export async function dismissPopups(page: Page): Promise<void> {
         // removing the iframe element kills the overlay. Scoped to KNOWN
         // popup vendors by id/src ONLY; NEVER a generic `iframe` rule, which
         // would nuke checkout / payment (PSP) / embedded-content iframes.
-        "#attentive_creative",
+        '#attentive_creative',
         'iframe[id*="attentive" i]',
         'iframe[src*="attn.tv"]',
         'iframe[src*="klaviyo"]',
@@ -234,17 +230,15 @@ export async function dismissPopups(page: Page): Promise<void> {
         document.querySelectorAll(sel).forEach((el) => el.remove());
       }
 
-      document
-        .querySelectorAll('[class*="overlay"], [class*="backdrop"]')
-        .forEach((el) => {
-          const style = window.getComputedStyle(el as Element);
-          if (
-            (style.position === "fixed" || style.position === "absolute") &&
-            parseInt(style.zIndex || "0", 10) > 100
-          ) {
-            el.remove();
-          }
-        });
+      document.querySelectorAll('[class*="overlay"], [class*="backdrop"]').forEach((el) => {
+        const style = window.getComputedStyle(el as Element);
+        if (
+          (style.position === 'fixed' || style.position === 'absolute') &&
+          parseInt(style.zIndex || '0', 10) > 100
+        ) {
+          el.remove();
+        }
+      });
     })
     .catch(() => {});
 
@@ -262,15 +256,15 @@ export async function dismissPopups(page: Page): Promise<void> {
       for (const el of [document.documentElement, document.body]) {
         if (!el) continue;
         const s = (el as HTMLElement).style;
-        if (s.overflow === "hidden") s.overflow = "";
-        if (s.overflowY === "hidden") s.overflowY = "";
+        if (s.overflow === 'hidden') s.overflow = '';
+        if (s.overflowY === 'hidden') s.overflowY = '';
         (el as HTMLElement).classList.remove(
-          "no-scroll",
-          "noscroll",
-          "modal-open",
-          "overflow-hidden",
-          "scroll-lock",
-          "scroll-locked",
+          'no-scroll',
+          'noscroll',
+          'modal-open',
+          'overflow-hidden',
+          'scroll-lock',
+          'scroll-locked',
         );
       }
     })
@@ -282,349 +276,326 @@ export async function dismissPopups(page: Page): Promise<void> {
 export async function extractPageSnapshot(page: Page): Promise<PageSnapshot> {
   const evaluateSnapshot = (): Promise<PageSnapshot> =>
     page.evaluate(() => {
-    const MAX = 40;
+      const MAX = 40;
 
-    const getVisibleText = (el: Element): string => {
-      const e = el as HTMLElement;
-      return (e.innerText || e.textContent || "").trim();
-    };
+      const getVisibleText = (el: Element): string => {
+        const e = el as HTMLElement;
+        return (e.innerText || e.textContent || '').trim();
+      };
 
-    const buildSelector = (el: Element): string => {
-      const htmlEl = el as HTMLElement;
-      // SVG elements expose `.id` as an SVGAnimatedString, not a string —
-      // calling `.replace()` on that throws. Read via the attribute and
-      // coerce defensively so both HTML and SVG flow through the same
-      // selector logic. (Was the noreo.lt crawl-blocker before this fix.)
-      const rawId = htmlEl.getAttribute("id");
-      const idStr = typeof rawId === "string" ? rawId : "";
-      if (idStr) {
-        // Simple IDs: use fast #id form
-        if (/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(idStr)) {
-          return `#${idStr}`;
+      const buildSelector = (el: Element): string => {
+        const htmlEl = el as HTMLElement;
+        // SVG elements expose `.id` as an SVGAnimatedString, not a string —
+        // calling `.replace()` on that throws. Read via the attribute and
+        // coerce defensively so both HTML and SVG flow through the same
+        // selector logic. (Was the noreo.lt crawl-blocker before this fix.)
+        const rawId = htmlEl.getAttribute('id');
+        const idStr = typeof rawId === 'string' ? rawId : '';
+        if (idStr) {
+          // Simple IDs: use fast #id form
+          if (/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(idStr)) {
+            return `#${idStr}`;
+          }
+          // IDs with special chars (spaces, ?, %, etc.): use attribute selector
+          // to avoid CSS ident escaping that downstream Node.js code can't parse
+          return `[id="${idStr.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`;
         }
-        // IDs with special chars (spaces, ?, %, etc.): use attribute selector
-        // to avoid CSS ident escaping that downstream Node.js code can't parse
-        return `[id="${idStr.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`;
+
+        const dataTestId = htmlEl.getAttribute('data-testid') || htmlEl.getAttribute('data-test');
+        if (dataTestId) return `[data-testid="${CSS.escape(dataTestId)}"]`;
+
+        if (htmlEl.tagName === 'A' && htmlEl.getAttribute('href')) {
+          const href = htmlEl.getAttribute('href');
+          if (href && !href.startsWith('mailto:') && !href.startsWith('tel:') && href !== '#') {
+            const selector = `a[href="${CSS.escape(href)}"]`;
+            if (document.querySelectorAll(selector).length === 1) return selector;
+          }
+        }
+
+        const parts: string[] = [];
+        let current: Element | null = htmlEl;
+        while (current && current !== document.body && parts.length < 8) {
+          const parent: Element | null = current.parentElement;
+          if (!parent) break;
+          const tag = current.tagName.toLowerCase();
+          const siblings = Array.from(parent.children).filter(
+            (c: Element) => c.tagName.toLowerCase() === tag,
+          );
+          const idx = siblings.indexOf(current) + 1;
+          parts.unshift(siblings.length > 1 ? `${tag}:nth-of-type(${idx})` : tag);
+
+          const candidate = parts.join(' > ');
+          if (parts.length >= 3 && document.querySelectorAll(candidate).length === 1) {
+            return candidate;
+          }
+
+          current = parent;
+        }
+        return parts.join(' > ');
+      };
+
+      const isAboveFold = (el: Element): boolean => {
+        const rect = el.getBoundingClientRect();
+        return rect.top < window.innerHeight;
+      };
+
+      const isVisible = (node: Element): boolean => {
+        const style = window.getComputedStyle(node);
+        if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+          return false;
+        }
+        const rect = node.getBoundingClientRect();
+        return rect.width > 0 || rect.height > 0;
+      };
+
+      const title = document.title || '';
+      const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6'))
+        .map((h) => getVisibleText(h))
+        .filter(Boolean)
+        .slice(0, 10);
+
+      // document.body can be transiently null during page navigation
+      // (e.g. immediately after a click that triggers a hard reload).
+      // Guard defensively — the snapshot is best-effort.
+      const bodyText = (document.body?.innerText || '').slice(0, 800);
+
+      const interactiveSelectors = [
+        'button',
+        'a[href]',
+        'input',
+        'select',
+        'textarea',
+        'label',
+        '[role="button"]',
+        '[role="checkbox"]',
+        '[role="radio"]',
+        '[role="option"]',
+        '[class*="btn"]',
+        '[class*="option"]',
+        '[class*="choice"]',
+        '[class*="chip"]',
+        '[class*="pill"]',
+        '[class*="tag"]',
+        '[class*="toggle"]',
+        '[onclick]',
+      ];
+
+      const seen = new Set<Element>();
+      interface RawCandidate {
+        tag: string;
+        type: string | null;
+        text: string;
+        href: string | null;
+        name: string | null;
+        placeholder: string | null;
+        required: boolean;
+        selector: string;
+        aboveFold: boolean;
+        _priority: number;
       }
+      const candidates: RawCandidate[] = [];
 
-      const dataTestId =
-        htmlEl.getAttribute("data-testid") ||
-        htmlEl.getAttribute("data-test");
-      if (dataTestId)
-        return `[data-testid="${CSS.escape(dataTestId)}"]`;
+      const addCandidate = (node: Element) => {
+        if (seen.has(node)) return;
+        seen.add(node);
+        if (!isVisible(node)) return;
+        if (node.getAttribute('aria-hidden') === 'true') return;
 
-      if (htmlEl.tagName === "A" && htmlEl.getAttribute("href")) {
-        const href = htmlEl.getAttribute("href");
+        const tag = node.tagName.toLowerCase();
+        const text = getVisibleText(node);
+        const href = node.getAttribute('href');
+        const type = node.getAttribute('type');
+        const name = node.getAttribute('name');
+        const placeholder = node.getAttribute('placeholder');
+        const required = node.hasAttribute('required');
+
         if (
-          href &&
-          !href.startsWith("mailto:") &&
-          !href.startsWith("tel:") &&
-          href !== "#"
+          !text &&
+          !placeholder &&
+          !name &&
+          tag !== 'input' &&
+          tag !== 'select' &&
+          tag !== 'textarea'
         ) {
-          const selector = `a[href="${CSS.escape(href)}"]`;
-          if (document.querySelectorAll(selector).length === 1) return selector;
+          return;
+        }
+
+        const aboveFold = isAboveFold(node);
+        // CTA/navigation buttons get top priority so they're never cut by MAX
+        const isCTA =
+          /^(continue|next|submit|proceed|buy\s*now|add\s*to\s*cart|subscribe|sign\s*up|get\s*started|check\s*out|complete|finish|select\s*all)$/i.test(
+            text.trim(),
+          );
+        candidates.push({
+          tag,
+          type,
+          text: text.slice(0, 100),
+          href,
+          name,
+          placeholder,
+          required,
+          selector: buildSelector(node),
+          aboveFold,
+          _priority: (isCTA ? -2000 : 0) + (aboveFold ? 0 : 1000) + (text ? 0 : 500),
+        });
+      };
+
+      for (const sel of interactiveSelectors) {
+        const nodes = document.querySelectorAll(sel);
+        for (const node of nodes) {
+          addCandidate(node);
         }
       }
 
-      const parts: string[] = [];
-      let current: Element | null = htmlEl;
-      while (current && current !== document.body && parts.length < 8) {
-        const parent: Element | null = current.parentElement;
-        if (!parent) break;
-        const tag = current.tagName.toLowerCase();
-        const siblings = Array.from(parent.children).filter(
-          (c: Element) => c.tagName.toLowerCase() === tag,
-        );
-        const idx = siblings.indexOf(current) + 1;
-        parts.unshift(
-          siblings.length > 1 ? `${tag}:nth-of-type(${idx})` : tag,
-        );
-
-        const candidate = parts.join(" > ");
-        if (
-          parts.length >= 3 &&
-          document.querySelectorAll(candidate).length === 1
-        ) {
-          return candidate;
+      // Guard for transiently-null body (page navigation in progress).
+      const allElements = document.body?.querySelectorAll('*') ?? [];
+      for (const node of allElements) {
+        if (seen.has(node)) continue;
+        const style = window.getComputedStyle(node);
+        if (style.cursor !== 'pointer') continue;
+        if (!isVisible(node)) continue;
+        if (!isAboveFold(node)) continue;
+        const rect = node.getBoundingClientRect();
+        if (rect.height > 150 || rect.width > 350) continue;
+        const text = getVisibleText(node);
+        if (!text || text.length > 100) continue;
+        let parentCaptured = false;
+        let parent: Element | null = node.parentElement;
+        while (parent) {
+          if (seen.has(parent)) {
+            parentCaptured = true;
+            break;
+          }
+          parent = parent.parentElement;
         }
-
-        current = parent;
-      }
-      return parts.join(" > ");
-    };
-
-    const isAboveFold = (el: Element): boolean => {
-      const rect = el.getBoundingClientRect();
-      return rect.top < window.innerHeight;
-    };
-
-    const isVisible = (node: Element): boolean => {
-      const style = window.getComputedStyle(node);
-      if (
-        style.display === "none" ||
-        style.visibility === "hidden" ||
-        style.opacity === "0"
-      ) {
-        return false;
-      }
-      const rect = node.getBoundingClientRect();
-      return rect.width > 0 || rect.height > 0;
-    };
-
-    const title = document.title || "";
-    const headings = Array.from(
-      document.querySelectorAll("h1, h2, h3, h4, h5, h6"),
-    )
-      .map((h) => getVisibleText(h))
-      .filter(Boolean)
-      .slice(0, 10);
-
-    // document.body can be transiently null during page navigation
-    // (e.g. immediately after a click that triggers a hard reload).
-    // Guard defensively — the snapshot is best-effort.
-    const bodyText = (document.body?.innerText || "").slice(0, 800);
-
-    const interactiveSelectors = [
-      "button",
-      "a[href]",
-      "input",
-      "select",
-      "textarea",
-      "label",
-      '[role="button"]',
-      '[role="checkbox"]',
-      '[role="radio"]',
-      '[role="option"]',
-      '[class*="btn"]',
-      '[class*="option"]',
-      '[class*="choice"]',
-      '[class*="chip"]',
-      '[class*="pill"]',
-      '[class*="tag"]',
-      '[class*="toggle"]',
-      "[onclick]",
-    ];
-
-    const seen = new Set<Element>();
-    interface RawCandidate {
-      tag: string;
-      type: string | null;
-      text: string;
-      href: string | null;
-      name: string | null;
-      placeholder: string | null;
-      required: boolean;
-      selector: string;
-      aboveFold: boolean;
-      _priority: number;
-    }
-    const candidates: RawCandidate[] = [];
-
-    const addCandidate = (node: Element) => {
-      if (seen.has(node)) return;
-      seen.add(node);
-      if (!isVisible(node)) return;
-      if (node.getAttribute("aria-hidden") === "true") return;
-
-      const tag = node.tagName.toLowerCase();
-      const text = getVisibleText(node);
-      const href = node.getAttribute("href");
-      const type = node.getAttribute("type");
-      const name = node.getAttribute("name");
-      const placeholder = node.getAttribute("placeholder");
-      const required = node.hasAttribute("required");
-
-      if (
-        !text &&
-        !placeholder &&
-        !name &&
-        tag !== "input" &&
-        tag !== "select" &&
-        tag !== "textarea"
-      ) {
-        return;
-      }
-
-      const aboveFold = isAboveFold(node);
-      // CTA/navigation buttons get top priority so they're never cut by MAX
-      const isCTA =
-        /^(continue|next|submit|proceed|buy\s*now|add\s*to\s*cart|subscribe|sign\s*up|get\s*started|check\s*out|complete|finish|select\s*all)$/i.test(
-          text.trim(),
-        );
-      candidates.push({
-        tag,
-        type,
-        text: text.slice(0, 100),
-        href,
-        name,
-        placeholder,
-        required,
-        selector: buildSelector(node),
-        aboveFold,
-        _priority: (isCTA ? -2000 : 0) + (aboveFold ? 0 : 1000) + (text ? 0 : 500),
-      });
-    };
-
-    for (const sel of interactiveSelectors) {
-      const nodes = document.querySelectorAll(sel);
-      for (const node of nodes) {
+        if (parentCaptured) continue;
         addCandidate(node);
       }
-    }
 
-    // Guard for transiently-null body (page navigation in progress).
-    const allElements = document.body?.querySelectorAll("*") ?? [];
-    for (const node of allElements) {
-      if (seen.has(node)) continue;
-      const style = window.getComputedStyle(node);
-      if (style.cursor !== "pointer") continue;
-      if (!isVisible(node)) continue;
-      if (!isAboveFold(node)) continue;
-      const rect = node.getBoundingClientRect();
-      if (rect.height > 150 || rect.width > 350) continue;
-      const text = getVisibleText(node);
-      if (!text || text.length > 100) continue;
-      let parentCaptured = false;
-      let parent: Element | null = node.parentElement;
-      while (parent) {
-        if (seen.has(parent)) {
-          parentCaptured = true;
-          break;
-        }
-        parent = parent.parentElement;
-      }
-      if (parentCaptured) continue;
-      addCandidate(node);
-    }
-
-    candidates.sort((a, b) => a._priority - b._priority);
-    const elements = candidates
-      .slice(0, MAX)
-      .map(({ _priority, ...el }) => {
+      candidates.sort((a, b) => a._priority - b._priority);
+      const elements = candidates.slice(0, MAX).map(({ _priority, ...el }) => {
         void _priority;
         return el;
       });
 
-    const forms = Array.from(document.querySelectorAll("form"))
-      .slice(0, 5)
-      .map((form) => {
-        const formFields = Array.from(
-          form.querySelectorAll("input, select, textarea"),
-        )
-          .filter((field) => field.getAttribute("aria-hidden") !== "true")
-          .slice(0, 10)
-          .map((field) => ({
-            tag: field.tagName.toLowerCase(),
-            type: field.getAttribute("type"),
-            name: field.getAttribute("name"),
-            placeholder: field.getAttribute("placeholder"),
-            required: field.hasAttribute("required"),
-            selector: buildSelector(field),
-          }));
-        const submitBtn = form.querySelector(
-          'button[type="submit"], input[type="submit"], button:not([type])',
-        );
-        return {
-          selector: buildSelector(form),
-          fields: formFields,
-          submitSelector: submitBtn ? buildSelector(submitBtn) : null,
-        };
-      });
+      const forms = Array.from(document.querySelectorAll('form'))
+        .slice(0, 5)
+        .map((form) => {
+          const formFields = Array.from(form.querySelectorAll('input, select, textarea'))
+            .filter((field) => field.getAttribute('aria-hidden') !== 'true')
+            .slice(0, 10)
+            .map((field) => ({
+              tag: field.tagName.toLowerCase(),
+              type: field.getAttribute('type'),
+              name: field.getAttribute('name'),
+              placeholder: field.getAttribute('placeholder'),
+              required: field.hasAttribute('required'),
+              selector: buildSelector(field),
+            }));
+          const submitBtn = form.querySelector(
+            'button[type="submit"], input[type="submit"], button:not([type])',
+          );
+          return {
+            selector: buildSelector(form),
+            fields: formFields,
+            submitSelector: submitBtn ? buildSelector(submitBtn) : null,
+          };
+        });
 
-    // ─── Link extraction ───
-    // Canonical logic (with tests) lives in `extract-links.ts`. This
-    // block mirrors that implementation because Playwright's
-    // `page.evaluate` cannot reach out to imported module functions
-    // across the page-context boundary. Keep the two in sync when
-    // either changes.
-    const MAX_LINKS = 60;
-    const currentOrigin = window.location.origin;
-    const currentHref = window.location.href;
-    const currentPath = window.location.pathname;
-    const seenHrefs = new Set<string>();
-    interface RawLink {
-      href: string;
-      text: string;
-      selector: string;
-      aboveFold: boolean;
-    }
-    const links: RawLink[] = [];
+      // ─── Link extraction ───
+      // Canonical logic (with tests) lives in `extract-links.ts`. This
+      // block mirrors that implementation because Playwright's
+      // `page.evaluate` cannot reach out to imported module functions
+      // across the page-context boundary. Keep the two in sync when
+      // either changes.
+      const MAX_LINKS = 60;
+      const currentOrigin = window.location.origin;
+      const currentHref = window.location.href;
+      const currentPath = window.location.pathname;
+      const seenHrefs = new Set<string>();
+      interface RawLink {
+        href: string;
+        text: string;
+        selector: string;
+        aboveFold: boolean;
+      }
+      const links: RawLink[] = [];
 
-    let totalAnchors = 0;
-    let sameOriginCount = 0;
-    let visibleCount = 0;
-    let capHit = false;
+      let totalAnchors = 0;
+      let sameOriginCount = 0;
+      let visibleCount = 0;
+      let capHit = false;
 
-    const allAnchors = document.querySelectorAll("a[href]");
-    for (const a of allAnchors) {
-      totalAnchors++;
+      const allAnchors = document.querySelectorAll('a[href]');
+      for (const a of allAnchors) {
+        totalAnchors++;
 
-      const rawHref = (a as HTMLAnchorElement).getAttribute("href") || "";
-      if (
-        rawHref.startsWith("mailto:") ||
-        rawHref.startsWith("tel:") ||
-        rawHref.startsWith("javascript:")
-      ) {
-        continue;
+        const rawHref = (a as HTMLAnchorElement).getAttribute('href') || '';
+        if (
+          rawHref.startsWith('mailto:') ||
+          rawHref.startsWith('tel:') ||
+          rawHref.startsWith('javascript:')
+        ) {
+          continue;
+        }
+
+        let resolved: string;
+        try {
+          resolved = new URL((a as HTMLAnchorElement).href, currentHref).href;
+        } catch {
+          continue;
+        }
+
+        if (!resolved.startsWith(currentOrigin)) continue;
+        if (resolved === currentHref) continue;
+
+        let pathname: string;
+        try {
+          pathname = new URL(resolved).pathname;
+        } catch {
+          continue;
+        }
+        if (pathname === '/' && currentPath === '/') continue;
+
+        sameOriginCount++;
+        // Diagnostic-only: count how many same-origin anchors would have
+        // been visible pre-refactor, without using visibility as a filter.
+        if (isVisible(a)) visibleCount++;
+
+        if (links.length >= MAX_LINKS) {
+          capHit = true;
+          continue;
+        }
+
+        if (seenHrefs.has(resolved)) continue;
+
+        const text = getVisibleText(a);
+        if (!text || text.length > 100) continue;
+
+        // NOTE: We intentionally do NOT drop hidden links here. Same-origin
+        // links inside collapsed nav are legitimate branch candidates —
+        // click-time navigation follows the href regardless of CSS
+        // visibility at snapshot time. The `visibleCount` counter above
+        // is diagnostic only.
+
+        seenHrefs.add(resolved);
+        links.push({
+          href: resolved,
+          text: text.slice(0, 80),
+          selector: buildSelector(a),
+          aboveFold: isAboveFold(a),
+        });
       }
 
-      let resolved: string;
-      try {
-        resolved = new URL((a as HTMLAnchorElement).href, currentHref).href;
-      } catch {
-        continue;
-      }
+      const linkStats = {
+        totalAnchors,
+        sameOriginCount,
+        visibleCount,
+        capHit,
+      };
 
-      if (!resolved.startsWith(currentOrigin)) continue;
-      if (resolved === currentHref) continue;
-
-      let pathname: string;
-      try {
-        pathname = new URL(resolved).pathname;
-      } catch {
-        continue;
-      }
-      if (pathname === "/" && currentPath === "/") continue;
-
-      sameOriginCount++;
-      // Diagnostic-only: count how many same-origin anchors would have
-      // been visible pre-refactor, without using visibility as a filter.
-      if (isVisible(a)) visibleCount++;
-
-      if (links.length >= MAX_LINKS) {
-        capHit = true;
-        continue;
-      }
-
-      if (seenHrefs.has(resolved)) continue;
-
-      const text = getVisibleText(a);
-      if (!text || text.length > 100) continue;
-
-      // NOTE: We intentionally do NOT drop hidden links here. Same-origin
-      // links inside collapsed nav are legitimate branch candidates —
-      // click-time navigation follows the href regardless of CSS
-      // visibility at snapshot time. The `visibleCount` counter above
-      // is diagnostic only.
-
-      seenHrefs.add(resolved);
-      links.push({
-        href: resolved,
-        text: text.slice(0, 80),
-        selector: buildSelector(a),
-        aboveFold: isAboveFold(a),
-      });
-    }
-
-    const linkStats = {
-      totalAnchors,
-      sameOriginCount,
-      visibleCount,
-      capHit,
-    };
-
-    return { title, headings, bodyText, elements, forms, links, linkStats };
-  }) as Promise<PageSnapshot>;
+      return { title, headings, bodyText, elements, forms, links, linkStats };
+    }) as Promise<PageSnapshot>;
 
   // Defensive: a `page.evaluate` run while the page is mid-navigation throws
   // "Execution context was destroyed, most likely because of a navigation"
@@ -640,7 +611,7 @@ export async function extractPageSnapshot(page: Page): Promise<PageSnapshot> {
     if (!/execution context was destroyed|target closed|because of a navigation/i.test(msg)) {
       throw err;
     }
-    await page.waitForLoadState("domcontentloaded").catch(() => {});
+    await page.waitForLoadState('domcontentloaded').catch(() => {});
     await page.waitForTimeout(800);
     return await evaluateSnapshot();
   }
@@ -667,16 +638,13 @@ export async function triggerAnimations(page: Page): Promise<void> {
 
 // ─── Snapshot Diff ───
 
-export function snapshotDiff(
-  before: PageSnapshot,
-  after: PageSnapshot,
-): SnapshotDiffResult {
+export function snapshotDiff(before: PageSnapshot, after: PageSnapshot): SnapshotDiffResult {
   const diffs: string[] = [];
 
-  const headingsBefore = (before.headings || []).join("|");
-  const headingsAfter = (after.headings || []).join("|");
+  const headingsBefore = (before.headings || []).join('|');
+  const headingsAfter = (after.headings || []).join('|');
   if (headingsBefore !== headingsAfter) {
-    diffs.push("headings changed");
+    diffs.push('headings changed');
   }
 
   const labelsBefore = (before.elements || [])
@@ -684,31 +652,25 @@ export function snapshotDiff(
     .filter(Boolean)
     .slice()
     .sort()
-    .join("|");
+    .join('|');
   const labelsAfter = (after.elements || [])
     .map((e) => e.text)
     .filter(Boolean)
     .slice()
     .sort()
-    .join("|");
+    .join('|');
   if (labelsBefore !== labelsAfter) {
     const countBefore = (before.elements || []).length;
     const countAfter = (after.elements || []).length;
     if (countBefore !== countAfter) {
       diffs.push(`element count ${countBefore} → ${countAfter}`);
     } else {
-      diffs.push("element labels changed");
+      diffs.push('element labels changed');
     }
   }
 
-  const formFieldsBefore = (before.forms || []).reduce(
-    (n, f) => n + (f.fields || []).length,
-    0,
-  );
-  const formFieldsAfter = (after.forms || []).reduce(
-    (n, f) => n + (f.fields || []).length,
-    0,
-  );
+  const formFieldsBefore = (before.forms || []).reduce((n, f) => n + (f.fields || []).length, 0);
+  const formFieldsAfter = (after.forms || []).reduce((n, f) => n + (f.fields || []).length, 0);
   if (formFieldsBefore !== formFieldsAfter) {
     diffs.push(`form fields ${formFieldsBefore} → ${formFieldsAfter}`);
   }
@@ -717,20 +679,20 @@ export function snapshotDiff(
     .map((l) => l.href)
     .slice()
     .sort()
-    .join("|");
+    .join('|');
   const linksAfter = (after.links || [])
     .map((l) => l.href)
     .slice()
     .sort()
-    .join("|");
+    .join('|');
   if (linksBefore !== linksAfter) {
-    diffs.push("links changed");
+    diffs.push('links changed');
   }
 
   const structureChanged = diffs.length > 0;
   return {
     structureChanged,
-    summary: structureChanged ? diffs.join(", ") : "same page structure",
+    summary: structureChanged ? diffs.join(', ') : 'same page structure',
   };
 }
 
@@ -748,60 +710,46 @@ export function snapshotDiff(
 export async function hashPageContent(page: Page): Promise<string> {
   const url = page.url();
   const structural = await page.evaluate(() => {
-    const headings = Array.from(
-      document.querySelectorAll("h1,h2,h3,h4,h5,h6"),
-    )
-      .map((h) => (h as HTMLElement).innerText?.trim() || "")
+    const headings = Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6'))
+      .map((h) => (h as HTMLElement).innerText?.trim() || '')
       .filter(Boolean)
-      .join("|");
+      .join('|');
 
     const buttons = Array.from(
-      document.querySelectorAll(
-        'button,[role="button"],a[href],[class*="btn"]',
-      ),
+      document.querySelectorAll('button,[role="button"],a[href],[class*="btn"]'),
     )
-      .map((el) => (el as HTMLElement).innerText?.trim() || "")
+      .map((el) => (el as HTMLElement).innerText?.trim() || '')
       .filter((t) => t.length > 0 && t.length < 80)
       .slice(0, 30)
-      .join("|");
+      .join('|');
 
-    const fields = Array.from(
-      document.querySelectorAll("input,select,textarea"),
-    )
+    const fields = Array.from(document.querySelectorAll('input,select,textarea'))
       .map((f) => {
         const input = f as HTMLInputElement;
-        return `${f.tagName}:${input.type || "text"}:${input.name || ""}`;
+        return `${f.tagName}:${input.type || 'text'}:${input.name || ''}`;
       })
-      .join("|");
+      .join('|');
 
     return `${headings}|||${buttons}|||${fields}`;
   });
   const raw = `${url}||${structural}`;
-  return crypto.createHash("sha256").update(raw).digest("hex").slice(0, 32);
+  return crypto.createHash('sha256').update(raw).digest('hex').slice(0, 32);
 }
 
-export function fingerprintActions(
-  actions: readonly CrawlActionTrail[],
-): string {
-  const key = actions.map((a) => `${a.type}::${a.label}`).join("|");
-  return crypto.createHash("sha256").update(key).digest("hex").slice(0, 16);
+export function fingerprintActions(actions: readonly CrawlActionTrail[]): string {
+  const key = actions.map((a) => `${a.type}::${a.label}`).join('|');
+  return crypto.createHash('sha256').update(key).digest('hex').slice(0, 16);
 }
 
 // ─── Wait for Page to Settle ───
 
-export async function waitForSettle(
-  page: Page,
-  timeoutMs = 3000,
-): Promise<void> {
-  await page
-    .waitForLoadState("networkidle", { timeout: timeoutMs + 5000 })
-    .catch(() => {});
+export async function waitForSettle(page: Page, timeoutMs = 3000): Promise<void> {
+  await page.waitForLoadState('networkidle', { timeout: timeoutMs + 5000 }).catch(() => {});
 
   await page
-    .waitForSelector(
-      'button:visible, a:visible, input:visible, [role="button"]:visible',
-      { timeout: timeoutMs },
-    )
+    .waitForSelector('button:visible, a:visible, input:visible, [role="button"]:visible', {
+      timeout: timeoutMs,
+    })
     .catch(() => {});
 }
 
@@ -877,27 +825,21 @@ export async function prepareForScreenshot(page: Page): Promise<void> {
       for (const el of document.querySelectorAll<HTMLElement>(
         '[style*="opacity: 0"], [style*="opacity:0"]',
       )) {
-        el.style.opacity = "1";
+        el.style.opacity = '1';
       }
       // Eager-load native lazy images.
-      for (const img of document.querySelectorAll<HTMLImageElement>(
-        'img[loading="lazy"]',
-      )) {
-        img.loading = "eager";
+      for (const img of document.querySelectorAll<HTMLImageElement>('img[loading="lazy"]')) {
+        img.loading = 'eager';
       }
       // Promote data-src → src for legacy lazy-load.
-      for (const img of document.querySelectorAll<HTMLImageElement>(
-        "img[data-src]",
-      )) {
-        const dataSrc = img.getAttribute("data-src");
+      for (const img of document.querySelectorAll<HTMLImageElement>('img[data-src]')) {
+        const dataSrc = img.getAttribute('data-src');
         if (dataSrc && (!img.src || img.src === window.location.href)) {
           img.src = dataSrc;
         }
       }
-      for (const src of document.querySelectorAll<HTMLSourceElement>(
-        "source[data-srcset]",
-      )) {
-        const dataSrcset = src.getAttribute("data-srcset");
+      for (const src of document.querySelectorAll<HTMLSourceElement>('source[data-srcset]')) {
+        const dataSrcset = src.getAttribute('data-srcset');
         if (dataSrcset && !src.srcset) {
           src.srcset = dataSrcset;
         }
@@ -941,12 +883,9 @@ export async function prepareForScreenshot(page: Page): Promise<void> {
 
   // 4. Wait for any lazy-loaded XHRs/images to settle. Capped so pages
   //    with long-polling (SSE, websockets) don't block indefinitely.
-  await page
-    .waitForLoadState("networkidle", { timeout: 5000 })
-    .catch(() => {});
+  await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
 
   // 5. Small settle delay for final layout adjustments after the
   //    scroll, eager-loads, and reveal callbacks have all landed.
   await page.waitForTimeout(200);
 }
-

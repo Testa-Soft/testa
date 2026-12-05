@@ -11,16 +11,16 @@
  * are absorbed by withLlmCall's wrapper.
  */
 
-import { randomUUID } from "node:crypto";
+import { randomUUID } from 'node:crypto';
+import { createLogger } from '../../logger.js';
 import {
-  setLlmCallRecorder,
   type LlmCallRecord,
   type LlmCallRecorder,
-} from "../../observability/llm-instrument.js";
-import { llmCallLogRepo, type Db } from "../shared/db.js";
-import { createLogger } from "../../logger.js";
+  setLlmCallRecorder,
+} from '../../observability/llm-instrument.js';
+import { type Db, llmCallLogRepo } from '../shared/db.js';
 
-const log = createLogger("llm-recorder");
+const log = createLogger('llm-recorder');
 
 /** Cap each persisted JSON column so a giant payload can't bloat the table. */
 const MAX_BYTES = 256 * 1024; // 256 KB
@@ -33,7 +33,7 @@ const MAX_BYTES = 256 * 1024; // 256 KB
 function safeStringify(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   try {
-    const s = typeof value === "string" ? value : JSON.stringify(value);
+    const s = typeof value === 'string' ? value : JSON.stringify(value);
     if (s.length > MAX_BYTES) {
       return s.slice(0, MAX_BYTES) + `\n…[truncated, original ${s.length} bytes]`;
     }
@@ -88,7 +88,7 @@ function buildRecorder(db: Db): LlmCallRecorder {
           op: record.ctx.op,
           auditId: record.ctx.auditId,
         },
-        "llm call insert failed",
+        'llm call insert failed',
       );
     }
   };

@@ -1,12 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from 'vitest';
 import {
+  MOBILE_MAX_WIDTH,
   buildBrowserContextOptions,
   isMobileWidth,
-  MOBILE_MAX_WIDTH,
-} from "../../../src/workflows/funnel-crawl/browser/context-options.js";
+} from '../../../src/workflows/funnel-crawl/browser/context-options.js';
 
-describe("buildBrowserContextOptions", () => {
-  it("emulates a real mobile device for mobile-width crawls", () => {
+describe('buildBrowserContextOptions', () => {
+  it('emulates a real mobile device for mobile-width crawls', () => {
     const o = buildBrowserContextOptions({ viewportWidth: 390, viewportHeight: 844 });
     expect(o.isMobile).toBe(true);
     expect(o.hasTouch).toBe(true);
@@ -16,7 +16,7 @@ describe("buildBrowserContextOptions", () => {
     expect(o.ignoreHTTPSErrors).toBe(true);
   });
 
-  it("uses a plain desktop context (no UA/touch spoof) for wide crawls", () => {
+  it('uses a plain desktop context (no UA/touch spoof) for wide crawls', () => {
     const o = buildBrowserContextOptions({ viewportWidth: 1440, viewportHeight: 1080 });
     expect(o.isMobile).toBeUndefined();
     expect(o.hasTouch).toBeUndefined();
@@ -25,9 +25,11 @@ describe("buildBrowserContextOptions", () => {
     expect(o.ignoreHTTPSErrors).toBe(true);
   });
 
-  it("treats the threshold as the mobile boundary", () => {
+  it('treats the threshold as the mobile boundary', () => {
     expect(isMobileWidth(MOBILE_MAX_WIDTH)).toBe(true);
     expect(isMobileWidth(MOBILE_MAX_WIDTH + 1)).toBe(false);
-    expect(buildBrowserContextOptions({ viewportWidth: 768, viewportHeight: 1024 }).isMobile).toBeUndefined();
+    expect(
+      buildBrowserContextOptions({ viewportWidth: 768, viewportHeight: 1024 }).isMobile,
+    ).toBeUndefined();
   });
 });

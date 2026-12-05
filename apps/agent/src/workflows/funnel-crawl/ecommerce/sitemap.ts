@@ -17,14 +17,14 @@
  */
 
 export type SitemapPageType =
-  | "product"
-  | "category"
-  | "cart"
-  | "checkout"
-  | "brand"
-  | "content"
-  | "home"
-  | "other";
+  | 'product'
+  | 'category'
+  | 'cart'
+  | 'checkout'
+  | 'brand'
+  | 'content'
+  | 'home'
+  | 'other';
 
 export interface SitemapUrlEntry {
   readonly url: string;
@@ -47,15 +47,12 @@ export interface UrlCluster {
  * Extract `Sitemap:` directives from a robots.txt body. Case-insensitive,
  * tolerant of whitespace. Relative values are resolved against `baseUrl`.
  */
-export function extractSitemapUrlsFromRobots(
-  robotsTxt: string,
-  baseUrl: string,
-): string[] {
+export function extractSitemapUrlsFromRobots(robotsTxt: string, baseUrl: string): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   for (const rawLine of robotsTxt.split(/\r?\n/)) {
     const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
+    if (!line || line.startsWith('#')) continue;
     const m = /^sitemap\s*:\s*(.+)$/i.exec(line);
     if (!m) continue;
     const value = m[1]!.trim();
@@ -77,15 +74,15 @@ export function extractSitemapUrlsFromRobots(
 
 const TYPE_PATTERNS: ReadonlyArray<readonly [SitemapPageType, RegExp]> = [
   // Order matters: checkout/cart before the broad category/product patterns.
-  ["checkout", /checkout|\bkasse\b|atsiskaityti|\bpayment\b/i],
-  ["cart", /\bcart\b|krepselis|krepšelis|warenkorb|\bbasket\b|\bbag\b/i],
-  ["brand", /\bbrands?\b|prekes-zenklas|prekiu-zenklai|\bmarke\b/i],
-  ["product", /\bpdp\b|\bproducts?\b|\bprekes?\b|\bproduct\b|\bprodukt/i],
+  ['checkout', /checkout|\bkasse\b|atsiskaityti|\bpayment\b/i],
+  ['cart', /\bcart\b|krepselis|krepšelis|warenkorb|\bbasket\b|\bbag\b/i],
+  ['brand', /\bbrands?\b|prekes-zenklas|prekiu-zenklai|\bmarke\b/i],
+  ['product', /\bpdp\b|\bproducts?\b|\bprekes?\b|\bproduct\b|\bprodukt/i],
   [
-    "category",
+    'category',
     /gridwall|\bcategor|categories|collections?|\bcatalog|katalog|kategorij|\bgridwall\b|\bshop\b|sortiment/i,
   ],
-  ["content", /\barticle|\bblog\b|\bnews\b|\bhelp\b|guide|\bstory\b|magazine|lookbook/i],
+  ['content', /\barticle|\bblog\b|\bnews\b|\bhelp\b|guide|\bstory\b|magazine|lookbook/i],
 ];
 
 /**
@@ -95,7 +92,7 @@ const TYPE_PATTERNS: ReadonlyArray<readonly [SitemapPageType, RegExp]> = [
  * path keywords, then `other`.
  */
 export function classifyUrlType(url: string, source?: string): SitemapPageType {
-  const hay = source ?? "";
+  const hay = source ?? '';
   for (const [type, re] of TYPE_PATTERNS) {
     if (hay && re.test(hay)) return type;
   }
@@ -103,14 +100,14 @@ export function classifyUrlType(url: string, source?: string): SitemapPageType {
   try {
     const u = new URL(url);
     path = u.pathname;
-    if (path === "/" || path === "") return "home";
+    if (path === '/' || path === '') return 'home';
   } catch {
-    return "other";
+    return 'other';
   }
   for (const [type, re] of TYPE_PATTERNS) {
     if (re.test(path)) return type;
   }
-  return "other";
+  return 'other';
 }
 
 // ─── clustering ───
@@ -127,14 +124,11 @@ export function pathTemplate(url: string): string {
   } catch {
     return url;
   }
-  const segs = path.split("/").filter((s) => s.length > 0);
-  if (segs.length === 0) return "/";
-  const looksVariable = (s: string): boolean =>
-    s.length > 12 || /\d/.test(s) || s.includes("-");
-  const mapped = segs.map((s, i) =>
-    i === segs.length - 1 && looksVariable(s) ? "{slug}" : s,
-  );
-  return "/" + mapped.join("/");
+  const segs = path.split('/').filter((s) => s.length > 0);
+  if (segs.length === 0) return '/';
+  const looksVariable = (s: string): boolean => s.length > 12 || /\d/.test(s) || s.includes('-');
+  const mapped = segs.map((s, i) => (i === segs.length - 1 && looksVariable(s) ? '{slug}' : s));
+  return '/' + mapped.join('/');
 }
 
 /**
@@ -143,10 +137,7 @@ export function pathTemplate(url: string): string {
  * the compact digest handed to the LLM filter — bounded regardless of whether
  * the sitemap held 5 URLs or 25,000.
  */
-export function clusterUrls(
-  entries: readonly SitemapUrlEntry[],
-  maxExamples = 2,
-): UrlCluster[] {
+export function clusterUrls(entries: readonly SitemapUrlEntry[], maxExamples = 2): UrlCluster[] {
   interface Acc {
     type: SitemapPageType;
     template: string;

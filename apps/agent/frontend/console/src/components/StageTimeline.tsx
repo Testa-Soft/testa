@@ -1,26 +1,26 @@
-import { useEffect, useState } from "react";
-import { AlertTriangle, Clock } from "lucide-react";
-import type { AuditTask } from "../lib/api";
-import { StatusPill } from "./StatusPill";
-import { cn } from "../lib/cn";
+import { AlertTriangle, Clock } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { AuditTask } from '../lib/api';
+import { cn } from '../lib/cn';
+import { StatusPill } from './StatusPill';
 
 const STAGE_ORDER: Record<string, number> = {
   crawl: 0,
-  "visual-analysis": 1,
+  'visual-analysis': 1,
   classification: 2,
   manifest: 3,
-  "competitive-researcher": 4,
-  "insights-aggregator": 5,
-  "test-synthesizer": 6,
-  "decision-tree": 7,
-  "variation-generation": 8,
-  "webhook-delivery": 9,
+  'competitive-researcher': 4,
+  'insights-aggregator': 5,
+  'test-synthesizer': 6,
+  'decision-tree': 7,
+  'variation-generation': 8,
+  'webhook-delivery': 9,
 };
 
 function formatDuration(ms: number | null | undefined): string {
   // Defensive: a malformed timestamp from upstream can produce NaN — we'd
   // rather show "—" than render literal "NaNm NaNs" to the user.
-  if (ms == null || !Number.isFinite(ms) || ms < 0) return "—";
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return '—';
   if (ms < 1000) return `${Math.round(ms)}ms`;
   const s = ms / 1000;
   if (s < 60) return `${s.toFixed(1)}s`;
@@ -81,18 +81,14 @@ export function StageTimeline({
   // the cost of re-rendering completed audits.
   const hasLive = sorted.some(
     (t) =>
-      t.effectiveStatus === "running" ||
-      t.effectiveStatus === "stuck" ||
-      t.effectiveStatus === "pending",
+      t.effectiveStatus === 'running' ||
+      t.effectiveStatus === 'stuck' ||
+      t.effectiveStatus === 'pending',
   );
   const now = useNow(hasLive);
 
   if (sorted.length === 0) {
-    return (
-      <div className="text-sm text-slate-500 py-4">
-        No tasks recorded for this audit yet.
-      </div>
-    );
+    return <div className="text-sm text-slate-500 py-4">No tasks recorded for this audit yet.</div>;
   }
 
   return (
@@ -101,8 +97,7 @@ export function StageTimeline({
         const calls = callsByTask[t.name] ?? 0;
         const active = selectedTask === t.name;
         const webhook = parseWebhookMeta(t.metadata);
-        const isLive =
-          t.effectiveStatus === "running" || t.effectiveStatus === "stuck";
+        const isLive = t.effectiveStatus === 'running' || t.effectiveStatus === 'stuck';
 
         // For live tasks, recompute elapsed against the ticking `now` so the
         // counter increments visibly. For completed/failed tasks the server
@@ -125,54 +120,44 @@ export function StageTimeline({
               type="button"
               onClick={() => onSelect(t.name)}
               className={cn(
-                "w-full text-left rounded-md border px-3 py-2 transition-colors",
+                'w-full text-left rounded-md border px-3 py-2 transition-colors',
                 active
-                  ? "border-indigo-300 bg-indigo-50/60"
-                  : t.effectiveStatus === "stale"
-                    ? "border-orange-200 bg-orange-50/40 hover:bg-orange-50"
-                    : t.effectiveStatus === "stuck"
-                      ? "border-yellow-200 bg-yellow-50/40 hover:bg-yellow-50"
-                      : t.effectiveStatus === "failed"
-                        ? "border-red-200 bg-red-50/40 hover:bg-red-50"
-                        : "border-slate-200 bg-white hover:bg-slate-50",
+                  ? 'border-indigo-300 bg-indigo-50/60'
+                  : t.effectiveStatus === 'stale'
+                    ? 'border-orange-200 bg-orange-50/40 hover:bg-orange-50'
+                    : t.effectiveStatus === 'stuck'
+                      ? 'border-yellow-200 bg-yellow-50/40 hover:bg-yellow-50'
+                      : t.effectiveStatus === 'failed'
+                        ? 'border-red-200 bg-red-50/40 hover:bg-red-50'
+                        : 'border-slate-200 bg-white hover:bg-slate-50',
               )}
             >
               <div className="flex items-center gap-2">
                 <span className="font-mono text-xs text-slate-400 w-5">
-                  {(STAGE_ORDER[t.name] ?? 99).toString().padStart(2, "0")}
+                  {(STAGE_ORDER[t.name] ?? 99).toString().padStart(2, '0')}
                 </span>
                 <span className="font-medium">{t.name}</span>
-                <StatusPill
-                  status={t.effectiveStatus}
-                  title={t.staleReason ?? undefined}
-                />
-                {(t.effectiveStatus === "stale" ||
-                  t.effectiveStatus === "stuck") && (
+                <StatusPill status={t.effectiveStatus} title={t.staleReason ?? undefined} />
+                {(t.effectiveStatus === 'stale' || t.effectiveStatus === 'stuck') && (
                   <AlertTriangle
                     className={cn(
-                      "w-3.5 h-3.5",
-                      t.effectiveStatus === "stale"
-                        ? "text-orange-600"
-                        : "text-yellow-600",
+                      'w-3.5 h-3.5',
+                      t.effectiveStatus === 'stale' ? 'text-orange-600' : 'text-yellow-600',
                     )}
                   />
                 )}
                 {calls > 0 && (
                   <span className="ml-auto text-xs text-slate-500">
-                    {calls} call{calls === 1 ? "" : "s"}
+                    {calls} call{calls === 1 ? '' : 's'}
                   </span>
                 )}
               </div>
               <div className="mt-1 ml-7 text-xs text-slate-500 flex items-center gap-2">
                 <Clock className="w-3 h-3" />
                 {liveElapsed !== null ? (
-                  <span
-                    className={
-                      isLive ? "text-amber-700 tabular-nums" : "tabular-nums"
-                    }
-                  >
+                  <span className={isLive ? 'text-amber-700 tabular-nums' : 'tabular-nums'}>
                     {formatDuration(liveElapsed)}
-                    {isLive && " · running"}
+                    {isLive && ' · running'}
                   </span>
                 ) : (
                   <span>—</span>
@@ -187,39 +172,27 @@ export function StageTimeline({
                 <div className="mt-1 ml-7 text-xs">
                   <span
                     className={cn(
-                      "font-medium",
-                      webhook.delivered ? "text-green-700" : "text-red-700",
+                      'font-medium',
+                      webhook.delivered ? 'text-green-700' : 'text-red-700',
                     )}
                   >
-                    {webhook.delivered ? "✓ delivered" : "✗ not delivered"}
+                    {webhook.delivered ? '✓ delivered' : '✗ not delivered'}
                   </span>
-                  {webhook.event && (
-                    <span className="text-slate-500"> · {webhook.event}</span>
-                  )}
+                  {webhook.event && <span className="text-slate-500"> · {webhook.event}</span>}
                   {webhook.httpStatus != null && (
-                    <span className="text-slate-500">
-                      {" "}
-                      · HTTP {webhook.httpStatus}
-                    </span>
+                    <span className="text-slate-500"> · HTTP {webhook.httpStatus}</span>
                   )}
                   {webhook.durationMs != null && (
-                    <span className="text-slate-400">
-                      {" "}
-                      · {formatDuration(webhook.durationMs)}
-                    </span>
+                    <span className="text-slate-400"> · {formatDuration(webhook.durationMs)}</span>
                   )}
-                  {webhook.url && (
-                    <div className="text-slate-400 break-all">{webhook.url}</div>
-                  )}
+                  {webhook.url && <div className="text-slate-400 break-all">{webhook.url}</div>}
                 </div>
               )}
               {t.staleReason && (
                 <div
                   className={cn(
-                    "mt-1 ml-7 text-xs",
-                    t.effectiveStatus === "stale"
-                      ? "text-orange-700"
-                      : "text-yellow-700",
+                    'mt-1 ml-7 text-xs',
+                    t.effectiveStatus === 'stale' ? 'text-orange-700' : 'text-yellow-700',
                   )}
                 >
                   {t.staleReason}
@@ -227,9 +200,7 @@ export function StageTimeline({
               )}
               {t.error && (
                 <div className="mt-1 ml-7 text-xs text-red-600">
-                  {t.error.length > 120
-                    ? t.error.slice(0, 120) + "…"
-                    : t.error}
+                  {t.error.length > 120 ? t.error.slice(0, 120) + '…' : t.error}
                 </div>
               )}
             </button>
@@ -263,21 +234,19 @@ function parseWebhookMeta(metadata: string | null): WebhookMeta | null {
   } catch {
     return null;
   }
-  if (parsed["kind"] !== "webhook") return null;
+  if (parsed['kind'] !== 'webhook') return null;
   return {
-    delivered: parsed["delivered"] === true,
-    event: typeof parsed["event"] === "string" ? parsed["event"] : null,
-    httpStatus:
-      typeof parsed["httpStatus"] === "number" ? parsed["httpStatus"] : null,
-    durationMs:
-      typeof parsed["durationMs"] === "number" ? parsed["durationMs"] : null,
-    url: typeof parsed["url"] === "string" ? parsed["url"] : null,
+    delivered: parsed['delivered'] === true,
+    event: typeof parsed['event'] === 'string' ? parsed['event'] : null,
+    httpStatus: typeof parsed['httpStatus'] === 'number' ? parsed['httpStatus'] : null,
+    durationMs: typeof parsed['durationMs'] === 'number' ? parsed['durationMs'] : null,
+    url: typeof parsed['url'] === 'string' ? parsed['url'] : null,
   };
 }
 
 function formatRelativeTime(now: number, iso: string): string {
   const ms = now - new Date(iso).getTime();
-  if (ms < 5000) return "just now";
+  if (ms < 5000) return 'just now';
   if (ms < 60_000) return `${Math.round(ms / 1000)}s ago`;
   if (ms < 3_600_000) return `${Math.round(ms / 60_000)}m ago`;
   return `${Math.round(ms / 3_600_000)}h ago`;

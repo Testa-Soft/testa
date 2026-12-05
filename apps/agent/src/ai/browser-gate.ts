@@ -16,7 +16,7 @@
  * Tunable: `BROWSER_LAUNCH_CONCURRENCY` (default 2, via config `GATES`).
  */
 
-import { GATES } from "../config.js";
+import { GATES } from '../config.js';
 
 class CountingSemaphore {
   private available: number;

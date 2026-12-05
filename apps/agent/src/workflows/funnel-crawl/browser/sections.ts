@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
-import type { Page } from "playwright";
-import type { SectionInfo } from "../types.js";
+import type { Page } from 'playwright';
+import type { SectionInfo } from '../types.js';
 
 /**
  * Detect logical page sections using DOM heuristics.
@@ -31,14 +31,8 @@ export async function detectSections(page: Page): Promise<SectionInfo[]> {
       el: Element;
     }
 
-    const LANDMARK_TAGS = new Set([
-      "main",
-      "header",
-      "footer",
-      "nav",
-      "aside",
-    ]);
-    const EXPLICIT_TAGS = new Set(["section", "article"]);
+    const LANDMARK_TAGS = new Set(['main', 'header', 'footer', 'nav', 'aside']);
+    const EXPLICIT_TAGS = new Set(['section', 'article']);
     const MIN_HEIGHT = 200;
     const MIN_WIDTH_FRACTION = 0.6;
     const MAX_HEIGHT_FRACTION_OF_DOC = 0.95;
@@ -48,18 +42,16 @@ export async function detectSections(page: Page): Promise<SectionInfo[]> {
       const htmlEl = el as HTMLElement;
       // SVG elements expose `.id` as an SVGAnimatedString, not a string —
       // read via attribute + coerce. (Mirror of page-utils.ts fix.)
-      const rawId = htmlEl.getAttribute("id");
-      const idStr = typeof rawId === "string" ? rawId : "";
+      const rawId = htmlEl.getAttribute('id');
+      const idStr = typeof rawId === 'string' ? rawId : '';
       if (idStr) {
         if (/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(idStr)) {
           return `#${idStr}`;
         }
-        return `[id="${idStr.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`;
+        return `[id="${idStr.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`;
       }
 
-      const dataTestId =
-        htmlEl.getAttribute("data-testid") ||
-        htmlEl.getAttribute("data-test");
+      const dataTestId = htmlEl.getAttribute('data-testid') || htmlEl.getAttribute('data-test');
       if (dataTestId) return `[data-testid="${CSS.escape(dataTestId)}"]`;
 
       const parts: string[] = [];
@@ -72,21 +64,16 @@ export async function detectSections(page: Page): Promise<SectionInfo[]> {
           (c: Element) => c.tagName.toLowerCase() === tag,
         );
         const idx = siblings.indexOf(current) + 1;
-        parts.unshift(
-          siblings.length > 1 ? `${tag}:nth-of-type(${idx})` : tag,
-        );
+        parts.unshift(siblings.length > 1 ? `${tag}:nth-of-type(${idx})` : tag);
 
-        const candidate = parts.join(" > ");
-        if (
-          parts.length >= 2 &&
-          document.querySelectorAll(candidate).length === 1
-        ) {
+        const candidate = parts.join(' > ');
+        if (parts.length >= 2 && document.querySelectorAll(candidate).length === 1) {
           return candidate;
         }
 
         current = parent;
       }
-      return parts.join(" > ");
+      return parts.join(' > ');
     };
 
     const depthOf = (el: Element): number => {
@@ -101,11 +88,7 @@ export async function detectSections(page: Page): Promise<SectionInfo[]> {
 
     const isVisible = (node: Element): boolean => {
       const style = window.getComputedStyle(node);
-      if (
-        style.display === "none" ||
-        style.visibility === "hidden" ||
-        style.opacity === "0"
-      ) {
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
         return false;
       }
       const rect = node.getBoundingClientRect();
@@ -113,20 +96,17 @@ export async function detectSections(page: Page): Promise<SectionInfo[]> {
     };
 
     const findHeading = (el: Element): string | undefined => {
-      const h = el.querySelector("h1, h2, h3, h4, h5, h6");
+      const h = el.querySelector('h1, h2, h3, h4, h5, h6');
       if (!h) return undefined;
-      const text = ((h as HTMLElement).innerText || h.textContent || "").trim();
+      const text = ((h as HTMLElement).innerText || h.textContent || '').trim();
       return text || undefined;
     };
 
-    const labelFor = (
-      el: Element,
-      heading: string | undefined,
-    ): string => {
-      const aria = el.getAttribute("aria-label");
+    const labelFor = (el: Element, heading: string | undefined): string => {
+      const aria = el.getAttribute('aria-label');
       if (aria && aria.trim()) return aria.trim();
       if (heading) return heading;
-      const role = el.getAttribute("role");
+      const role = el.getAttribute('role');
       if (role) return role;
       const tag = el.tagName.toLowerCase();
       if (LANDMARK_TAGS.has(tag)) return tag;
@@ -134,7 +114,7 @@ export async function detectSections(page: Page): Promise<SectionInfo[]> {
     };
 
     const roleOf = (el: Element): string | undefined => {
-      const explicit = el.getAttribute("role");
+      const explicit = el.getAttribute('role');
       if (explicit) return explicit;
       const tag = el.tagName.toLowerCase();
       if (LANDMARK_TAGS.has(tag)) return tag;
@@ -152,10 +132,7 @@ export async function detectSections(page: Page): Promise<SectionInfo[]> {
       document.body?.scrollHeight ?? 0,
       document.documentElement.clientHeight,
     );
-    const viewportWidth = Math.max(
-      window.innerWidth,
-      document.documentElement.clientWidth,
-    );
+    const viewportWidth = Math.max(window.innerWidth, document.documentElement.clientWidth);
 
     const seen = new Set<Element>();
     const raws: RawSection[] = [];
@@ -201,11 +178,11 @@ export async function detectSections(page: Page): Promise<SectionInfo[]> {
 
     // Pass 1: Semantic landmarks
     const landmarkSelectors = [
-      "main",
-      "header",
-      "footer",
-      "nav",
-      "aside",
+      'main',
+      'header',
+      'footer',
+      'nav',
+      'aside',
       '[role="main"]',
       '[role="banner"]',
       '[role="contentinfo"]',
@@ -229,9 +206,9 @@ export async function detectSections(page: Page): Promise<SectionInfo[]> {
     // in Passes 1–2, which are added unconditionally.
     const hasIdentity = (el: Element): boolean => {
       if (findHeading(el)) return true;
-      const aria = el.getAttribute("aria-label");
+      const aria = el.getAttribute('aria-label');
       if (aria && aria.trim().length > 0) return true;
-      const id = (el.getAttribute("id") || "").trim();
+      const id = (el.getAttribute('id') || '').trim();
       // Authored id (has letters, not too long, not a hash) — skip
       // framework-generated hashes like "a1b2c3d4e5f6...".
       if (id && /[a-zA-Z]/.test(id) && id.length <= 40 && !/^[0-9a-f]{16,}$/i.test(id)) {
@@ -242,9 +219,7 @@ export async function detectSections(page: Page): Promise<SectionInfo[]> {
 
     // Pass 3: Large visually distinct divs (top-down by depth so ancestors
     // are visited first and nested ones skip via the ancestor check).
-    const divCandidates = Array.from(
-      document.querySelectorAll<HTMLElement>("div"),
-    )
+    const divCandidates = Array.from(document.querySelectorAll<HTMLElement>('div'))
       .filter((el) => {
         const rect = el.getBoundingClientRect();
         return (
@@ -271,4 +246,3 @@ export async function detectSections(page: Page): Promise<SectionInfo[]> {
     });
   }) as Promise<SectionInfo[]>;
 }
-

@@ -12,13 +12,13 @@
  * the function returns `false` so the worker can log the drop.
  */
 
-import type { AuditOrchestrator } from "../orchestrator.js";
-import { jobRepo, type Db, type JobRow } from "../shared/db.js";
-import { AuditRequestSchema, RoadmapRequestSchema } from "../shared/types.js";
-import { startAudit, startRoadmap } from "../audit/runner.js";
-import { createLogger } from "../../logger.js";
+import { createLogger } from '../../logger.js';
+import { startAudit, startRoadmap } from '../audit/runner.js';
+import type { AuditOrchestrator } from '../orchestrator.js';
+import { type Db, type JobRow, jobRepo } from '../shared/db.js';
+import { AuditRequestSchema, RoadmapRequestSchema } from '../shared/types.js';
 
-const log = createLogger("cro-queue");
+const log = createLogger('cro-queue');
 
 export interface DispatchDeps {
   readonly orchestrator: AuditOrchestrator;
@@ -35,8 +35,8 @@ export async function dispatchJob(deps: DispatchDeps, job: JobRow): Promise<bool
   const { orchestrator, db, appUrl } = deps;
 
   if (!job.metadata) {
-    log.warn({ jobId: job.id, type: job.type }, "job has no persisted request payload — failing");
-    await jobRepo.fail(db, job.id, "dispatch failed: no persisted request payload");
+    log.warn({ jobId: job.id, type: job.type }, 'job has no persisted request payload — failing');
+    await jobRepo.fail(db, job.id, 'dispatch failed: no persisted request payload');
     return false;
   }
 
@@ -44,36 +44,36 @@ export async function dispatchJob(deps: DispatchDeps, job: JobRow): Promise<bool
   try {
     metadata = JSON.parse(job.metadata);
   } catch {
-    log.warn({ jobId: job.id }, "job metadata is not valid JSON — failing");
-    await jobRepo.fail(db, job.id, "dispatch failed: invalid persisted metadata JSON");
+    log.warn({ jobId: job.id }, 'job metadata is not valid JSON — failing');
+    await jobRepo.fail(db, job.id, 'dispatch failed: invalid persisted metadata JSON');
     return false;
   }
 
-  if (job.type === "audit") {
+  if (job.type === 'audit') {
     const parsed = AuditRequestSchema.safeParse(metadata);
     if (!parsed.success) {
-      log.warn({ jobId: job.id, issues: parsed.error.issues }, "audit payload failed validation");
-      await jobRepo.fail(db, job.id, "dispatch failed: persisted audit request is invalid");
+      log.warn({ jobId: job.id, issues: parsed.error.issues }, 'audit payload failed validation');
+      await jobRepo.fail(db, job.id, 'dispatch failed: persisted audit request is invalid');
       return false;
     }
-    log.info({ jobId: job.id }, "dispatching audit");
+    log.info({ jobId: job.id }, 'dispatching audit');
     startAudit(orchestrator, db, appUrl, job.id, parsed.data);
     return true;
   }
 
-  if (job.type === "roadmap") {
+  if (job.type === 'roadmap') {
     const parsed = RoadmapRequestSchema.safeParse(metadata);
     if (!parsed.success) {
-      log.warn({ jobId: job.id, issues: parsed.error.issues }, "roadmap payload failed validation");
-      await jobRepo.fail(db, job.id, "dispatch failed: persisted roadmap request is invalid");
+      log.warn({ jobId: job.id, issues: parsed.error.issues }, 'roadmap payload failed validation');
+      await jobRepo.fail(db, job.id, 'dispatch failed: persisted roadmap request is invalid');
       return false;
     }
-    log.info({ jobId: job.id }, "dispatching roadmap");
+    log.info({ jobId: job.id }, 'dispatching roadmap');
     startRoadmap(orchestrator, db, appUrl, job.id, parsed.data);
     return true;
   }
 
-  log.warn({ jobId: job.id, type: job.type }, "unknown job type — failing");
+  log.warn({ jobId: job.id, type: job.type }, 'unknown job type — failing');
   await jobRepo.fail(db, job.id, `dispatch failed: unknown job type "${job.type}"`);
   return false;
 }

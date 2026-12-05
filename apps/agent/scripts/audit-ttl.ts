@@ -15,38 +15,38 @@
  * reflects *this* shell's config. To see what production would do, run it with
  * the same env the deployed process has.
  */
-import "dotenv/config";
-import { Pool } from "pg";
-import { CRO } from "../src/config.js";
+import 'dotenv/config';
+import { Pool } from 'pg';
+import { CRO } from '../src/config.js';
 
 /** Tables swept by `cleanupExpiredRecords`, with the column it filters on. */
 const TTL_TABLES: Readonly<Record<string, string>> = {
-  analyses: "created_at",
-  roadmaps: "created_at",
-  feedback: "timestamp",
-  jobs: "created_at",
-  tasks: "created_at",
+  analyses: 'created_at',
+  roadmaps: 'created_at',
+  feedback: 'timestamp',
+  jobs: 'created_at',
+  tasks: 'created_at',
 };
 
 function parseArgs(argv: readonly string[]): { tables: readonly string[]; limit: number } {
-  const tableArg = argv[argv.indexOf("--table") + 1];
-  const limitArg = argv[argv.indexOf("--limit") + 1];
+  const tableArg = argv[argv.indexOf('--table') + 1];
+  const limitArg = argv[argv.indexOf('--limit') + 1];
 
-  if (argv.includes("--table")) {
+  if (argv.includes('--table')) {
     if (!tableArg || !(tableArg in TTL_TABLES)) {
       throw new Error(
-        `--table must be one of: ${Object.keys(TTL_TABLES).join(", ")} (got ${tableArg ?? "nothing"})`,
+        `--table must be one of: ${Object.keys(TTL_TABLES).join(', ')} (got ${tableArg ?? 'nothing'})`,
       );
     }
   }
 
-  const limit = argv.includes("--limit") ? Number(limitArg) : 20;
+  const limit = argv.includes('--limit') ? Number(limitArg) : 20;
   if (!Number.isInteger(limit) || limit < 1) {
     throw new Error(`--limit must be a positive integer (got ${limitArg})`);
   }
 
   return {
-    tables: argv.includes("--table") ? [tableArg as string] : ["analyses", "roadmaps"],
+    tables: argv.includes('--table') ? [tableArg as string] : ['analyses', 'roadmaps'],
     limit,
   };
 }
@@ -68,8 +68,8 @@ interface TtlRow {
 async function main(): Promise<void> {
   const { tables, limit } = parseArgs(process.argv.slice(2));
 
-  const connectionString = process.env["DATABASE_URL"];
-  if (!connectionString) throw new Error("DATABASE_URL is not set");
+  const connectionString = process.env['DATABASE_URL'];
+  if (!connectionString) throw new Error('DATABASE_URL is not set');
 
   const retention = CRO.retentionHours;
   const sslDisabled = /[?&]sslmode=disable\b/.test(connectionString);
@@ -81,11 +81,11 @@ async function main(): Promise<void> {
 
   console.log(
     `Effective retention: ${retention}h (${formatHours(retention)})` +
-      `${process.env["CRO_RETENTION_HOURS"] ? " [from CRO_RETENTION_HOURS]" : " [default]"}`,
+      `${process.env['CRO_RETENTION_HOURS'] ? ' [from CRO_RETENTION_HOURS]' : ' [default]'}`,
   );
   console.log(`Host: ${new URL(connectionString).host}`);
   console.log(
-    "Note: the sweep runs at boot and hourly, so a row can outlive its cutoff by up to 1h.\n",
+    'Note: the sweep runs at boot and hourly, so a row can outlive its cutoff by up to 1h.\n',
   );
 
   try {
@@ -108,12 +108,13 @@ async function main(): Promise<void> {
 
       console.log(`── ${table} (${r.rowCount} of newest ${limit}) ──`);
       if (r.rowCount === 0) {
-        console.log("   (empty)\n");
+        console.log('   (empty)\n');
         continue;
       }
       for (const row of r.rows) {
         const remaining = Number(row.remaining_hours);
-        const state = remaining <= 0 ? "EXPIRED — next sweep deletes it" : `${formatHours(remaining)} left`;
+        const state =
+          remaining <= 0 ? 'EXPIRED — next sweep deletes it' : `${formatHours(remaining)} left`;
         console.log(
           `   ${row.id}  age=${formatHours(Number(row.age_hours))}  expires=${row.expires_at}  ${state}`,
         );

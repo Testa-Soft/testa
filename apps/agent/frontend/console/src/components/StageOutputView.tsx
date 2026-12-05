@@ -1,14 +1,14 @@
-import { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import {
-  api,
   type AuditDetail,
   type CallSummary,
-  type RoadmapNode,
   type RoadmapBranch,
-} from "../lib/api";
-import { ScreenshotGrid } from "./ScreenshotGrid";
-import { JsonView } from "./JsonView";
+  type RoadmapNode,
+  api,
+} from '../lib/api';
+import { JsonView } from './JsonView';
+import { ScreenshotGrid } from './ScreenshotGrid';
 
 /**
  * Stage-specific output rendering. Each stage has a structured shape we know
@@ -26,41 +26,41 @@ export function StageOutputView({
   stageName: string;
   audit: AuditDetail;
 }) {
-  if (stageName === "crawl" || stageName === "manifest") {
+  if (stageName === 'crawl' || stageName === 'manifest') {
     return <CrawlView audit={audit} />;
   }
 
   const result = (audit.result ?? {}) as Record<string, unknown>;
 
-  if (stageName === "test-synthesizer") {
+  if (stageName === 'test-synthesizer') {
     return <SynthesisView result={result} />;
   }
-  if (stageName === "insights-aggregator") {
+  if (stageName === 'insights-aggregator') {
     return <InsightsView result={result} />;
   }
-  if (stageName === "competitive-researcher") {
+  if (stageName === 'competitive-researcher') {
     return <CompetitiveView result={result} />;
   }
-  if (stageName === "decision-tree") {
+  if (stageName === 'decision-tree') {
     return <DecisionTreeView audit={audit} result={result} />;
   }
-  if (stageName === "visual-analysis") {
+  if (stageName === 'visual-analysis') {
     return <VisualAnalysisView audit={audit} />;
   }
-  if (stageName === "classification") {
+  if (stageName === 'classification') {
     return <ClassificationView audit={audit} />;
   }
   return (
     <div className="text-sm text-slate-500">
-      No structured renderer for <code>{stageName}</code> yet — inspect the
-      raw LLM calls on the right.
+      No structured renderer for <code>{stageName}</code> yet — inspect the raw LLM calls on the
+      right.
     </div>
   );
 }
 
 function SynthesisView({ result }: { result: Record<string, unknown> }) {
-  const overall = result["overallAssessment"] as string | undefined;
-  const testIdeas = result["testIdeas"] as
+  const overall = result['overallAssessment'] as string | undefined;
+  const testIdeas = result['testIdeas'] as
     | { name?: string; hypothesis?: string; impact?: string; effort?: string; rationale?: string }[]
     | undefined;
   if (!overall && !testIdeas) {
@@ -70,9 +70,7 @@ function SynthesisView({ result }: { result: Record<string, unknown> }) {
     <div className="space-y-4">
       {overall && (
         <Section title="Overall assessment">
-          <div className="prose prose-sm max-w-none whitespace-pre-wrap">
-            {overall}
-          </div>
+          <div className="prose prose-sm max-w-none whitespace-pre-wrap">{overall}</div>
         </Section>
       )}
       {testIdeas && testIdeas.length > 0 && (
@@ -98,11 +96,7 @@ function SynthesisView({ result }: { result: Record<string, unknown> }) {
                     <strong>Hypothesis:</strong> {t.hypothesis}
                   </div>
                 )}
-                {t.rationale && (
-                  <div className="text-sm text-slate-600 mt-1">
-                    {t.rationale}
-                  </div>
-                )}
+                {t.rationale && <div className="text-sm text-slate-600 mt-1">{t.rationale}</div>}
               </li>
             ))}
           </ul>
@@ -113,52 +107,37 @@ function SynthesisView({ result }: { result: Record<string, unknown> }) {
 }
 
 function InsightsView({ result }: { result: Record<string, unknown> }) {
-  const insights = result["insights"] as Record<string, unknown> | undefined;
+  const insights = result['insights'] as Record<string, unknown> | undefined;
   if (!insights) {
     return <Empty msg="Insights output not yet on the audit row." />;
   }
-  const heuristic = insights["heuristicAnalysis"] as Record<string, unknown> | undefined;
+  const heuristic = insights['heuristicAnalysis'] as Record<string, unknown> | undefined;
   return (
     <div className="space-y-4">
       {heuristic && (
         <Section title="Heuristic scores">
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-            {(["usability", "clarity", "friction", "trust", "style"] as const).map(
-              (k) => {
-                const score = heuristic[`${k}Score`] as number | undefined;
-                const text = heuristic[k] as string | undefined;
-                return (
-                  <div
-                    key={k}
-                    className="rounded-md border border-slate-200 p-2"
-                  >
-                    <div className="text-xs uppercase tracking-wide text-slate-500">
-                      {k}
-                    </div>
-                    <div className="text-2xl font-semibold">
-                      {score ?? "—"}
-                    </div>
-                    {text && (
-                      <div className="text-xs text-slate-600 mt-1 line-clamp-3">
-                        {text}
-                      </div>
-                    )}
-                  </div>
-                );
-              },
-            )}
+            {(['usability', 'clarity', 'friction', 'trust', 'style'] as const).map((k) => {
+              const score = heuristic[`${k}Score`] as number | undefined;
+              const text = heuristic[k] as string | undefined;
+              return (
+                <div key={k} className="rounded-md border border-slate-200 p-2">
+                  <div className="text-xs uppercase tracking-wide text-slate-500">{k}</div>
+                  <div className="text-2xl font-semibold">{score ?? '—'}</div>
+                  {text && <div className="text-xs text-slate-600 mt-1 line-clamp-3">{text}</div>}
+                </div>
+              );
+            })}
           </div>
         </Section>
       )}
-      {(["designSystemInsights", "copywritingInsights", "businessModelAnalysis"] as const).map(
+      {(['designSystemInsights', 'copywritingInsights', 'businessModelAnalysis'] as const).map(
         (k) => {
           const v = insights[k] as string | undefined;
           if (!v) return null;
           return (
             <Section key={k} title={camelToTitle(k)}>
-              <div className="prose prose-sm max-w-none whitespace-pre-wrap">
-                {v}
-              </div>
+              <div className="prose prose-sm max-w-none whitespace-pre-wrap">{v}</div>
             </Section>
           );
         },
@@ -168,17 +147,15 @@ function InsightsView({ result }: { result: Record<string, unknown> }) {
 }
 
 function CompetitiveView({ result }: { result: Record<string, unknown> }) {
-  const competitive = result["competitive"] as Record<string, unknown> | undefined;
-  const positioning = competitive?.["competitivePositioning"] ?? competitive;
+  const competitive = result['competitive'] as Record<string, unknown> | undefined;
+  const positioning = competitive?.['competitivePositioning'] ?? competitive;
   if (!competitive) {
     return <Empty msg="Competitive output not yet on the audit row." />;
   }
-  if (typeof positioning === "string") {
+  if (typeof positioning === 'string') {
     return (
       <Section title="Competitive positioning">
-        <div className="prose prose-sm max-w-none whitespace-pre-wrap">
-          {positioning}
-        </div>
+        <div className="prose prose-sm max-w-none whitespace-pre-wrap">{positioning}</div>
       </Section>
     );
   }
@@ -202,9 +179,7 @@ function DecisionTreeView({
   // We inline it server-side as audit.roadmap. Fall back to the audit row
   // for legacy data and to raw JSON as a last resort.
   const roadmap = audit.roadmap;
-  const fallbackTree =
-    !roadmap &&
-    (result["decisionTree"] ?? result["roadmapResult"]);
+  const fallbackTree = !roadmap && (result['decisionTree'] ?? result['roadmapResult']);
 
   if (!roadmap && !fallbackTree) {
     return (
@@ -243,10 +218,7 @@ export function RoadmapView({ audit }: { audit: AuditDetail }) {
   // image and the sectionSlug it's modifying. sectionSlug is the
   // engineering deliverable — it's the semantic identifier of the funnel
   // surface that needs to change ("checkout-cta", "quiz-question-7").
-  const variationByTestSlug: Record<
-    string,
-    { url?: string; sectionSlug?: string }
-  > = {};
+  const variationByTestSlug: Record<string, { url?: string; sectionSlug?: string }> = {};
   for (const v of variations) {
     if (!v.testSlug) continue;
     variationByTestSlug[v.testSlug] = {
@@ -324,16 +296,14 @@ function RoadmapNodeCard({
   variationUrl: string | undefined;
   sectionSlug: string | undefined;
 }) {
-  const [open, setOpen] = useState<"win" | "loss" | "inconclusive" | null>(
-    null,
-  );
+  const [open, setOpen] = useState<'win' | 'loss' | 'inconclusive' | null>(null);
   return (
     <li className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-sm hover:shadow-md transition-shadow">
       {/* Index strip on the left (visual rhythm down the page) */}
       <div className="flex">
         <div className="shrink-0 w-14 bg-gradient-to-b from-slate-50 to-slate-100 border-r border-slate-200 flex flex-col items-center pt-5 gap-2">
           <span className="text-2xl font-bold font-mono text-slate-400 leading-none">
-            {String(index + 1).padStart(2, "0")}
+            {String(index + 1).padStart(2, '0')}
           </span>
           {isRoot && (
             <span className="text-[9px] px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 font-bold uppercase tracking-wider">
@@ -347,11 +317,9 @@ function RoadmapNodeCard({
             {/* Title + variation thumbnail */}
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0 flex-1">
-                <h3 className="text-lg font-semibold text-slate-900 leading-tight">
-                  {node.name}
-                </h3>
+                <h3 className="text-lg font-semibold text-slate-900 leading-tight">{node.name}</h3>
                 <div className="flex items-center gap-2 flex-wrap mt-2">
-                  {typeof node.impactScore === "number" && (
+                  {typeof node.impactScore === 'number' && (
                     <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">
                       Impact {node.impactScore}/10
                     </span>
@@ -390,9 +358,7 @@ function RoadmapNodeCard({
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-700 mb-1">
                   Hypothesis
                 </div>
-                <p className="text-[15px] text-slate-800 leading-snug">
-                  {node.hypothesis}
-                </p>
+                <p className="text-[15px] text-slate-800 leading-snug">{node.hypothesis}</p>
               </div>
             )}
 
@@ -402,9 +368,7 @@ function RoadmapNodeCard({
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">
                   Why this test
                 </div>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  {node.rationale}
-                </p>
+                <p className="text-sm text-slate-600 leading-relaxed">{node.rationale}</p>
               </div>
             )}
 
@@ -445,35 +409,33 @@ function RoadmapNodeCard({
                 <BranchTab
                   label="If win"
                   emoji="✓"
-                  active={open === "win"}
+                  active={open === 'win'}
                   accent="emerald"
-                  onClick={() => setOpen(open === "win" ? null : "win")}
+                  onClick={() => setOpen(open === 'win' ? null : 'win')}
                 />
                 <BranchTab
                   label="If loss"
                   emoji="✗"
-                  active={open === "loss"}
+                  active={open === 'loss'}
                   accent="rose"
-                  onClick={() => setOpen(open === "loss" ? null : "loss")}
+                  onClick={() => setOpen(open === 'loss' ? null : 'loss')}
                 />
                 <BranchTab
                   label="If inconclusive"
                   emoji="≈"
-                  active={open === "inconclusive"}
+                  active={open === 'inconclusive'}
                   accent="amber"
-                  onClick={() =>
-                    setOpen(open === "inconclusive" ? null : "inconclusive")
-                  }
+                  onClick={() => setOpen(open === 'inconclusive' ? null : 'inconclusive')}
                 />
               </div>
               {open && node.branches[open] && (
                 <div
                   className={`p-5 border-t-2 ${
-                    open === "win"
-                      ? "border-emerald-300 bg-emerald-50/30"
-                      : open === "loss"
-                        ? "border-rose-300 bg-rose-50/30"
-                        : "border-amber-300 bg-amber-50/30"
+                    open === 'win'
+                      ? 'border-emerald-300 bg-emerald-50/30'
+                      : open === 'loss'
+                        ? 'border-rose-300 bg-rose-50/30'
+                        : 'border-amber-300 bg-amber-50/30'
                   }`}
                 >
                   <BranchView branch={node.branches[open]!} accent={open} />
@@ -497,23 +459,23 @@ function BranchTab({
   label: string;
   emoji: string;
   active: boolean;
-  accent: "emerald" | "rose" | "amber";
+  accent: 'emerald' | 'rose' | 'amber';
   onClick: () => void;
 }) {
   const accentStyles =
-    accent === "emerald"
+    accent === 'emerald'
       ? {
-          active: "bg-emerald-50 text-emerald-800 border-emerald-400",
-          dot: "bg-emerald-500",
+          active: 'bg-emerald-50 text-emerald-800 border-emerald-400',
+          dot: 'bg-emerald-500',
         }
-      : accent === "rose"
+      : accent === 'rose'
         ? {
-            active: "bg-rose-50 text-rose-800 border-rose-400",
-            dot: "bg-rose-500",
+            active: 'bg-rose-50 text-rose-800 border-rose-400',
+            dot: 'bg-rose-500',
           }
         : {
-            active: "bg-amber-50 text-amber-800 border-amber-400",
-            dot: "bg-amber-500",
+            active: 'bg-amber-50 text-amber-800 border-amber-400',
+            dot: 'bg-amber-500',
           };
   return (
     <button
@@ -522,7 +484,7 @@ function BranchTab({
       className={`flex items-center justify-center gap-2 text-sm font-semibold py-3 px-3 transition border-b-2 ${
         active
           ? accentStyles.active
-          : "text-slate-600 border-transparent bg-white hover:bg-slate-50"
+          : 'text-slate-600 border-transparent bg-white hover:bg-slate-50'
       }`}
     >
       <span className={`w-1.5 h-1.5 rounded-full ${accentStyles.dot}`} />
@@ -537,14 +499,14 @@ function BranchView({
   accent,
 }: {
   branch: RoadmapBranch;
-  accent: "win" | "loss" | "inconclusive";
+  accent: 'win' | 'loss' | 'inconclusive';
 }) {
   const accentBorderClass =
-    accent === "win"
-      ? "border-emerald-300"
-      : accent === "loss"
-        ? "border-rose-300"
-        : "border-amber-300";
+    accent === 'win'
+      ? 'border-emerald-300'
+      : accent === 'loss'
+        ? 'border-rose-300'
+        : 'border-amber-300';
   return (
     <div className="space-y-5 text-sm">
       {branch.analysis?.summary && (
@@ -569,14 +531,10 @@ function BranchView({
                 className={`border-l-4 ${accentBorderClass} bg-white rounded-r-md pl-4 pr-3 py-2 shadow-sm`}
               >
                 {ins.title && (
-                  <div className="text-sm font-semibold text-slate-800 mb-0.5">
-                    {ins.title}
-                  </div>
+                  <div className="text-sm font-semibold text-slate-800 mb-0.5">{ins.title}</div>
                 )}
                 {ins.body && (
-                  <p className="text-[13px] text-slate-600 leading-relaxed">
-                    {ins.body}
-                  </p>
+                  <p className="text-[13px] text-slate-600 leading-relaxed">{ins.body}</p>
                 )}
               </li>
             ))}
@@ -604,9 +562,7 @@ function BranchView({
             </div>
           )}
           {branch.nextTest.hypothesis && (
-            <p className="text-sm text-slate-700 leading-relaxed">
-              {branch.nextTest.hypothesis}
-            </p>
+            <p className="text-sm text-slate-700 leading-relaxed">{branch.nextTest.hypothesis}</p>
           )}
           {branch.nextTest.rationale && (
             <p className="text-[13px] text-slate-500 leading-relaxed">
@@ -622,10 +578,9 @@ function BranchView({
 function slugify(s: string): string {
   return s
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
 }
-
 
 function Section({
   title,
@@ -647,9 +602,7 @@ function Empty({ msg }: { msg: string }) {
 }
 
 function camelToTitle(s: string): string {
-  return s
-    .replace(/([A-Z])/g, " $1")
-    .replace(/^./, (c) => c.toUpperCase());
+  return s.replace(/([A-Z])/g, ' $1').replace(/^./, (c) => c.toUpperCase());
 }
 
 /**
@@ -661,7 +614,7 @@ function camelToTitle(s: string): string {
 function LivePagesGrid({
   pages,
 }: {
-  pages: AuditDetail["liveCrawl"] extends infer L
+  pages: AuditDetail['liveCrawl'] extends infer L
     ? L extends { pages: infer P }
       ? P
       : never
@@ -691,7 +644,7 @@ function LivePagesGrid({
                 <span>{new Date(p.capturedAt).toLocaleTimeString()}</span>
                 {p.sectionCount > 0 && (
                   <span>
-                    {p.sectionCount} section{p.sectionCount === 1 ? "" : "s"}
+                    {p.sectionCount} section{p.sectionCount === 1 ? '' : 's'}
                   </span>
                 )}
               </div>
@@ -722,10 +675,9 @@ function LivePagesGrid({
  * full.jpg files on disk) to give colleagues a sense of progress.
  */
 function CrawlView({ audit }: { audit: AuditDetail }) {
-  const crawlTask = audit.tasks.find((t) => t.name === "crawl");
+  const crawlTask = audit.tasks.find((t) => t.name === 'crawl');
   const isCrawlRunning =
-    crawlTask?.effectiveStatus === "running" ||
-    crawlTask?.effectiveStatus === "stuck";
+    crawlTask?.effectiveStatus === 'running' || crawlTask?.effectiveStatus === 'stuck';
   const live = audit.liveCrawl;
   const manifest = audit.manifestSummary;
 
@@ -736,10 +688,10 @@ function CrawlView({ audit }: { audit: AuditDetail }) {
           <div className="font-medium text-amber-900">Crawl in progress</div>
           <div className="text-amber-800 mt-1">
             {live && live.pagesCaptured > 0
-              ? `${live.pagesCaptured} page${live.pagesCaptured === 1 ? "" : "s"} captured so far${
+              ? `${live.pagesCaptured} page${live.pagesCaptured === 1 ? '' : 's'} captured so far${
                   live.latestPageAt
                     ? ` · latest at ${new Date(live.latestPageAt).toLocaleTimeString()}`
-                    : ""
+                    : ''
                 }`
               : "Playwright is booting and visiting the start URL — pages will appear below as they're captured."}
           </div>
@@ -755,14 +707,16 @@ function CrawlView({ audit }: { audit: AuditDetail }) {
   }
 
   if (!manifest) {
-    return <Empty msg="No manifest written yet — crawl may have failed before completing. Check the crawl stage's error if any." />;
+    return (
+      <Empty msg="No manifest written yet — crawl may have failed before completing. Check the crawl stage's error if any." />
+    );
   }
 
   return (
     <div>
       <p className="text-sm text-slate-600 mb-3">
-        {manifest.pageCount} page{manifest.pageCount === 1 ? "" : "s"} captured.
-        Click any thumbnail to enlarge.
+        {manifest.pageCount} page{manifest.pageCount === 1 ? '' : 's'} captured. Click any thumbnail
+        to enlarge.
       </p>
       <ScreenshotGrid auditId={audit.runId} />
     </div>
@@ -818,17 +772,13 @@ interface PageObservation {
  * observation object per call (per-page path). We handle both.
  */
 function extractObservations(callOutput: unknown): PageObservation[] {
-  if (!callOutput || typeof callOutput !== "object") return [];
+  if (!callOutput || typeof callOutput !== 'object') return [];
   const obj = callOutput as Record<string, unknown>;
 
   // Anthropic-shaped: text content is a JSON-stringified observation.
-  if (Array.isArray(obj["content"])) {
-    for (const block of obj["content"] as unknown[]) {
-      if (
-        block &&
-        typeof block === "object" &&
-        (block as { type?: string }).type === "text"
-      ) {
+  if (Array.isArray(obj['content'])) {
+    for (const block of obj['content'] as unknown[]) {
+      if (block && typeof block === 'object' && (block as { type?: string }).type === 'text') {
         try {
           const parsed = JSON.parse((block as { text: string }).text) as unknown;
           return extractObservations(parsed);
@@ -840,15 +790,15 @@ function extractObservations(callOutput: unknown): PageObservation[] {
   }
 
   // Direct: pageObservations[] from batch shape.
-  if (Array.isArray(obj["pageObservations"])) {
-    return obj["pageObservations"] as PageObservation[];
+  if (Array.isArray(obj['pageObservations'])) {
+    return obj['pageObservations'] as PageObservation[];
   }
 
   // Single page object — has at least one of the marker fields.
   if (
-    typeof obj["pageUrl"] === "string" ||
-    typeof obj["pageTitle"] === "string" ||
-    Array.isArray(obj["issues"])
+    typeof obj['pageUrl'] === 'string' ||
+    typeof obj['pageTitle'] === 'string' ||
+    Array.isArray(obj['issues'])
   ) {
     return [obj as PageObservation];
   }
@@ -857,12 +807,10 @@ function extractObservations(callOutput: unknown): PageObservation[] {
 }
 
 function VisualAnalysisView({ audit }: { audit: AuditDetail }) {
-  const { calls, error } = useCallsForTask(audit.id, "visual-analysis");
+  const { calls, error } = useCallsForTask(audit.id, 'visual-analysis');
 
   if (error) {
-    return (
-      <Empty msg="Couldn't load visual-analysis calls — check the network tab." />
-    );
+    return <Empty msg="Couldn't load visual-analysis calls — check the network tab." />;
   }
   if (!calls) {
     return (
@@ -873,16 +821,14 @@ function VisualAnalysisView({ audit }: { audit: AuditDetail }) {
     );
   }
   if (calls.length === 0) {
-    return (
-      <Empty msg="No visual-analysis calls captured yet. The stage may still be running." />
-    );
+    return <Empty msg="No visual-analysis calls captured yet. The stage may still be running." />;
   }
 
   return (
     <div className="space-y-3">
       <p className="text-xs text-slate-500">
-        {calls.length} captured call{calls.length === 1 ? "" : "s"} · click any
-        card for the full call I/O on the right.
+        {calls.length} captured call{calls.length === 1 ? '' : 's'} · click any card for the full
+        call I/O on the right.
       </p>
       <div className="space-y-3">
         {calls.map((c) => (
@@ -917,9 +863,7 @@ function ObservationCard({ callId }: { callId: string }) {
         setMeta({
           durationMs: r.durationMs,
           tokens:
-            r.inputTokens != null
-              ? `${r.inputTokens} in / ${r.outputTokens ?? "?"} out`
-              : "—",
+            r.inputTokens != null ? `${r.inputTokens} in / ${r.outputTokens ?? '?'} out` : '—',
           error: r.error,
         });
       })
@@ -951,8 +895,8 @@ function ObservationCard({ callId }: { callId: string }) {
   if (obs.length === 0) {
     return (
       <div className="rounded-md border border-slate-200 bg-white p-3 text-xs text-slate-500">
-        Output didn't match the visual-analysis schema. Open the call on the
-        right to see the raw JSON.
+        Output didn't match the visual-analysis schema. Open the call on the right to see the raw
+        JSON.
       </div>
     );
   }
@@ -967,7 +911,7 @@ function ObservationCard({ callId }: { callId: string }) {
       )}
       {obs.map((o, i) => (
         <div
-          key={`${i}-${o.pageUrl ?? ""}`}
+          key={`${i}-${o.pageUrl ?? ''}`}
           className="border-t border-slate-100 first:border-t-0 first:pt-0 pt-3"
         >
           <div className="flex items-baseline gap-2">
@@ -980,41 +924,26 @@ function ObservationCard({ callId }: { callId: string }) {
               </span>
             )}
           </div>
-          {o.pageUrl && (
-            <div className="text-xs text-slate-500 truncate">{o.pageUrl}</div>
-          )}
-          {o.summary && (
-            <p className="text-sm text-slate-700 mt-2">{o.summary}</p>
-          )}
+          {o.pageUrl && <div className="text-xs text-slate-500 truncate">{o.pageUrl}</div>}
+          {o.summary && <p className="text-sm text-slate-700 mt-2">{o.summary}</p>}
           {o.issues && o.issues.length > 0 && (
             <Bullets label="Issues" items={o.issues} tone="red" />
           )}
           {o.opportunities && o.opportunities.length > 0 && (
-            <Bullets
-              label="Opportunities"
-              items={o.opportunities}
-              tone="emerald"
-            />
+            <Bullets label="Opportunities" items={o.opportunities} tone="emerald" />
           )}
-          {o.heuristicNotes &&
-            Object.entries(o.heuristicNotes).filter(([, v]) => v).length >
-              0 && (
-              <div className="mt-2 grid grid-cols-2 md:grid-cols-5 gap-1 text-xs">
-                {Object.entries(o.heuristicNotes)
-                  .filter(([, v]) => v)
-                  .map(([k, v]) => (
-                    <div
-                      key={k}
-                      className="rounded border border-slate-200 px-2 py-1"
-                    >
-                      <div className="text-[10px] uppercase tracking-wide text-slate-500">
-                        {k}
-                      </div>
-                      <div className="text-slate-700">{v}</div>
-                    </div>
-                  ))}
-              </div>
-            )}
+          {o.heuristicNotes && Object.entries(o.heuristicNotes).filter(([, v]) => v).length > 0 && (
+            <div className="mt-2 grid grid-cols-2 md:grid-cols-5 gap-1 text-xs">
+              {Object.entries(o.heuristicNotes)
+                .filter(([, v]) => v)
+                .map(([k, v]) => (
+                  <div key={k} className="rounded border border-slate-200 px-2 py-1">
+                    <div className="text-[10px] uppercase tracking-wide text-slate-500">{k}</div>
+                    <div className="text-slate-700">{v}</div>
+                  </div>
+                ))}
+            </div>
+          )}
           {o.keyElements && o.keyElements.length > 0 && (
             <Bullets label="Key elements" items={o.keyElements} tone="slate" />
           )}
@@ -1031,24 +960,20 @@ function Bullets({
 }: {
   label: string;
   items: string[];
-  tone: "red" | "emerald" | "slate";
+  tone: 'red' | 'emerald' | 'slate';
 }) {
   const dotColor = {
-    red: "bg-red-500",
-    emerald: "bg-emerald-500",
-    slate: "bg-slate-400",
+    red: 'bg-red-500',
+    emerald: 'bg-emerald-500',
+    slate: 'bg-slate-400',
   }[tone];
   return (
     <div className="mt-2">
-      <div className="text-xs uppercase tracking-wide text-slate-500 mb-1">
-        {label}
-      </div>
+      <div className="text-xs uppercase tracking-wide text-slate-500 mb-1">{label}</div>
       <ul className="space-y-0.5 text-sm text-slate-700">
         {items.map((it, i) => (
           <li key={i} className="flex items-start gap-2">
-            <span
-              className={`mt-1.5 w-1.5 h-1.5 rounded-full ${dotColor} flex-shrink-0`}
-            />
+            <span className={`mt-1.5 w-1.5 h-1.5 rounded-full ${dotColor} flex-shrink-0`} />
             <span>{it}</span>
           </li>
         ))}
@@ -1060,7 +985,7 @@ function Bullets({
 function ClassificationView({ audit }: { audit: AuditDetail }) {
   // Classification output isn't on the audit row — it's per-page metadata.
   // Surface what's known from the manifest (page count) and the call list.
-  const { calls, error } = useCallsForTask(audit.id, "classification");
+  const { calls, error } = useCallsForTask(audit.id, 'classification');
   if (error) return <Empty msg="Couldn't load classification calls." />;
   if (!calls) {
     return (
@@ -1078,9 +1003,8 @@ function ClassificationView({ audit }: { audit: AuditDetail }) {
   return (
     <div className="space-y-2">
       <p className="text-sm text-slate-600">
-        {calls.length} classification call{calls.length === 1 ? "" : "s"}.
-        Click any call on the right to see the assigned page type and
-        reasoning.
+        {calls.length} classification call{calls.length === 1 ? '' : 's'}. Click any call on the
+        right to see the assigned page type and reasoning.
       </p>
       <ul className="space-y-1 text-sm">
         {calls.map((c) => (
@@ -1093,13 +1017,13 @@ function ClassificationView({ audit }: { audit: AuditDetail }) {
             </span>
             <span className="text-slate-700 truncate">
               {c.op}
-              {c.taskName ? ` · ${c.taskName}` : ""}
+              {c.taskName ? ` · ${c.taskName}` : ''}
             </span>
             <span
               className={
-                c.outcome === "ok"
-                  ? "ml-auto text-xs text-emerald-700"
-                  : "ml-auto text-xs text-red-700"
+                c.outcome === 'ok'
+                  ? 'ml-auto text-xs text-emerald-700'
+                  : 'ml-auto text-xs text-red-700'
               }
             >
               {c.outcome}

@@ -1,10 +1,10 @@
-import type { z } from "zod";
-import type { WorkflowStep, AgentContext } from "../core/types.js";
-import type { ClaudeClient } from "./claude-client.js";
-import type { ToolRegistry } from "../tools/tool-registry.js";
-import { renderPrompt } from "./prompt-template.js";
-import { extractJson } from "./claude-client.js";
-import { AiError } from "../core/errors.js";
+import type { z } from 'zod';
+import { AiError } from '../core/errors.js';
+import type { AgentContext, WorkflowStep } from '../core/types.js';
+import type { ToolRegistry } from '../tools/tool-registry.js';
+import type { ClaudeClient } from './claude-client.js';
+import { extractJson } from './claude-client.js';
+import { renderPrompt } from './prompt-template.js';
 
 export interface AgentLoopStepDefinition<TInput, TOutput> {
   readonly id: string;
@@ -23,10 +23,7 @@ export interface AgentLoopStepDefinition<TInput, TOutput> {
   readonly promptTemplate: string;
 
   /** Transform step input into template variables. */
-  readonly buildVariables?: (
-    input: TInput,
-    context: AgentContext,
-  ) => Record<string, string>;
+  readonly buildVariables?: (input: TInput, context: AgentContext) => Record<string, string>;
 
   /**
    * Factory that creates a scoped ToolRegistry for this execution.
@@ -55,10 +52,7 @@ export interface AgentLoopStepDefinition<TInput, TOutput> {
    * The function receives the step input and context so it can
    * access any shared runtime state via closures.
    */
-  readonly buildOutput?: (
-    input: TInput,
-    context: AgentContext,
-  ) => TOutput | Promise<TOutput>;
+  readonly buildOutput?: (input: TInput, context: AgentContext) => TOutput | Promise<TOutput>;
 
   /** Additional completion options (maxTokens, temperature, maxRounds). */
   readonly completionOptions?: {
@@ -125,9 +119,7 @@ export function createAgentLoopStep<TInput, TOutput>(
         const parsed = JSON.parse(jsonStr) as unknown;
         const result = def.outputSchema.safeParse(parsed);
         if (!result.success) {
-          throw new AiError(
-            `Agent loop output doesn't match schema: ${result.error.message}`,
-          );
+          throw new AiError(`Agent loop output doesn't match schema: ${result.error.message}`);
         }
 
         return result.data;

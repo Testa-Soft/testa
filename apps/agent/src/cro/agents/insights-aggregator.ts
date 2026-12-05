@@ -7,37 +7,32 @@
  * generation can skip this expensive call.
  */
 
-import type Anthropic from "@anthropic-ai/sdk";
-import type { z } from "zod";
-import type { VisualAnalystObservation } from "./visual-analyst.js";
-import { generateWithClaude } from "../shared/claude-cro.js";
-import { buildInsightsPrompt, type RoadmapPromptInputs } from "../shared/prompts.js";
-import {
-  insightsPartialSchema,
-  INSIGHTS_SCHEMA_HINT,
-} from "../roadmap/service.js";
-import { MODELS } from "../../config.js";
-import { getPrompt } from "../console/prompt-registry.js";
+import type Anthropic from '@anthropic-ai/sdk';
+import type { z } from 'zod';
+import { MODELS } from '../../config.js';
+import { getPrompt } from '../console/prompt-registry.js';
+import { INSIGHTS_SCHEMA_HINT, insightsPartialSchema } from '../roadmap/service.js';
+import { generateWithClaude } from '../shared/claude-cro.js';
+import { type RoadmapPromptInputs, buildInsightsPrompt } from '../shared/prompts.js';
+import type { VisualAnalystObservation } from './visual-analyst.js';
 
 const DEFAULT_MODEL = MODELS.claudeSonnet;
 /** Stable name for the prompt registry / override editor. */
-const INSIGHTS_PROMPT_NAME = "insights.system";
+const INSIGHTS_PROMPT_NAME = 'insights.system';
 
 export type InsightsResult = z.infer<typeof insightsPartialSchema>;
 
 /** Format observations as text for the insights prompt. */
-function formatObservationsText(
-  observations: readonly VisualAnalystObservation[],
-): string {
+function formatObservationsText(observations: readonly VisualAnalystObservation[]): string {
   return observations
     .map(
       (obs) =>
         `PAGE: "${obs.pageTitle}" (${obs.pageUrl})
-  Issues: ${obs.issues.join("; ")}
-  Opportunities: ${obs.opportunities.join("; ")}
+  Issues: ${obs.issues.join('; ')}
+  Opportunities: ${obs.opportunities.join('; ')}
   Heuristics: usability=${obs.heuristicNotes.usability}, clarity=${obs.heuristicNotes.clarity}, friction=${obs.heuristicNotes.friction}, trust=${obs.heuristicNotes.trust}, style=${obs.heuristicNotes.style}`,
     )
-    .join("\n\n");
+    .join('\n\n');
 }
 
 export class InsightsAggregator {
@@ -70,8 +65,8 @@ export class InsightsAggregator {
     const promptInputs: RoadmapPromptInputs = {
       selectedTests: [],
       objective: businessContext,
-      trafficVolume: "Unknown",
-      monthlyTransactions: "Unknown",
+      trafficVolume: 'Unknown',
+      monthlyTransactions: 'Unknown',
       baselineCR: 0,
       observationsText,
     };

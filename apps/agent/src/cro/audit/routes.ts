@@ -13,17 +13,17 @@
  * real state (`pending` → `running` → `complete`/`failed`).
  */
 
-import { promises as fs } from "node:fs";
-import path from "node:path";
-import { Hono } from "hono";
-import { analysisRepo, jobRepo, taskRepo, type Db } from "../shared/db.js";
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { Hono } from 'hono';
+import { VARIATION_ROOT } from '../../workflows/variation-generator/storage/variation-store.js';
+import { type Db, analysisRepo, jobRepo, taskRepo } from '../shared/db.js';
 import {
-  AuditRequestSchema,
-  RoadmapRequestSchema,
   type AuditRequest,
+  AuditRequestSchema,
   type RoadmapRequest,
-} from "../shared/types.js";
-import { VARIATION_ROOT } from "../../workflows/variation-generator/storage/variation-store.js";
+  RoadmapRequestSchema,
+} from '../shared/types.js';
 
 export function createAuditRoutes(db: Db, appUrl: string): Hono {
   const app = new Hono();
@@ -35,23 +35,20 @@ export function createAuditRoutes(db: Db, appUrl: string): Hono {
    * queue worker picks it up under the analysis-queue cap and the recovery
    * sweep can re-invoke the orchestrator with the same inputs after a crash.
    */
-  app.post("/api/audit", async (c) => {
+  app.post('/api/audit', async (c) => {
     const body = await c.req.json();
     const parsed = AuditRequestSchema.safeParse(body);
     if (!parsed.success) {
-      return c.json(
-        { error: "invalid request", issues: parsed.error.issues },
-        400,
-      );
+      return c.json({ error: 'invalid request', issues: parsed.error.issues }, 400);
     }
     const request: AuditRequest = parsed.data;
 
     const auditId = generateId();
 
     // Enqueue only — the worker flips this to `running` and dispatches it.
-    await jobRepo.create(db, auditId, "audit", request);
+    await jobRepo.create(db, auditId, 'audit', request);
 
-    return c.json({ auditId, status: "started" }, 202);
+    return c.json({ auditId, status: 'started' }, 202);
   });
 
   /**
@@ -61,8 +58,8 @@ export function createAuditRoutes(db: Db, appUrl: string): Hono {
    * recovery sweep can re-run the roadmap pipeline if the process dies
    * mid-generation.
    */
-  app.post("/api/audit/:id/roadmap", async (c) => {
-    const id = c.req.param("id");
+  app.post('/api/audit/:id/roadmap', async (c) => {
+    const id = c.req.param('id');
     const body = await c.req.json();
 
     // Resolve the analysisId from the audit job's metadata before validating.
@@ -81,30 +78,27 @@ export function createAuditRoutes(db: Db, appUrl: string): Hono {
       analysisId,
     });
     if (!parsed.success) {
-      return c.json(
-        { error: "invalid request", issues: parsed.error.issues },
-        400,
-      );
+      return c.json({ error: 'invalid request', issues: parsed.error.issues }, 400);
     }
     const request: RoadmapRequest = parsed.data;
 
     if (request.likedSlugs.length === 0) {
-      return c.json({ error: "likedSlugs array is required" }, 400);
+      return c.json({ error: 'likedSlugs array is required' }, 400);
     }
 
     // Verify the analysis exists
     const raw = await analysisRepo.getById(db, request.analysisId);
     if (!raw) {
-      return c.json({ error: "Audit/analysis not found" }, 404);
+      return c.json({ error: 'Audit/analysis not found' }, 404);
     }
 
     const roadmapId = generateId();
 
     // Enqueue only — the worker relays this pending roadmap into execution
     // under the analysis-queue cap.
-    await jobRepo.create(db, roadmapId, "roadmap", request, id);
+    await jobRepo.create(db, roadmapId, 'roadmap', request, id);
 
-    return c.json({ auditId: id, roadmapId, status: "started" }, 202);
+    return c.json({ auditId: id, roadmapId, status: 'started' }, 202);
   });
 
   /**
@@ -114,23 +108,20 @@ export function createAuditRoutes(db: Db, appUrl: string): Hono {
    * crawl's runId so the orchestrator loads screenshots from disk instead
    * of launching a browser. Returns the new auditId immediately (202).
    */
-  app.post("/api/audit/:id/regenerate", async (c) => {
-    const id = c.req.param("id");
+  app.post('/api/audit/:id/regenerate', async (c) => {
+    const id = c.req.param('id');
 
     const job = await jobRepo.getById(db, id);
-    if (!job) return c.json({ error: "Audit not found" }, 404);
+    if (!job) return c.json({ error: 'Audit not found' }, 404);
 
     const meta = job.metadata ? JSON.parse(job.metadata) : {};
     const originalRunId: string | undefined = meta.runId;
     if (!originalRunId) {
-      return c.json(
-        { error: "Original crawl runId not found — cannot re-analyse" },
-        400,
-      );
+      return c.json({ error: 'Original crawl runId not found — cannot re-analyse' }, 400);
     }
 
     const newRequest: AuditRequest = {
-      startUrl: meta.startUrl ?? "",
+      startUrl: meta.startUrl ?? '',
       runId: originalRunId,
       skipCrawl: true,
       name: meta.name,
@@ -157,9 +148,9 @@ export function createAuditRoutes(db: Db, appUrl: string): Hono {
     const newAuditId = generateId();
 
     // Enqueue only — re-analysis (skipCrawl) runs through the same worker.
-    await jobRepo.create(db, newAuditId, "audit", newRequest);
+    await jobRepo.create(db, newAuditId, 'audit', newRequest);
 
-    return c.json({ auditId: newAuditId, status: "started" }, 202);
+    return c.json({ auditId: newAuditId, status: 'started' }, 202);
   });
 
   /**
@@ -171,28 +162,25 @@ export function createAuditRoutes(db: Db, appUrl: string): Hono {
    * audit this re-crawls; to re-analyse existing screenshots without crawling,
    * use POST /api/audit/:id/regenerate instead.
    */
-  app.post("/api/jobs/:id/retry", async (c) => {
-    const id = c.req.param("id");
+  app.post('/api/jobs/:id/retry', async (c) => {
+    const id = c.req.param('id');
     const job = await jobRepo.getById(db, id);
-    if (!job) return c.json({ error: "Job not found" }, 404);
+    if (!job) return c.json({ error: 'Job not found' }, 404);
 
-    if (job.status === "pending" || job.status === "running") {
+    if (job.status === 'pending' || job.status === 'running') {
       return c.json(
         { error: `Job is already ${job.status}; nothing to retry`, status: job.status },
         409,
       );
     }
     if (!job.metadata) {
-      return c.json(
-        { error: "Job has no persisted request payload — cannot retry" },
-        400,
-      );
+      return c.json({ error: 'Job has no persisted request payload — cannot retry' }, 400);
     }
 
     const updated = await jobRepo.requeueForRetry(db, id);
-    if (!updated) return c.json({ error: "Job not found" }, 404);
+    if (!updated) return c.json({ error: 'Job not found' }, 404);
 
-    return c.json({ id, type: job.type, status: "queued" }, 202);
+    return c.json({ id, type: job.type, status: 'queued' }, 202);
   });
 
   /**
@@ -200,23 +188,23 @@ export function createAuditRoutes(db: Db, appUrl: string): Hono {
    *
    * Returns current status: pending, running, complete, or failed.
    */
-  app.get("/api/audit/:id", async (c) => {
-    const id = c.req.param("id");
+  app.get('/api/audit/:id', async (c) => {
+    const id = c.req.param('id');
 
     // Check job table first
     const job = await jobRepo.getById(db, id);
     if (job) {
-      if (job.status === "complete" && job.result) {
+      if (job.status === 'complete' && job.result) {
         return c.json({
           auditId: id,
-          status: "complete",
+          status: 'complete',
           result: JSON.parse(job.result),
         });
       }
-      if (job.status === "failed") {
+      if (job.status === 'failed') {
         return c.json({
           auditId: id,
-          status: "failed",
+          status: 'failed',
           error: job.error,
         });
       }
@@ -234,10 +222,10 @@ export function createAuditRoutes(db: Db, appUrl: string): Hono {
       const stored = JSON.parse(raw);
       return c.json({
         auditId: id,
-        status: "complete",
+        status: 'complete',
         result: {
           analysisId: id,
-          overallAssessment: stored.result?.overallAssessment ?? "",
+          overallAssessment: stored.result?.overallAssessment ?? '',
           testIdeas: stored.result?.testIdeas ?? [],
           shareUrl: `${appUrl}/?analysis=${id}`,
           ...(stored.insights ? { insights: stored.insights } : {}),
@@ -246,7 +234,7 @@ export function createAuditRoutes(db: Db, appUrl: string): Hono {
       });
     }
 
-    return c.json({ error: "Audit not found" }, 404);
+    return c.json({ error: 'Audit not found' }, 404);
   });
 
   /**
@@ -254,17 +242,18 @@ export function createAuditRoutes(db: Db, appUrl: string): Hono {
    *
    * Returns job status, step, result/error, and child jobs.
    */
-  app.get("/api/jobs/:id", async (c) => {
-    const id = c.req.param("id");
+  app.get('/api/jobs/:id', async (c) => {
+    const id = c.req.param('id');
     const job = await jobRepo.getById(db, id);
 
     if (!job) {
-      return c.json({ error: "Job not found" }, 404);
+      return c.json({ error: 'Job not found' }, 404);
     }
 
     const children = await jobRepo.getByParentId(db, id);
     const taskCounts = await taskRepo.countByStatus(db, id);
-    const totalTasks = taskCounts.pending + taskCounts.running + taskCounts.complete + taskCounts.failed;
+    const totalTasks =
+      taskCounts.pending + taskCounts.running + taskCounts.complete + taskCounts.failed;
 
     return c.json({
       id: job.id,
@@ -300,13 +289,13 @@ export function createAuditRoutes(db: Db, appUrl: string): Hono {
    *
    * Returns tasks sorted by creation time with computed durationMs.
    */
-  app.get("/api/jobs/:id/tasks", async (c) => {
-    const id = c.req.param("id");
+  app.get('/api/jobs/:id/tasks', async (c) => {
+    const id = c.req.param('id');
 
     // Verify job exists
     const job = await jobRepo.getById(db, id);
     if (!job) {
-      return c.json({ error: "Job not found" }, 404);
+      return c.json({ error: 'Job not found' }, 404);
     }
 
     const tasks = await taskRepo.getByJobId(db, id);
@@ -343,11 +332,11 @@ export function createAuditRoutes(db: Db, appUrl: string): Hono {
    * which task is taking the time and whether the variation files have
    * landed.
    */
-  app.get("/api/audit/:id/debug", async (c) => {
-    const id = c.req.param("id");
+  app.get('/api/audit/:id/debug', async (c) => {
+    const id = c.req.param('id');
     const job = await jobRepo.getById(db, id);
     if (!job) {
-      return c.json({ error: "Audit not found" }, 404);
+      return c.json({ error: 'Audit not found' }, 404);
     }
 
     const now = Date.now();
@@ -372,15 +361,19 @@ export function createAuditRoutes(db: Db, appUrl: string): Hono {
           hasCompetitive: !!stored.competitive,
           hasObservations: Array.isArray(stored.observations) && stored.observations.length > 0,
           hasSectionIndex: Array.isArray(stored.sectionIndex) && stored.sectionIndex.length > 0,
-          hasCrawlAreaStats: Array.isArray(stored.crawlAreaStats) && stored.crawlAreaStats.length > 0,
+          hasCrawlAreaStats:
+            Array.isArray(stored.crawlAreaStats) && stored.crawlAreaStats.length > 0,
         };
       }
     }
 
     // Variation files on disk (one entry per roadmap child)
-    const variationsByRoadmap: Record<string, { runId: string | null; files: string[]; bytes: number }> = {};
+    const variationsByRoadmap: Record<
+      string,
+      { runId: string | null; files: string[]; bytes: number }
+    > = {};
     for (const child of children) {
-      if (child.type !== "roadmap") continue;
+      if (child.type !== 'roadmap') continue;
       const childMeta = child.metadata ? JSON.parse(child.metadata) : {};
       const result = child.result ? JSON.parse(child.result) : null;
       const variationRunId: string | null =
@@ -462,26 +455,26 @@ export function createAuditRoutes(db: Db, appUrl: string): Hono {
   /**
    * GET /api/audit/:id/roadmap/:roadmapId — Poll roadmap job status.
    */
-  app.get("/api/audit/:id/roadmap/:roadmapId", async (c) => {
-    const roadmapId = c.req.param("roadmapId");
+  app.get('/api/audit/:id/roadmap/:roadmapId', async (c) => {
+    const roadmapId = c.req.param('roadmapId');
     const job = await jobRepo.getById(db, roadmapId);
 
     if (!job) {
-      return c.json({ error: "Roadmap job not found" }, 404);
+      return c.json({ error: 'Roadmap job not found' }, 404);
     }
 
-    if (job.status === "complete" && job.result) {
+    if (job.status === 'complete' && job.result) {
       return c.json({
         roadmapId,
-        status: "complete",
+        status: 'complete',
         result: JSON.parse(job.result),
       });
     }
 
-    if (job.status === "failed") {
+    if (job.status === 'failed') {
       return c.json({
         roadmapId,
-        status: "failed",
+        status: 'failed',
         error: job.error,
       });
     }
@@ -497,10 +490,7 @@ export function createAuditRoutes(db: Db, appUrl: string): Hono {
 }
 
 function generateId(): string {
-  return (
-    Math.random().toString(36).substring(2, 15) +
-    Math.random().toString(36).substring(2, 15)
-  );
+  return Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
 }
 
 /**

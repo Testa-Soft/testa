@@ -1,4 +1,4 @@
-import type { Page } from "playwright";
+import type { Page } from 'playwright';
 
 /**
  * Relocate viewport-fixed chrome (sticky add-to-cart bars, cookie bars,
@@ -44,10 +44,10 @@ import type { Page } from "playwright";
  */
 
 /** Marks measured candidates so the apply/restore passes can find them again. */
-const INDEX_ATTR = "data-testa-fixed-idx";
+const INDEX_ATTR = 'data-testa-fixed-idx';
 
 /** Stashes the original inline `translate` so the shift is reversible. */
-const SHIFT_ATTR = "data-testa-fixed-shift";
+const SHIFT_ATTR = 'data-testa-fixed-shift';
 
 /** Elements taller than this fraction of the viewport are full-screen overlays. */
 const OVERLAY_HEIGHT_RATIO = 0.6;
@@ -101,9 +101,7 @@ export interface FixedOverlayShift {
  * (the ancestor's `translate` already carries them; shifting both would
  * move them twice as far).
  */
-export function planFixedOverlayShift(
-  measurement: FixedOverlayMeasurement,
-): FixedOverlayShiftPlan {
+export function planFixedOverlayShift(measurement: FixedOverlayMeasurement): FixedOverlayShiftPlan {
   const { viewportHeight, docHeight, candidates } = measurement;
   const shiftPx = docHeight - viewportHeight;
 
@@ -145,9 +143,7 @@ function hasSelectedAncestor(
  * Scroll to the top and measure every visible `position: fixed` element,
  * tagging each with `data-testa-fixed-idx` so the apply pass can find it.
  */
-async function measureFixedOverlays(
-  page: Page,
-): Promise<FixedOverlayMeasurement | null> {
+async function measureFixedOverlays(page: Page): Promise<FixedOverlayMeasurement | null> {
   return page
     .evaluate((indexAttr) => {
       const previousScrollY = window.scrollY;
@@ -156,7 +152,7 @@ async function measureFixedOverlays(
       // animating when the screenshot fires and leave the header mid-page.
       const rootStyle = document.documentElement.style;
       const previousBehavior = rootStyle.scrollBehavior;
-      rootStyle.scrollBehavior = "auto";
+      rootStyle.scrollBehavior = 'auto';
       window.scrollTo(0, 0);
       rootStyle.scrollBehavior = previousBehavior;
 
@@ -168,11 +164,11 @@ async function measureFixedOverlays(
       }> = [];
 
       let index = 0;
-      for (const el of document.querySelectorAll<HTMLElement>("body *")) {
+      for (const el of document.querySelectorAll<HTMLElement>('body *')) {
         const style = window.getComputedStyle(el);
-        if (style.position !== "fixed") continue;
-        if (style.display === "none" || style.visibility === "hidden") continue;
-        if (parseFloat(style.opacity || "1") === 0) continue;
+        if (style.position !== 'fixed') continue;
+        if (style.display === 'none' || style.visibility === 'hidden') continue;
+        if (parseFloat(style.opacity || '1') === 0) continue;
 
         const rect = el.getBoundingClientRect();
         if (rect.width < 1 || rect.height < 1) continue;
@@ -180,9 +176,7 @@ async function measureFixedOverlays(
         const ancestor = el.parentElement?.closest(`[${indexAttr}]`) ?? null;
         const ancestorRaw = ancestor?.getAttribute(indexAttr);
         const ancestorIndex =
-          ancestorRaw === null || ancestorRaw === undefined
-            ? null
-            : Number(ancestorRaw);
+          ancestorRaw === null || ancestorRaw === undefined ? null : Number(ancestorRaw);
 
         el.setAttribute(indexAttr, String(index));
         candidates.push({
@@ -209,21 +203,16 @@ async function measureFixedOverlays(
 }
 
 /** Apply the planned shift and drop the index markers we no longer need. */
-async function applyFixedOverlayShift(
-  page: Page,
-  plan: FixedOverlayShiftPlan,
-): Promise<void> {
+async function applyFixedOverlayShift(page: Page, plan: FixedOverlayShiftPlan): Promise<void> {
   await page
     .evaluate(
       ({ indexAttr, shiftAttr, indices, shiftPx }) => {
         const wanted = new Set(indices);
-        for (const el of document.querySelectorAll<HTMLElement>(
-          `[${indexAttr}]`,
-        )) {
+        for (const el of document.querySelectorAll<HTMLElement>(`[${indexAttr}]`)) {
           const index = Number(el.getAttribute(indexAttr));
           el.removeAttribute(indexAttr);
           if (!wanted.has(index)) continue;
-          el.setAttribute(shiftAttr, el.style.translate || "");
+          el.setAttribute(shiftAttr, el.style.translate || '');
           el.style.translate = `0 ${shiftPx}px`;
         }
       },
@@ -243,9 +232,7 @@ async function applyFixedOverlayShift(
  * {@link restoreFixedOverlays} immediately after — or just use
  * `captureFullPage()` in `page-capture.ts`, which pairs them for you.
  */
-export async function shiftFixedOverlaysForFullPage(
-  page: Page,
-): Promise<FixedOverlayShift> {
+export async function shiftFixedOverlaysForFullPage(page: Page): Promise<FixedOverlayShift> {
   const measurement = await measureFixedOverlays(page);
   if (!measurement) {
     return { shifted: 0, previousScrollY: 0, docHeight: 0 };
@@ -271,19 +258,14 @@ export async function shiftFixedOverlaysForFullPage(
  * element's original inline `translate` and put the scroll position back
  * where the crawler left it.
  */
-export async function restoreFixedOverlays(
-  page: Page,
-  shift: FixedOverlayShift,
-): Promise<void> {
+export async function restoreFixedOverlays(page: Page, shift: FixedOverlayShift): Promise<void> {
   await page
     .evaluate(
       ({ shiftAttr, indexAttr, scrollY }) => {
-        for (const el of document.querySelectorAll<HTMLElement>(
-          `[${shiftAttr}]`,
-        )) {
+        for (const el of document.querySelectorAll<HTMLElement>(`[${shiftAttr}]`)) {
           // An empty stash means there was no inline translate — assigning
           // "" removes the inline declaration and lets the stylesheet win.
-          el.style.translate = el.getAttribute(shiftAttr) || "";
+          el.style.translate = el.getAttribute(shiftAttr) || '';
           el.removeAttribute(shiftAttr);
         }
         // Belt and braces: a failed apply pass could leave markers behind.
@@ -293,7 +275,7 @@ export async function restoreFixedOverlays(
         if (window.scrollY !== scrollY) {
           const rootStyle = document.documentElement.style;
           const previousBehavior = rootStyle.scrollBehavior;
-          rootStyle.scrollBehavior = "auto";
+          rootStyle.scrollBehavior = 'auto';
           window.scrollTo(0, scrollY);
           rootStyle.scrollBehavior = previousBehavior;
         }

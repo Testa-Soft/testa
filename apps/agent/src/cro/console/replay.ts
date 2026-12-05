@@ -16,11 +16,11 @@
  * alongside the source call in the same audit timeline.
  */
 
-import type Anthropic from "@anthropic-ai/sdk";
-import { withLlmCall } from "../../observability/llm-instrument.js";
-import { runWithLlmContext } from "../../observability/llm-context.js";
-import { llmCallLogRepo, type Db } from "../shared/db.js";
-import { getPrompt } from "./prompt-registry.js";
+import type Anthropic from '@anthropic-ai/sdk';
+import { runWithLlmContext } from '../../observability/llm-context.js';
+import { withLlmCall } from '../../observability/llm-instrument.js';
+import { type Db, llmCallLogRepo } from '../shared/db.js';
+import { getPrompt } from './prompt-registry.js';
 
 export interface ReplayOptions {
   /** Explicit system prompt override. When omitted, the registry's current
@@ -67,8 +67,8 @@ function parseInput(raw: string | null): CapturedInput {
 function buildUserText(input: CapturedInput): string {
   const schemaInstruction = input.schemaHint
     ? `\n\nYou MUST respond with a single JSON object using EXACTLY this structure (no wrapper keys, no renaming):\n${input.schemaHint}`
-    : "";
-  return `${input.prompt ?? ""}${schemaInstruction}\n\nRespond ONLY with valid JSON matching the required schema. No markdown, no code blocks, no explanation.`;
+    : '';
+  return `${input.prompt ?? ''}${schemaInstruction}\n\nRespond ONLY with valid JSON matching the required schema. No markdown, no code blocks, no explanation.`;
 }
 
 export async function replayCall(
@@ -81,10 +81,8 @@ export async function replayCall(
   if (!original) {
     throw new Error(`call not found: ${callId}`);
   }
-  if (original.provider !== "claude") {
-    throw new Error(
-      `replay is only supported for Claude calls (this one is ${original.provider})`,
-    );
+  if (original.provider !== 'claude') {
+    throw new Error(`replay is only supported for Claude calls (this one is ${original.provider})`);
   }
   const input = parseInput(original.input);
   if (!input.prompt) {
@@ -100,12 +98,10 @@ export async function replayCall(
 
   const systemUsed =
     options.systemOverride ??
-    (original.prompt_name
-      ? getPrompt(original.prompt_name)
-      : input.system ?? "");
+    (original.prompt_name ? getPrompt(original.prompt_name) : (input.system ?? ''));
   if (!systemUsed) {
     throw new Error(
-      "no system prompt available — call has no prompt_name and no captured input.system",
+      'no system prompt available — call has no prompt_name and no captured input.system',
     );
   }
   const model = options.modelOverride ?? original.model;
@@ -124,7 +120,7 @@ export async function replayCall(
     () =>
       withLlmCall(
         {
-          provider: "claude",
+          provider: 'claude',
           model,
           op: `replay.${original.op}`,
           ...(original.prompt_name ? { promptName: original.prompt_name } : {}),
@@ -141,21 +137,21 @@ export async function replayCall(
             model,
             max_tokens: input.maxTokens ?? 4096,
             system: systemUsed,
-            messages: [{ role: "user", content: userText }],
+            messages: [{ role: 'user', content: userText }],
           }),
       ),
   );
 
   const durationMs = Date.now() - startedAt;
   const textBlocks = result.content.filter(
-    (b): b is Anthropic.Messages.TextBlock => b.type === "text",
+    (b): b is Anthropic.Messages.TextBlock => b.type === 'text',
   );
-  const outputText = textBlocks.map((b) => b.text).join("\n");
+  const outputText = textBlocks.map((b) => b.text).join('\n');
 
   // The recorder has already persisted this call. Look it up by op tag so
   // the response can include its callId — colleagues can deep-link to the
   // replay's full I/O via /api/console/calls/:replayCallId.
-  let replayCallId = "";
+  let replayCallId = '';
   if (original.audit_id) {
     const recent = await llmCallLogRepo.listByAuditId(db, original.audit_id);
     const found = recent

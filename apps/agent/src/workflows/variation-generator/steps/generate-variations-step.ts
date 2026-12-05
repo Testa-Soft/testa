@@ -1,20 +1,17 @@
-import { promises as fs } from "node:fs";
-import path from "node:path";
-import { z } from "zod";
-import type { WorkflowStep } from "../../../core/types.js";
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import type { z } from 'zod';
+import type { WorkflowStep } from '../../../core/types.js';
+import { createGeminiClient, isGeminiConfigured } from '../../../cro/shared/gemini.js';
+import { SCREENSHOT_ROOT } from '../../funnel-crawl/storage/screenshot-store.js';
+import { DEFAULT_VARIATION_MODEL, generateBatch } from '../gemini.js';
 import {
-  VariationGeneratorInputSchema,
+  type GenerateStepOutput,
   GenerateStepOutputSchema,
   type VariationGeneratorInput,
-  type GenerateStepOutput,
-} from "../schemas.js";
-import { generateBatch, DEFAULT_VARIATION_MODEL } from "../gemini.js";
-import { resolveVariationRunId } from "../storage/variation-store.js";
-import { SCREENSHOT_ROOT } from "../../funnel-crawl/storage/screenshot-store.js";
-import {
-  createGeminiClient,
-  isGeminiConfigured,
-} from "../../../cro/shared/gemini.js";
+  VariationGeneratorInputSchema,
+} from '../schemas.js';
+import { resolveVariationRunId } from '../storage/variation-store.js';
 
 /**
  * Step 1: Resolve the source image and call Gemini for each hypothesis.
@@ -22,14 +19,11 @@ import {
  * Accepts either raw base64 (`image`) or a reference to an existing
  * funnel-crawl screenshot on disk (`screenshotRef`).
  */
-export const generateVariationsStep: WorkflowStep<
-  VariationGeneratorInput,
-  GenerateStepOutput
-> = {
-  id: "generate-variations",
-  name: "Generate Variations",
+export const generateVariationsStep: WorkflowStep<VariationGeneratorInput, GenerateStepOutput> = {
+  id: 'generate-variations',
+  name: 'Generate Variations',
   description:
-    "Resolves the source image and calls Gemini to generate an A/B variation for each hypothesis",
+    'Resolves the source image and calls Gemini to generate an A/B variation for each hypothesis',
   dependencies: [],
   inputSchema: VariationGeneratorInputSchema as z.ZodType<VariationGeneratorInput>,
   outputSchema: GenerateStepOutputSchema,
@@ -41,15 +35,13 @@ export const generateVariationsStep: WorkflowStep<
 
     if (input.image) {
       // Strip data-URI prefix if present
-      if (input.image.includes(",")) {
-        const parts = input.image.split(",");
+      if (input.image.includes(',')) {
+        const parts = input.image.split(',');
         base64 = parts[1] ?? input.image;
-        mimeType = input.image.includes("image/png")
-          ? "image/png"
-          : "image/jpeg";
+        mimeType = input.image.includes('image/png') ? 'image/png' : 'image/jpeg';
       } else {
         base64 = input.image;
-        mimeType = "image/jpeg";
+        mimeType = 'image/jpeg';
       }
     } else if (input.screenshotRef) {
       const ref = input.screenshotRef;
@@ -57,24 +49,18 @@ export const generateVariationsStep: WorkflowStep<
         ? path.join(
             SCREENSHOT_ROOT,
             ref.runId,
-            "pages",
+            'pages',
             ref.pageSlug,
-            "sections",
+            'sections',
             `${ref.sectionSlug}.jpg`,
           )
-        : path.join(
-            SCREENSHOT_ROOT,
-            ref.runId,
-            "pages",
-            ref.pageSlug,
-            "full.jpg",
-          );
+        : path.join(SCREENSHOT_ROOT, ref.runId, 'pages', ref.pageSlug, 'full.jpg');
 
       const buffer = await fs.readFile(filename);
-      base64 = buffer.toString("base64");
-      mimeType = "image/jpeg";
+      base64 = buffer.toString('base64');
+      mimeType = 'image/jpeg';
     } else {
-      throw new Error("Either `image` or `screenshotRef` must be provided");
+      throw new Error('Either `image` or `screenshotRef` must be provided');
     }
 
     // ── Resolve runId ──
@@ -91,22 +77,16 @@ export const generateVariationsStep: WorkflowStep<
     // back-compat for callers passing keys at request time.
     if (!input.apiKey && !isGeminiConfigured()) {
       throw new Error(
-        "Gemini is not configured. Set GEMINI_VERTEX_API_KEY (preferred) or GEMINI_API_KEY_NEW, or pass `apiKey` in the request.",
+        'Gemini is not configured. Set GEMINI_VERTEX_API_KEY (preferred) or GEMINI_API_KEY_NEW, or pass `apiKey` in the request.',
       );
     }
 
     const client = input.apiKey
-      ? createGeminiClient({ mode: "direct", apiKey: input.apiKey })
+      ? createGeminiClient({ mode: 'direct', apiKey: input.apiKey })
       : createGeminiClient();
     const model = input.model ?? DEFAULT_VARIATION_MODEL;
 
-    const variations = await generateBatch(
-      client,
-      model,
-      base64,
-      mimeType,
-      input.hypotheses,
-    );
+    const variations = await generateBatch(client, model, base64, mimeType, input.hypotheses);
 
     return {
       runId,

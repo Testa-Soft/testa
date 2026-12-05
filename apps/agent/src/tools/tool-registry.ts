@@ -1,6 +1,6 @@
-import type Anthropic from "@anthropic-ai/sdk";
-import type { Tool } from "./tool-types.js";
-import { ToolError } from "../core/errors.js";
+import type Anthropic from '@anthropic-ai/sdk';
+import { ToolError } from '../core/errors.js';
+import type { Tool } from './tool-types.js';
 
 export class ToolRegistry {
   private readonly tools = new Map<string, Tool>();

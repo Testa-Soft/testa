@@ -1,4 +1,4 @@
-import { devices, type BrowserContextOptions } from "playwright";
+import { type BrowserContextOptions, devices } from 'playwright';
 
 /**
  * Width at/under which a crawl is treated as MOBILE and gets true device
@@ -8,7 +8,7 @@ import { devices, type BrowserContextOptions } from "playwright";
 export const MOBILE_MAX_WIDTH = 500;
 
 /** Device preset used for mobile emulation. Modern, widely-representative. */
-const MOBILE_DEVICE = "iPhone 13";
+const MOBILE_DEVICE = 'iPhone 13';
 
 /**
  * Build the Playwright `newContext` options for a crawl.

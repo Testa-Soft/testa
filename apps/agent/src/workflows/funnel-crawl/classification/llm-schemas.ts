@@ -19,50 +19,47 @@
  * output drops straight into `buildSemanticSlug()` without extra
  * sanitization.
  */
-import { z } from "zod";
-import {
-  HOOK_MAX_LEN,
-  SEMANTIC_SEGMENT_RE,
-} from "../schemas.js";
+import { z } from 'zod';
+import { HOOK_MAX_LEN, SEMANTIC_SEGMENT_RE } from '../schemas.js';
 
 // ─── Fixed vocabularies ───
 
 export const PAGE_ROLE_VOCAB = [
-  "home",
-  "landing",
-  "pricing",
-  "product",
-  "product_listing",
-  "checkout",
-  "results",
-  "signup",
-  "login",
-  "blog",
-  "docs",
-  "about",
-  "contact",
-  "other",
+  'home',
+  'landing',
+  'pricing',
+  'product',
+  'product_listing',
+  'checkout',
+  'results',
+  'signup',
+  'login',
+  'blog',
+  'docs',
+  'about',
+  'contact',
+  'other',
 ] as const;
 
 export type PageRoleVocab = (typeof PAGE_ROLE_VOCAB)[number];
 
 export const SECTION_ROLE_VOCAB = [
-  "hero",
-  "features",
-  "how_it_works",
-  "testimonials",
-  "pricing",
-  "faq",
-  "cta_banner",
-  "footer",
-  "nav",
-  "stats",
-  "logos",
-  "comparison",
-  "form",
-  "gallery",
-  "content",
-  "other",
+  'hero',
+  'features',
+  'how_it_works',
+  'testimonials',
+  'pricing',
+  'faq',
+  'cta_banner',
+  'footer',
+  'nav',
+  'stats',
+  'logos',
+  'comparison',
+  'form',
+  'gallery',
+  'content',
+  'other',
 ] as const;
 
 export type SectionRoleVocab = (typeof SECTION_ROLE_VOCAB)[number];
@@ -103,34 +100,34 @@ export type ClassifyLlmPage = z.infer<typeof ClassifyLlmPageSchema>;
  * Kept as a plain object so the Anthropic SDK accepts it directly.
  */
 export const CLASSIFY_PAGE_TOOL_INPUT_SCHEMA = {
-  type: "object",
-  required: ["pageRole", "sections"],
+  type: 'object',
+  required: ['pageRole', 'sections'],
   properties: {
     pageRole: {
-      type: "string",
+      type: 'string',
       enum: [...PAGE_ROLE_VOCAB],
-      description: "Canonical page role from the fixed vocabulary.",
+      description: 'Canonical page role from the fixed vocabulary.',
     },
     sections: {
-      type: "array",
+      type: 'array',
       description:
-        "One entry per raw section the page has. Omit a section if you cannot classify it.",
+        'One entry per raw section the page has. Omit a section if you cannot classify it.',
       items: {
-        type: "object",
-        required: ["sectionSeq", "sectionRole", "hook"],
+        type: 'object',
+        required: ['sectionSeq', 'sectionRole', 'hook'],
         properties: {
           sectionSeq: {
-            type: "integer",
+            type: 'integer',
             minimum: 1,
-            description: "1-based sequence index from the input page.",
+            description: '1-based sequence index from the input page.',
           },
           sectionRole: {
-            type: "string",
+            type: 'string',
             enum: [...SECTION_ROLE_VOCAB],
-            description: "Canonical section role from the fixed vocabulary.",
+            description: 'Canonical section role from the fixed vocabulary.',
           },
           hook: {
-            type: "string",
+            type: 'string',
             maxLength: HOOK_MAX_LEN,
             description:
               "Short lowercase slug (a-z, 0-9, _, -) capturing the section's distinctive content hook — e.g. 'free_trial', 'lab_test_flow', 'money_back'.",
@@ -148,5 +145,5 @@ export const CLASSIFY_PAGE_TOOL_INPUT_SCHEMA = {
  * page `classifiedBy: "fallback"`.
  */
 export function emptyClassifyLlmPage(): ClassifyLlmPage {
-  return { pageRole: "other", sections: [] };
+  return { pageRole: 'other', sections: [] };
 }

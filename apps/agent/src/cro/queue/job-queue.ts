@@ -24,13 +24,13 @@
  * a `pg_advisory_xact_lock(hashtext('queue:'||name))` transaction.
  */
 
-import { jobRepo, type Db } from "../shared/db.js";
-import { createLogger } from "../../logger.js";
-import { QUEUE } from "../../config.js";
-import { getQueues, type QueueDef } from "./queue-config.js";
-import { dispatchJob, type DispatchDeps } from "./dispatch.js";
+import { QUEUE } from '../../config.js';
+import { createLogger } from '../../logger.js';
+import { type Db, jobRepo } from '../shared/db.js';
+import { type DispatchDeps, dispatchJob } from './dispatch.js';
+import { type QueueDef, getQueues } from './queue-config.js';
 
-const log = createLogger("cro-queue");
+const log = createLogger('cro-queue');
 
 export interface JobQueueOptions extends DispatchDeps {
   /** Queues to service. Defaults to `getQueues()`. */
@@ -75,7 +75,7 @@ export class JobQueueWorker {
         queues: this.queues.map((q) => ({ name: q.name, cap: q.cap, types: q.types })),
         pollMs: this.pollMs,
       },
-      "job queue worker started",
+      'job queue worker started',
     );
     void this.tick();
     this.timer = setInterval(() => void this.tick(), this.pollMs);
@@ -102,10 +102,7 @@ export class JobQueueWorker {
         await this.pump(queue);
       }
     } catch (err) {
-      log.error(
-        { err: err instanceof Error ? err.message : String(err) },
-        "queue tick failed",
-      );
+      log.error({ err: err instanceof Error ? err.message : String(err) }, 'queue tick failed');
     } finally {
       this.ticking = false;
     }
@@ -121,14 +118,14 @@ export class JobQueueWorker {
     const stale = await jobRepo.claimStaleRunning(this.db, this.staleAfterSec);
     if (stale.length === 0) return;
 
-    log.warn({ count: stale.length }, "reclaiming stalled job(s)");
+    log.warn({ count: stale.length }, 'reclaiming stalled job(s)');
     for (const job of stale) {
       // restart_count is the pre-bump value (claimStaleRunning only touches
       // heartbeat), so this is the number of prior requeues.
       if (job.restart_count >= this.maxRestarts) {
         log.error(
           { jobId: job.id, type: job.type, restartCount: job.restart_count },
-          "stalled job exceeded restart budget — failing",
+          'stalled job exceeded restart budget — failing',
         );
         await jobRepo.fail(
           this.db,
@@ -143,10 +140,7 @@ export class JobQueueWorker {
         job.id,
         `Requeued after stall (attempt ${nextCount}/${this.maxRestarts})`,
       );
-      log.warn(
-        { jobId: job.id, type: job.type, attempt: nextCount },
-        "stalled job requeued",
-      );
+      log.warn({ jobId: job.id, type: job.type, attempt: nextCount }, 'stalled job requeued');
     }
   }
 
@@ -161,7 +155,7 @@ export class JobQueueWorker {
 
     log.info(
       { queue: queue.name, claimed: claimed.length, running, cap: queue.cap },
-      "dispatching claimed jobs",
+      'dispatching claimed jobs',
     );
     for (const job of claimed) {
       // dispatchJob fails the job on a bad payload; guard the launcher itself
@@ -170,7 +164,7 @@ export class JobQueueWorker {
         await dispatchJob(this.deps, job);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        log.error({ jobId: job.id, err: msg }, "dispatch threw — failing job");
+        log.error({ jobId: job.id, err: msg }, 'dispatch threw — failing job');
         await jobRepo.fail(this.db, job.id, `dispatch error: ${msg}`).catch(() => {});
       }
     }

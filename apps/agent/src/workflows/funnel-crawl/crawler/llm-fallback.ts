@@ -1,11 +1,11 @@
-import { createHash } from "node:crypto";
-import { z } from "zod";
-import type { ClaudeClient, RoundCompleteEvent } from "../../../ai/claude-client.js";
-import type { PageSnapshot } from "../types.js";
-import type { PlannedAction } from "./action-recipes.js";
-import type { CrawlerLogger } from "../types.js";
-import type { Mode } from "../mode/types.js";
-import { getTestEmail } from "./field-matcher.js";
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import type { ClaudeClient, RoundCompleteEvent } from '../../../ai/claude-client.js';
+import type { Mode } from '../mode/types.js';
+import type { PageSnapshot } from '../types.js';
+import type { CrawlerLogger } from '../types.js';
+import type { PlannedAction } from './action-recipes.js';
+import { getTestEmail } from './field-matcher.js';
 
 // ─── In-memory LLM analysis cache ───
 
@@ -20,27 +20,29 @@ const analysisCache = new Map<string, CachedResponse>();
 
 function buildCacheKey(snapshot: PageSnapshot): string {
   const parts = [
-    snapshot.headings.slice(0, 10).join("|"),
+    snapshot.headings.slice(0, 10).join('|'),
     snapshot.bodyText.slice(0, 400),
     snapshot.elements
       .slice(0, 40)
       .map((e) => `${e.tag}:${e.text.slice(0, 30)}`)
-      .join("|"),
+      .join('|'),
   ];
-  return createHash("sha256").update(parts.join("|||")).digest("hex");
+  return createHash('sha256').update(parts.join('|||')).digest('hex');
 }
 
 /** Coerce null → undefined (LLMs often return null for omitted fields). */
-const nullToUndefined = <T>(v: T | null | undefined): T | undefined =>
-  v ?? undefined;
+const nullToUndefined = <T>(v: T | null | undefined): T | undefined => v ?? undefined;
 
 const LlmActionSchema = z.object({
-  type: z.enum(["click", "fill"]),
+  type: z.enum(['click', 'fill']),
   selector: z.string(),
-  label: z.string().nullish().transform((v) => v ?? ""),
+  label: z
+    .string()
+    .nullish()
+    .transform((v) => v ?? ''),
   value: z.string().nullish().transform(nullToUndefined),
   fillType: z
-    .enum(["text", "email", "select", "checkbox", "radio", "click"])
+    .enum(['text', 'email', 'select', 'checkbox', 'radio', 'click'])
     .nullish()
     .transform(nullToUndefined),
 });
@@ -229,21 +231,21 @@ ${RESPONSE_FORMAT}`;
  */
 export function selectPrompt(pageType?: string, mode?: Mode): string {
   // Checkout pages always get the checkout prompt — universal contract.
-  if (pageType === "checkout") return buildCheckoutPrompt();
+  if (pageType === 'checkout') return buildCheckoutPrompt();
 
-  if (mode === "ecommerce") return buildEcommercePrompt();
-  if (mode === "landing") return buildLandingPrompt();
-  if (mode === "funnel") return buildFunnelPrompt();
+  if (mode === 'ecommerce') return buildEcommercePrompt();
+  if (mode === 'landing') return buildLandingPrompt();
+  if (mode === 'funnel') return buildFunnelPrompt();
 
   // Legacy fallback: pageType-based selection (when mode was not passed).
   switch (pageType) {
-    case "quiz":
-    case "form":
-    case "interstitial":
+    case 'quiz':
+    case 'form':
+    case 'interstitial':
       return buildFunnelPrompt();
-    case "landing":
+    case 'landing':
       return buildLandingPrompt();
-    case "pricing":
+    case 'pricing':
       return buildCheckoutPrompt();
     default:
       return buildFunnelPrompt();
@@ -272,7 +274,13 @@ export async function askLlm(
   onRound?: (event: RoundCompleteEvent) => void,
   pageType?: string,
   mode?: Mode,
-): Promise<{ actions: readonly PlannedAction[]; isTerminal: boolean; pageType: string; reasoning: string; llmError?: string }> {
+): Promise<{
+  actions: readonly PlannedAction[];
+  isTerminal: boolean;
+  pageType: string;
+  reasoning: string;
+  llmError?: string;
+}> {
   // Check cache (skip when re-consulting with context)
   if (!actionContext) {
     const cacheKey = buildCacheKey(snapshot);
@@ -314,30 +322,24 @@ export async function askLlm(
     })),
   };
 
-  const contextPreamble = actionContext
-    ? `IMPORTANT CONTEXT: ${actionContext}\n\n`
-    : "";
+  const contextPreamble = actionContext ? `IMPORTANT CONTEXT: ${actionContext}\n\n` : '';
 
   const prompt = `${contextPreamble}Analyze this page and tell me what to click/fill to reach checkout or signup.
 
 URL: ${url}
-${failedActions.length > 0 ? `\nPrevious failed actions (avoid these): ${failedActions.join(", ")}` : ""}
-${visitedUrls.length > 0 ? `\nAlready visited (avoid navigating back): ${visitedUrls.slice(-10).join(", ")}` : ""}
+${failedActions.length > 0 ? `\nPrevious failed actions (avoid these): ${failedActions.join(', ')}` : ''}
+${visitedUrls.length > 0 ? `\nAlready visited (avoid navigating back): ${visitedUrls.slice(-10).join(', ')}` : ''}
 
 Page snapshot:
 ${JSON.stringify(compactSnapshot, null, 2)}`;
 
   try {
-    const response = await claude.completeStructured(
-      prompt,
-      LlmFallbackResponseSchema,
-      {
-        system: selectPrompt(pageType, mode),
-        maxTokens: 1024,
-        maxRounds: 1,
-        onRound,
-      },
-    );
+    const response = await claude.completeStructured(prompt, LlmFallbackResponseSchema, {
+      system: selectPrompt(pageType, mode),
+      maxTokens: 1024,
+      maxRounds: 1,
+      onRound,
+    });
 
     logger.info(
       `LLM fallback: ${response.pageType} (terminal=${response.isTerminal}), ${response.actions.length} actions — ${response.reasoning}`,
@@ -366,7 +368,7 @@ ${JSON.stringify(compactSnapshot, null, 2)}`;
     return {
       actions: [],
       isTerminal: false,
-      pageType: "unknown",
+      pageType: 'unknown',
       reasoning: `LLM fallback error: ${msg}`,
       llmError: msg,
     };

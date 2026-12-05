@@ -21,7 +21,7 @@ export interface PageSnapshotElement {
    * only after the main path is exhausted. Optional for back-compat with
    * hand-built test fixtures — consumers treat `undefined` as "main".
    */
-  readonly region?: "header" | "footer" | "nav" | "main";
+  readonly region?: 'header' | 'footer' | 'nav' | 'main';
 }
 
 export interface PageSnapshotFormField {

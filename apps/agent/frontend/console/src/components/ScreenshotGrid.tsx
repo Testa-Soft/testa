@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Loader2, X } from "lucide-react";
+import { Loader2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
 
 interface ManifestPage {
   seq?: number;
@@ -33,7 +33,7 @@ interface Manifest {
 /** Convert a manifest-relative path to an absolute URL served by the API. */
 function toAbsoluteUrl(base: string, relativePath: string): string {
   // Already absolute (starts with / or http) — pass through.
-  if (relativePath.startsWith("/") || relativePath.startsWith("http")) {
+  if (relativePath.startsWith('/') || relativePath.startsWith('http')) {
     return relativePath;
   }
   return `/screenshots/${base}/${relativePath}`;
@@ -81,38 +81,27 @@ export function ScreenshotGrid({ auditId }: { auditId: string }) {
     <>
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {manifest.pages.map((p) => {
-          const rawFullPath =
-            p.fullPageScreenshot ?? p.fullScreenshotUrl ?? p.full ?? null;
-          const fullUrl = rawFullPath
-            ? toAbsoluteUrl(auditId, rawFullPath)
-            : null;
+          const rawFullPath = p.fullPageScreenshot ?? p.fullScreenshotUrl ?? p.full ?? null;
+          const fullUrl = rawFullPath ? toAbsoluteUrl(auditId, rawFullPath) : null;
           return (
             <div
               key={`${p.seq}-${p.slug}`}
               className="rounded-md border border-slate-200 bg-white overflow-hidden"
             >
               <div className="bg-slate-50 px-3 py-2 border-b border-slate-200 text-xs">
-                <div className="font-medium text-slate-900 truncate">
-                  {p.title ?? p.slug}
-                </div>
+                <div className="font-medium text-slate-900 truncate">{p.title ?? p.slug}</div>
                 <div className="flex gap-2 text-slate-500 mt-0.5">
                   {p.pageType && (
-                    <span className="px-1.5 rounded bg-slate-200 text-slate-700">
-                      {p.pageType}
-                    </span>
+                    <span className="px-1.5 rounded bg-slate-200 text-slate-700">{p.pageType}</span>
                   )}
                   {p.url && <span className="truncate">{p.url}</span>}
                 </div>
               </div>
               {fullUrl && (
-                <button
-                  type="button"
-                  onClick={() => setLightbox(fullUrl)}
-                  className="block w-full"
-                >
+                <button type="button" onClick={() => setLightbox(fullUrl)} className="block w-full">
                   <img
                     src={fullUrl}
-                    alt={p.title ?? p.slug ?? "page"}
+                    alt={p.title ?? p.slug ?? 'page'}
                     className="w-full h-48 object-cover object-top hover:opacity-90 transition-opacity cursor-pointer"
                     loading="lazy"
                   />
@@ -121,8 +110,7 @@ export function ScreenshotGrid({ auditId }: { auditId: string }) {
               {p.sections && p.sections.length > 0 && (
                 <div className="p-2 grid grid-cols-3 gap-1">
                   {p.sections.map((s) => {
-                    const rawSectionPath =
-                      s.screenshotPath ?? s.screenshotUrl ?? s.url ?? null;
+                    const rawSectionPath = s.screenshotPath ?? s.screenshotUrl ?? s.url ?? null;
                     const sectionUrl = rawSectionPath
                       ? toAbsoluteUrl(auditId, rawSectionPath)
                       : null;
@@ -137,7 +125,7 @@ export function ScreenshotGrid({ auditId }: { auditId: string }) {
                       >
                         <img
                           src={sectionUrl}
-                          alt={s.label ?? s.slug ?? "section"}
+                          alt={s.label ?? s.slug ?? 'section'}
                           className="w-full h-20 object-cover object-top"
                           loading="lazy"
                         />

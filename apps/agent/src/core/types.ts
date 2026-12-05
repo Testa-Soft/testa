@@ -1,8 +1,8 @@
-import type { z } from "zod";
+import type { z } from 'zod';
 
 // ─── Step Result ───
 
-export type StepStatus = "pending" | "running" | "completed" | "failed" | "skipped";
+export type StepStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
 
 export interface StepResult<T = unknown> {
   readonly stepId: string;
@@ -51,7 +51,7 @@ export interface AgentContext {
 
 // ─── Workflow Run ───
 
-export type WorkflowRunStatus = "pending" | "running" | "completed" | "failed";
+export type WorkflowRunStatus = 'pending' | 'running' | 'completed' | 'failed';
 
 export interface WorkflowRun {
   readonly runId: string;

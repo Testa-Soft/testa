@@ -14,16 +14,13 @@
  * dependencies between two unrelated subsystems.
  */
 
-import type { z } from "zod";
-import { createGeminiClient } from "../cro/shared/gemini.js";
-import {
-  callWithRetry,
-  RetryExhaustedError,
-} from "../cro/shared/call-with-retry.js";
-import { withLlmCall } from "../observability/llm-instrument.js";
-import { tryParseAndValidate } from "../cro/shared/claude-cro.js";
-import { FALLBACK, MODELS } from "../config.js";
-import type { ImagePart } from "../cro/shared/types.js";
+import type { z } from 'zod';
+import { FALLBACK, MODELS } from '../config.js';
+import { RetryExhaustedError, callWithRetry } from '../cro/shared/call-with-retry.js';
+import { tryParseAndValidate } from '../cro/shared/claude-cro.js';
+import { createGeminiClient } from '../cro/shared/gemini.js';
+import type { ImagePart } from '../cro/shared/types.js';
+import { withLlmCall } from '../observability/llm-instrument.js';
 
 const FALLBACK_TIMEOUT_MS = 5 * 60 * 1000;
 const FALLBACK_MAX_ATTEMPTS = 2;
@@ -79,17 +76,17 @@ export function shouldFallbackForError(err: unknown): boolean {
   if (!(err instanceof RetryExhaustedError)) return false;
   const summary = err.attempts
     .map((a) => a.error)
-    .join(" | ")
+    .join(' | ')
     .toLowerCase();
   return (
-    summary.includes("429") ||
-    summary.includes("rate limit") ||
-    summary.includes("rate_limit") ||
-    summary.includes("503") ||
-    summary.includes("overloaded") ||
-    summary.includes("unavailable") ||
-    summary.includes("timed out") ||
-    summary.includes("etimedout")
+    summary.includes('429') ||
+    summary.includes('rate limit') ||
+    summary.includes('rate_limit') ||
+    summary.includes('503') ||
+    summary.includes('overloaded') ||
+    summary.includes('unavailable') ||
+    summary.includes('timed out') ||
+    summary.includes('etimedout')
   );
 }
 
@@ -109,9 +106,7 @@ export function shouldFallbackForError(err: unknown): boolean {
  * uses a strict schema. The repair pass is cheap (no images) and
  * recovers ~all of those cases.
  */
-export async function generateWithGeminiVertex<T>(
-  opts: GenerateWithGeminiOptions<T>,
-): Promise<T> {
+export async function generateWithGeminiVertex<T>(opts: GenerateWithGeminiOptions<T>): Promise<T> {
   const primaryModel = opts.model ?? FALLBACK.geminiModel;
   const backupModel = opts.fallbackModel ?? MODELS.geminiBackup;
 
@@ -147,7 +142,7 @@ async function generateGeminiOnce<T>(
 
   const schemaInstruction = opts.schemaHint
     ? `\n\nYou MUST respond with a single JSON object using EXACTLY this structure (no wrapper keys, no renaming). EVERY field listed below is REQUIRED — do not omit any:\n${opts.schemaHint}`
-    : "";
+    : '';
 
   const promptText = `${opts.prompt}${schemaInstruction}\n\nRespond ONLY with valid JSON matching the required schema. No markdown, no code blocks, no explanation.`;
 
@@ -156,9 +151,9 @@ async function generateGeminiOnce<T>(
     () =>
       withLlmCall(
         {
-          provider: "gemini",
+          provider: 'gemini',
           model,
-          op: opts.op ?? "cro.generate",
+          op: opts.op ?? 'cro.generate',
           ...(opts.taskName ? { taskName: opts.taskName } : {}),
           ...(opts.promptName ? { promptName: opts.promptName } : {}),
         },
@@ -167,7 +162,7 @@ async function generateGeminiOnce<T>(
             model,
             contents: [
               {
-                role: "user",
+                role: 'user',
                 parts: [...imageInlineParts, { text: promptText }],
               },
             ],
@@ -187,21 +182,16 @@ async function generateGeminiOnce<T>(
 
   const parts = response.candidates?.[0]?.content?.parts ?? [];
   const responseText = parts
-    .map((p) => p.text ?? "")
+    .map((p) => p.text ?? '')
     .filter(Boolean)
-    .join("\n");
+    .join('\n');
 
   if (!responseText.trim()) {
-    throw new Error("Gemini returned empty response");
+    throw new Error('Gemini returned empty response');
   }
 
-  const primary = tryParseAndValidate(
-    responseText,
-    opts.schema,
-    "gemini-vertex",
-    opts.normalize,
-  );
-  if ("data" in primary) return primary.data;
+  const primary = tryParseAndValidate(responseText, opts.schema, 'gemini-vertex', opts.normalize);
+  if ('data' in primary) return primary.data;
 
   console.warn(
     `[gemini-vertex:${model}] Step 1 FAILED schema validation — ${primary.error}. Attempting repair...`,
@@ -234,19 +224,19 @@ Return ONLY the fixed JSON. No explanation, no markdown, no code blocks.`;
     () =>
       withLlmCall(
         {
-          provider: "gemini",
+          provider: 'gemini',
           model,
-          op: opts.op ? `${opts.op}.repair` : "cro.repair",
+          op: opts.op ? `${opts.op}.repair` : 'cro.repair',
           ...(opts.taskName ? { taskName: opts.taskName } : {}),
           ...(opts.promptName ? { promptName: opts.promptName } : {}),
         },
         () =>
           client.models.generateContent({
             model,
-            contents: [{ role: "user", parts: [{ text: repairPrompt }] }],
+            contents: [{ role: 'user', parts: [{ text: repairPrompt }] }],
             config: {
               systemInstruction:
-                "You are a JSON repair assistant. Fix the JSON to match the required schema exactly. Return ONLY valid JSON.",
+                'You are a JSON repair assistant. Fix the JSON to match the required schema exactly. Return ONLY valid JSON.',
             },
           }),
       ),
@@ -260,23 +250,21 @@ Return ONLY the fixed JSON. No explanation, no markdown, no code blocks.`;
   );
 
   const repairText = (repairResponse.candidates?.[0]?.content?.parts ?? [])
-    .map((p) => p.text ?? "")
+    .map((p) => p.text ?? '')
     .filter(Boolean)
-    .join("\n");
+    .join('\n');
 
   if (!repairText.trim()) {
-    throw new Error(
-      `Gemini repair returned empty response; primary error: ${primary.error}`,
-    );
+    throw new Error(`Gemini repair returned empty response; primary error: ${primary.error}`);
   }
 
   const repaired = tryParseAndValidate(
     repairText,
     opts.schema,
-    "gemini-vertex-repair",
+    'gemini-vertex-repair',
     opts.normalize,
   );
-  if ("data" in repaired) {
+  if ('data' in repaired) {
     console.log(`[gemini-vertex:${model}] Step 2 SUCCESS — repair fixed schema`);
     return repaired.data;
   }

@@ -1,0 +1,17 @@
+# Non-test .ts files over 400 lines, with their line counts. Enforced by scripts/check-file-size.ts.
+# Listed files may not grow; remove a file from this list once it is <= 400 lines. Do not add new entries.
+2027 src/cro/orchestrator.ts
+1587 src/workflows/funnel-crawl/crawler/heuristic-crawl-loop.ts
+1078 src/cro/roadmap/service.ts
+891 src/workflows/funnel-crawl/browser/page-utils.ts
+857 src/cro/shared/db.ts
+771 src/cro/shared/prompts.ts
+771 src/cro/console/routes.ts
+607 src/workflows/funnel-crawl/crawler/action-recipes.ts
+579 src/workflows/funnel-crawl/ecommerce/run-ecommerce-crawl.ts
+504 src/cro/audit/routes.ts
+470 src/cro/agents/decision-tree-builder.ts
+447 src/cro/shared/claude-cro.ts
+446 src/workflows/funnel-crawl/crawler/page-classifier.ts
+423 src/cro/analysis/service.ts
+407 src/cro/shared/types.ts

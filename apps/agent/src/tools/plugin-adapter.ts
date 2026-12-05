@@ -1,7 +1,7 @@
-import { z } from "zod";
-import type Anthropic from "@anthropic-ai/sdk";
-import type { Tool, ToolDefinition } from "./tool-types.js";
-import { ToolError } from "../core/errors.js";
+import type Anthropic from '@anthropic-ai/sdk';
+import { z } from 'zod';
+import { ToolError } from '../core/errors.js';
+import type { Tool, ToolDefinition } from './tool-types.js';
 
 class PluginTool<TInput, TOutput> implements Tool<TInput, TOutput> {
   readonly name: string;
@@ -19,19 +19,12 @@ class PluginTool<TInput, TOutput> implements Tool<TInput, TOutput> {
   async execute(input: TInput): Promise<TOutput> {
     const parsed = this.inputSchema.safeParse(input);
     if (!parsed.success) {
-      throw new ToolError(
-        this.name,
-        `Invalid input: ${parsed.error.message}`,
-      );
+      throw new ToolError(this.name, `Invalid input: ${parsed.error.message}`);
     }
     try {
       return await this.executeFn(parsed.data);
     } catch (err) {
-      throw new ToolError(
-        this.name,
-        err instanceof Error ? err.message : String(err),
-        err,
-      );
+      throw new ToolError(this.name, err instanceof Error ? err.message : String(err), err);
     }
   }
 

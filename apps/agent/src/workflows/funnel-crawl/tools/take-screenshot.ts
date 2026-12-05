@@ -1,39 +1,34 @@
-import { z } from "zod";
-import type { Tool } from "../../../tools/tool-types.js";
-import { createPluginTool } from "../../../tools/plugin-adapter.js";
-import { capturePage } from "../crawler/capture-page.js";
-import type { BrowserToolContext } from "./index.js";
+import { z } from 'zod';
+import { createPluginTool } from '../../../tools/plugin-adapter.js';
+import type { Tool } from '../../../tools/tool-types.js';
+import { capturePage } from '../crawler/capture-page.js';
+import type { BrowserToolContext } from './index.js';
 
 export function createTakeScreenshotTool(ctx: BrowserToolContext): Tool {
   return createPluginTool({
-    name: "take_screenshot",
+    name: 'take_screenshot',
     description:
-      "Capture a full-page screenshot of the current page plus per-section screenshots, and record them. Call this whenever you arrive at a new page state or after content changes significantly. Returns page metadata if captured, or alreadyCaptured=true if this exact state was already recorded.",
+      'Capture a full-page screenshot of the current page plus per-section screenshots, and record them. Call this whenever you arrive at a new page state or after content changes significantly. Returns page metadata if captured, or alreadyCaptured=true if this exact state was already recorded.',
     inputSchema: z.object({
       pageType: z
         .enum([
-          "quiz",
-          "form",
-          "landing",
-          "product_listing",
-          "product",
-          "checkout",
-          "results",
-          "loading",
-          "other",
+          'quiz',
+          'form',
+          'landing',
+          'product_listing',
+          'product',
+          'checkout',
+          'results',
+          'loading',
+          'other',
         ])
-        .default("other")
-        .describe("What kind of page this is"),
+        .default('other')
+        .describe('What kind of page this is'),
       isTerminal: z
         .boolean()
         .default(false)
-        .describe(
-          "True if this is a terminal page (payment form, confirmation, login gate)",
-        ),
-      reasoning: z
-        .string()
-        .default("")
-        .describe("Brief note about why this page was captured"),
+        .describe('True if this is a terminal page (payment form, confirmation, login gate)'),
+      reasoning: z.string().default('').describe('Brief note about why this page was captured'),
     }),
     async execute(input) {
       const result = await capturePage({

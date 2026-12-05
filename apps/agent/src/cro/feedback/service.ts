@@ -2,7 +2,7 @@
  * Feedback service — tracks liked/disliked test ideas.
  */
 
-import { feedbackRepo, type Db } from "../shared/db.js";
+import { type Db, feedbackRepo } from '../shared/db.js';
 
 export interface FeedbackService {
   submit(testName: string, hypothesis: string, vote: number): Promise<void>;

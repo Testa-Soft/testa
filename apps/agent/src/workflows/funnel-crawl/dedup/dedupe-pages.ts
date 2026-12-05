@@ -15,13 +15,9 @@
  * Without `maxPages`, the legacy fixed threshold is used so existing
  * callers and tests behave unchanged.
  */
-import { readFile } from "node:fs/promises";
-import type { RawPageRecord } from "../schemas.js";
-import {
-  computeDHash,
-  hammingDistance,
-  SIMILARITY_THRESHOLD,
-} from "./dhash.js";
+import { readFile } from 'node:fs/promises';
+import type { RawPageRecord } from '../schemas.js';
+import { SIMILARITY_THRESHOLD, computeDHash, hammingDistance } from './dhash.js';
 
 export interface DedupeResult {
   /** Pages that survived dedup, re-sequenced starting from 1. */
@@ -68,10 +64,7 @@ const DEDUP_TIERS: ReadonlyArray<readonly [number, number]> = [
  * Exported so callers / tests can interrogate the same logic dedupePages
  * applies internally.
  */
-export function chooseDedupThreshold(
-  pageCount: number,
-  maxPages: number,
-): number {
+export function chooseDedupThreshold(pageCount: number, maxPages: number): number {
   if (maxPages <= 0 || !Number.isFinite(maxPages)) {
     return SIMILARITY_THRESHOLD;
   }
@@ -99,8 +92,7 @@ export async function dedupePages(
   pages: readonly RawPageRecord[],
   options: DedupeOptions | number = {},
 ): Promise<DedupeResult> {
-  const opts: DedupeOptions =
-    typeof options === "number" ? { threshold: options } : options;
+  const opts: DedupeOptions = typeof options === 'number' ? { threshold: options } : options;
 
   const threshold =
     opts.threshold ??

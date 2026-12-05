@@ -12,8 +12,8 @@
  *      from fabricating fake sections.
  */
 
-import { z } from "zod";
-import { SectionIndexEntrySchema } from "../schemas.js";
+import { z } from 'zod';
+import { SectionIndexEntrySchema } from '../schemas.js';
 
 // ─── Request ───
 
@@ -57,7 +57,7 @@ export type SearchRanking = z.infer<typeof SearchRankingSchema>;
 
 // ─── Response ───
 
-export const SearchStrategySchema = z.enum(["haiku", "lexical"]);
+export const SearchStrategySchema = z.enum(['haiku', 'lexical']);
 export type SearchStrategy = z.infer<typeof SearchStrategySchema>;
 
 export const SectionSearchMatchSchema = z.object({
@@ -78,6 +78,4 @@ export const SectionSearchResponseDataSchema = z.object({
   matches: z.array(SectionSearchMatchSchema),
 });
 
-export type SectionSearchResponseData = z.infer<
-  typeof SectionSearchResponseDataSchema
->;
+export type SectionSearchResponseData = z.infer<typeof SectionSearchResponseDataSchema>;

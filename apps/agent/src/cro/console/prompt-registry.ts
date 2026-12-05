@@ -16,20 +16,20 @@
  * their system prompt and assemble the user payload as before.
  */
 
+import { createLogger } from '../../logger.js';
+import { buildCrawlerSystemPrompt } from '../../workflows/funnel-crawl/agent-prompt.js';
+import { type Db, promptOverrideRepo } from '../shared/db.js';
 import {
   ANALYSIS_SYSTEM_INSTRUCTION,
-  SYNTHESIS_SYSTEM_INSTRUCTION,
   ITERATE_SYSTEM_INSTRUCTION,
   OBSERVATION_SYSTEM_INSTRUCTION,
-  OUTCOME_WIN_SYSTEM,
-  OUTCOME_LOSS_SYSTEM,
   OUTCOME_INCONCLUSIVE_SYSTEM,
-} from "../shared/prompts.js";
-import { buildCrawlerSystemPrompt } from "../../workflows/funnel-crawl/agent-prompt.js";
-import { promptOverrideRepo, type Db } from "../shared/db.js";
-import { createLogger } from "../../logger.js";
+  OUTCOME_LOSS_SYSTEM,
+  OUTCOME_WIN_SYSTEM,
+  SYNTHESIS_SYSTEM_INSTRUCTION,
+} from '../shared/prompts.js';
 
-const log = createLogger("prompt-registry");
+const log = createLogger('prompt-registry');
 
 /**
  * The two `*_SYSTEM` constants below originally lived inline in the agent
@@ -48,11 +48,11 @@ Evidence standard:
 - Empty findings are valid output — do not pad.`;
 
 const INSIGHTS_SYSTEM_CANONICAL =
-  "You are a world-class CRO Strategist and Business Consultant. You specialize in heuristic analysis, design system review, and copywriting assessment. Respond with structured JSON only." +
+  'You are a world-class CRO Strategist and Business Consultant. You specialize in heuristic analysis, design system review, and copywriting assessment. Respond with structured JSON only.' +
   EVIDENCE_STANDARD;
 
 const ROADMAP_SYSTEM_CANONICAL =
-  "You are a world-class CRO Strategist and Business Consultant. You specialize in A/B testing roadmaps, conversion optimization, competitive analysis, and business growth strategy. Respond with structured JSON only." +
+  'You are a world-class CRO Strategist and Business Consultant. You specialize in A/B testing roadmaps, conversion optimization, competitive analysis, and business growth strategy. Respond with structured JSON only.' +
   EVIDENCE_STANDARD;
 
 export interface PromptDefinition {
@@ -74,79 +74,77 @@ export interface PromptDefinition {
  */
 const CATALOG: readonly PromptDefinition[] = [
   {
-    name: "observation.system",
-    label: "Visual Analyst — system",
-    stage: "visual-analysis",
-    description:
-      "Persona for per-page visual analysis. Sets the voice of every page observation.",
+    name: 'observation.system',
+    label: 'Visual Analyst — system',
+    stage: 'visual-analysis',
+    description: 'Persona for per-page visual analysis. Sets the voice of every page observation.',
     canonical: OBSERVATION_SYSTEM_INSTRUCTION,
   },
   {
-    name: "synthesis.system",
-    label: "Test Synthesizer — system",
-    stage: "test-synthesizer",
+    name: 'synthesis.system',
+    label: 'Test Synthesizer — system',
+    stage: 'test-synthesizer',
     description:
-      "Persona for synthesizing the overall assessment, critical issues, and test ideas from observations.",
+      'Persona for synthesizing the overall assessment, critical issues, and test ideas from observations.',
     canonical: SYNTHESIS_SYSTEM_INSTRUCTION,
   },
   {
-    name: "insights.system",
-    label: "Insights Aggregator — system",
-    stage: "insights-aggregator",
+    name: 'insights.system',
+    label: 'Insights Aggregator — system',
+    stage: 'insights-aggregator',
     description:
-      "Persona for heuristic scores, copywriting, design system, and business model analysis.",
+      'Persona for heuristic scores, copywriting, design system, and business model analysis.',
     canonical: INSIGHTS_SYSTEM_CANONICAL,
   },
   {
-    name: "roadmap.system",
-    label: "Roadmap / Competitive / Decision Tree — system",
-    stage: "decision-tree",
-    description:
-      "Shared persona for competitive research, decision tree, and roadmap composition.",
+    name: 'roadmap.system',
+    label: 'Roadmap / Competitive / Decision Tree — system',
+    stage: 'decision-tree',
+    description: 'Shared persona for competitive research, decision tree, and roadmap composition.',
     canonical: ROADMAP_SYSTEM_CANONICAL,
   },
   {
-    name: "crawler.system",
-    label: "Crawler Agent Loop — system",
-    stage: "crawl",
+    name: 'crawler.system',
+    label: 'Crawler Agent Loop — system',
+    stage: 'crawl',
     description:
-      "Instructions for the funnel-crawl agent loop (Playwright + tools). Drives which pages get visited and what counts as a stop condition.",
+      'Instructions for the funnel-crawl agent loop (Playwright + tools). Drives which pages get visited and what counts as a stop condition.',
     canonical: buildCrawlerSystemPrompt(),
   },
   {
-    name: "analysis.system",
-    label: "Analysis (legacy upload mode) — system",
-    stage: "analysis",
+    name: 'analysis.system',
+    label: 'Analysis (legacy upload mode) — system',
+    stage: 'analysis',
     description:
-      "Persona for the upload-mode analyze flow. Used when colleagues paste screenshots directly.",
+      'Persona for the upload-mode analyze flow. Used when colleagues paste screenshots directly.',
     canonical: ANALYSIS_SYSTEM_INSTRUCTION,
   },
   {
-    name: "iterate.system",
-    label: "Iterate — system",
-    stage: "iterate",
+    name: 'iterate.system',
+    label: 'Iterate — system',
+    stage: 'iterate',
     description: "Persona for the 'iterate on a test idea' refinement flow.",
     canonical: ITERATE_SYSTEM_INSTRUCTION,
   },
   {
-    name: "outcome.win.system",
-    label: "Outcome (win) — system",
-    stage: "outcome",
-    description: "Persona for analyzing winning A/B test outcomes.",
+    name: 'outcome.win.system',
+    label: 'Outcome (win) — system',
+    stage: 'outcome',
+    description: 'Persona for analyzing winning A/B test outcomes.',
     canonical: OUTCOME_WIN_SYSTEM,
   },
   {
-    name: "outcome.loss.system",
-    label: "Outcome (loss) — system",
-    stage: "outcome",
-    description: "Persona for analyzing losing A/B test outcomes.",
+    name: 'outcome.loss.system',
+    label: 'Outcome (loss) — system',
+    stage: 'outcome',
+    description: 'Persona for analyzing losing A/B test outcomes.',
     canonical: OUTCOME_LOSS_SYSTEM,
   },
   {
-    name: "outcome.inconclusive.system",
-    label: "Outcome (inconclusive) — system",
-    stage: "outcome",
-    description: "Persona for analyzing inconclusive A/B test outcomes.",
+    name: 'outcome.inconclusive.system',
+    label: 'Outcome (inconclusive) — system',
+    stage: 'outcome',
+    description: 'Persona for analyzing inconclusive A/B test outcomes.',
     canonical: OUTCOME_INCONCLUSIVE_SYSTEM,
   },
 ] as const;
@@ -178,13 +176,13 @@ export function getPrompt(name: string): string {
   if (override !== undefined) return override;
   const def = CATALOG_BY_NAME.get(name);
   if (def) return def.canonical;
-  log.warn({ name }, "getPrompt() called with unknown name — returning empty string");
-  return "";
+  log.warn({ name }, 'getPrompt() called with unknown name — returning empty string');
+  return '';
 }
 
 /** Bypass the override cache. Useful for diff views in the editor. */
 export function getCanonicalPrompt(name: string): string {
-  return CATALOG_BY_NAME.get(name)?.canonical ?? "";
+  return CATALOG_BY_NAME.get(name)?.canonical ?? '';
 }
 
 export function hasOverride(name: string): boolean {
@@ -199,11 +197,11 @@ export async function refreshPromptCache(db: Db): Promise<void> {
     for (const row of rows) {
       overrideCache.set(row.name, row.content);
     }
-    log.info({ count: rows.length }, "prompt override cache refreshed");
+    log.info({ count: rows.length }, 'prompt override cache refreshed');
   } catch (err) {
     log.warn(
       { err: err instanceof Error ? err.message : String(err) },
-      "prompt override cache refresh failed — falling back to canonical",
+      'prompt override cache refresh failed — falling back to canonical',
     );
   }
 }

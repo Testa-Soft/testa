@@ -1,8 +1,8 @@
-import { z } from "zod";
-import type Anthropic from "@anthropic-ai/sdk";
-import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import type { Tool } from "./tool-types.js";
-import { ToolError } from "../core/errors.js";
+import type Anthropic from '@anthropic-ai/sdk';
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { z } from 'zod';
+import { ToolError } from '../core/errors.js';
+import type { Tool } from './tool-types.js';
 
 /**
  * Wraps an MCP server tool as a unified Tool.
@@ -44,11 +44,7 @@ class McpTool implements Tool {
       return result.content;
     } catch (err) {
       if (err instanceof ToolError) throw err;
-      throw new ToolError(
-        this.name,
-        err instanceof Error ? err.message : String(err),
-        err,
-      );
+      throw new ToolError(this.name, err instanceof Error ? err.message : String(err), err);
     }
   }
 
@@ -72,8 +68,8 @@ export async function createMcpTools(client: Client): Promise<Tool[]> {
       new McpTool(
         client,
         t.name,
-        t.description ?? "",
-        (t.inputSchema ?? { type: "object", properties: {} }) as Record<string, unknown>,
+        t.description ?? '',
+        (t.inputSchema ?? { type: 'object', properties: {} }) as Record<string, unknown>,
       ),
   );
 }

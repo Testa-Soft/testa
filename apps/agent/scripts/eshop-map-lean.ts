@@ -7,21 +7,25 @@
  *   CRAWLER_ECOMMERCE_SUBAGENT=true CRAWLER_EXCLUDE_LEGAL_PAGES=true \
  *     npx tsx scripts/eshop-map-lean.ts https://trainingnets.com https://darntough.com
  */
-import "dotenv/config";
-import { chromium } from "playwright";
-import { ClaudeClient } from "../src/ai/claude-client.js";
-import { MODELS } from "../src/config.js";
-import { CrawlSession } from "../src/workflows/funnel-crawl/crawler/crawl-session.js";
-import { ScreenshotStore } from "../src/workflows/funnel-crawl/storage/screenshot-store.js";
-import { buildBrowserContextOptions } from "../src/workflows/funnel-crawl/browser/context-options.js";
-import { runEcommerceCrawl } from "../src/workflows/funnel-crawl/ecommerce/run-ecommerce-crawl.js";
+import 'dotenv/config';
+import { chromium } from 'playwright';
+import { ClaudeClient } from '../src/ai/claude-client.js';
+import { MODELS } from '../src/config.js';
+import { buildBrowserContextOptions } from '../src/workflows/funnel-crawl/browser/context-options.js';
+import { CrawlSession } from '../src/workflows/funnel-crawl/crawler/crawl-session.js';
+import { runEcommerceCrawl } from '../src/workflows/funnel-crawl/ecommerce/run-ecommerce-crawl.js';
 import {
-  filterOutLegalPages,
   classifyPageValue,
-} from "../src/workflows/funnel-crawl/page-classification.js";
-import type { CrawlerLogger } from "../src/workflows/funnel-crawl/types.js";
+  filterOutLegalPages,
+} from '../src/workflows/funnel-crawl/page-classification.js';
+import { ScreenshotStore } from '../src/workflows/funnel-crawl/storage/screenshot-store.js';
+import type { CrawlerLogger } from '../src/workflows/funnel-crawl/types.js';
 
-const slug = (u: string) => u.replace(/^https?:\/\//, "").replace(/[^a-z0-9]+/gi, "-").slice(0, 40);
+const slug = (u: string) =>
+  u
+    .replace(/^https?:\/\//, '')
+    .replace(/[^a-z0-9]+/gi, '-')
+    .slice(0, 40);
 
 async function mapShop(startUrl: string): Promise<void> {
   const runId = `leanmap-${slug(startUrl)}`;
@@ -59,7 +63,7 @@ async function mapShop(startUrl: string): Promise<void> {
 
   const all = session.getPages();
   const kept = filterOutLegalPages(all, logger);
-  const pruned = all.filter((p) => classifyPageValue(p.url) === "legal");
+  const pruned = all.filter((p) => classifyPageValue(p.url) === 'legal');
   console.log(`\n  MAP (${kept.length} kept, ${pruned.length} legal pruned):`);
   for (const p of kept) console.log(`    ✓ ${p.pageType.padEnd(24)} ${p.url}`);
   if (pruned.length) {
@@ -71,14 +75,14 @@ async function mapShop(startUrl: string): Promise<void> {
 (async () => {
   const sites = process.argv.slice(2);
   if (sites.length === 0) {
-    console.error("usage: tsx scripts/eshop-map-lean.ts <url...>");
+    console.error('usage: tsx scripts/eshop-map-lean.ts <url...>');
     process.exit(1);
   }
   for (const s of sites) {
     console.log(`\n════════════════ ${s} ════════════════`);
     await mapShop(s).catch((e) =>
-      console.error(`  FATAL: ${(e instanceof Error ? e.message : String(e)).split("\n")[0]}`),
+      console.error(`  FATAL: ${(e instanceof Error ? e.message : String(e)).split('\n')[0]}`),
     );
   }
-  console.log("\nDONE");
+  console.log('\nDONE');
 })();

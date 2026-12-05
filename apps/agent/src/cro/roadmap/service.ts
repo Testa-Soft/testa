@@ -2,37 +2,34 @@
  * Roadmap service — generates strategic CRO roadmaps via Claude (preferred) or Gemini (fallback).
  */
 
-import type Anthropic from "@anthropic-ai/sdk";
-import type { GoogleGenAI } from "@google/genai";
-import { z } from "zod";
+import type Anthropic from '@anthropic-ai/sdk';
+import type { GoogleGenAI } from '@google/genai';
+import { z } from 'zod';
+import { generateWithGeminiVertex } from '../../ai/fallback-router.js';
+import { MODELS } from '../../config.js';
+import type { SectionIndexEntry } from '../../workflows/funnel-crawl/schemas.js';
+import { buildAnalysisContextText, formatObservationsAsText } from '../shared/batch-analysis.js';
+import { generateWithClaude } from '../shared/claude-cro.js';
+import { type Db, analysisRepo, roadmapRepo } from '../shared/db.js';
 import {
-  buildRoadmapPrompt,
+  type RoadmapPromptInputs,
+  buildCompetitivePrompt,
   buildDecisionTreePrompt,
   buildInsightsPrompt,
-  buildCompetitivePrompt,
-  type RoadmapPromptInputs,
-} from "../shared/prompts.js";
-import { parseRangeToNumber, addSlugsToTestIdeas, generateSlug } from "../shared/utils.js";
-import { analysisRepo, roadmapRepo, type Db } from "../shared/db.js";
-import { matchTestsToSections } from "../shared/section-matcher.js";
-import { generateVariationsForMatches, computeVariationUrls } from "../shared/variation-runner.js";
-import { generateWithClaude } from "../shared/claude-cro.js";
-import { generateWithGeminiVertex } from "../../ai/fallback-router.js";
-import {
-  formatObservationsAsText,
-  buildAnalysisContextText,
-} from "../shared/batch-analysis.js";
-import { validateRoadmapCompleteness } from "../shared/roadmap-validator.js";
-import { loadImagePartsForRunId } from "../shared/screenshot-loader.js";
-import { MODELS } from "../../config.js";
-import type { SectionIndexEntry } from "../../workflows/funnel-crawl/schemas.js";
+  buildRoadmapPrompt,
+} from '../shared/prompts.js';
+import { validateRoadmapCompleteness } from '../shared/roadmap-validator.js';
+import { loadImagePartsForRunId } from '../shared/screenshot-loader.js';
+import { matchTestsToSections } from '../shared/section-matcher.js';
 import type {
+  ImagePart,
+  RoadmapOptions,
   RoadmapResult,
   RoadmapVariation,
-  RoadmapOptions,
   TestIdea,
-  ImagePart,
-} from "../shared/types.js";
+} from '../shared/types.js';
+import { addSlugsToTestIdeas, generateSlug, parseRangeToNumber } from '../shared/utils.js';
+import { computeVariationUrls, generateVariationsForMatches } from '../shared/variation-runner.js';
 
 /**
  * Branch schema used by `decisionTreePartialSchema` — must accept BOTH the
@@ -42,246 +39,262 @@ import type {
  * (`roadmap-validator.ts`) enforces presence at the right path for the
  * right code path.
  */
-const branchSchema = z.object({
-  // recommendation: z.string(),  // disabled — re-enable when recommendation feature is needed
-  interpretation: z.string().optional(),
-  analysis: z.object({
-    outcome: z.string(),
-    summary: z.string(),
-    insights: z.array(z.object({ title: z.string(), body: z.string() })).default([]),
-    // Retired field — no longer requested from the model. Kept optional so
-    // pre-existing audits that stored a conclusion still parse on read.
-    conclusion: z.string().optional(),
-  }).optional(),
-  nextTest: z.object({
-    bridge: z.string().optional(),
-    testIdea: z.string(),
-    hypothesis: z.string(),
-    rationale: z.string(),
-  }).optional(),
-  nextNodeId: z.string(),
-}).passthrough();
-
-const roadmapZodSchema = z.object({
-  id: z.string(),
-  summary: z.string(),
-  totalRevenueImpact: z.string(),
-  // Objective-driven metric tile. Optional: reports predating these fields must still parse.
-  primaryMetricLabel: z.string().optional(),
-  primaryMetricValue: z.string().optional(),
-  rpvImprovement: z.string(),
-  heuristicAnalysis: z.object({
-    usability: z.string(),
-    usabilityScore: z.number().default(5),
-    clarity: z.string(),
-    clarityScore: z.number().default(5),
-    friction: z.string(),
-    frictionScore: z.number().default(5),
-    trust: z.string(),
-    trustScore: z.number().default(5),
-    style: z.string(),
-    styleScore: z.number().default(5),
-  }),
-  designSystemInsights: z.string(),
-  copywritingInsights: z.string(),
-  businessModelAnalysis: z.string(),
-  // Optional: reports generated before these fields existed must still parse.
-  keyFinding: z.string().optional(),
-  insightsSummary: z.string().optional(),
-  holisticStrategy: z.array(
-    z.object({
-      id: z.string(),
-      channel: z.string(),
-      recommendation: z.string(),
-    }),
-  ),
-  decisionTree: z.object({
-    rootNodeId: z.string(),
-    nodes: z.array(
-      z.object({
-        id: z.string(),
-        name: z.string(),
+const branchSchema = z
+  .object({
+    // recommendation: z.string(),  // disabled — re-enable when recommendation feature is needed
+    interpretation: z.string().optional(),
+    analysis: z
+      .object({
+        outcome: z.string(),
+        summary: z.string(),
+        insights: z.array(z.object({ title: z.string(), body: z.string() })).default([]),
+        // Retired field — no longer requested from the model. Kept optional so
+        // pre-existing audits that stored a conclusion still parse on read.
+        conclusion: z.string().optional(),
+      })
+      .optional(),
+    nextTest: z
+      .object({
+        bridge: z.string().optional(),
+        testIdea: z.string(),
         hypothesis: z.string(),
-        impactScore: z.number().transform((n) => n > 10 ? Math.round(n / 10) : n),
         rationale: z.string(),
-        estimatedConversionUplift: z.string(),
-        estimatedRevenueImpact: z.string(),
-        branches: z.object({
-          win: branchSchema,
-          loss: branchSchema,
-          inconclusive: branchSchema,
-        }),
-      }),
-    ),
-  }),
-  competitivePositioning: z.object({
-    description: z.string(),
-    competitors: z.array(
+      })
+      .optional(),
+    nextNodeId: z.string(),
+  })
+  .passthrough();
+
+const roadmapZodSchema = z
+  .object({
+    id: z.string(),
+    summary: z.string(),
+    totalRevenueImpact: z.string(),
+    // Objective-driven metric tile. Optional: reports predating these fields must still parse.
+    primaryMetricLabel: z.string().optional(),
+    primaryMetricValue: z.string().optional(),
+    rpvImprovement: z.string(),
+    heuristicAnalysis: z.object({
+      usability: z.string(),
+      usabilityScore: z.number().default(5),
+      clarity: z.string(),
+      clarityScore: z.number().default(5),
+      friction: z.string(),
+      frictionScore: z.number().default(5),
+      trust: z.string(),
+      trustScore: z.number().default(5),
+      style: z.string(),
+      styleScore: z.number().default(5),
+    }),
+    designSystemInsights: z.string(),
+    copywritingInsights: z.string(),
+    businessModelAnalysis: z.string(),
+    // Optional: reports generated before these fields existed must still parse.
+    keyFinding: z.string().optional(),
+    insightsSummary: z.string().optional(),
+    holisticStrategy: z.array(
       z.object({
         id: z.string(),
-        name: z.string(),
-        // Competitor homepage. Optional-with-default rather than required:
-        // web_search occasionally names a competitor it cannot resolve a
-        // clean URL for, and failing the whole competitive block over a
-        // missing link is far worse than an empty string.
-        website: z.string().default(""),
-        philosophy: z.string(),
-        freeTier: z.string(),
-        entryPaidPrice: z.string(),
-        valueMetric: z.string(),
-        enterpriseApproach: z.string(),
-        keyStrength: z.string(),
-        keyVulnerability: z.string(),
-        scores: z.object({
-          usability: z.number(),
-          clarity: z.number(),
-          friction: z.number(),
-          trust: z.number(),
-          style: z.number(),
-        }),
+        channel: z.string(),
+        recommendation: z.string(),
       }),
     ),
-    insight: z.string(),
-  }),
-}).passthrough();
+    decisionTree: z.object({
+      rootNodeId: z.string(),
+      nodes: z.array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          hypothesis: z.string(),
+          impactScore: z.number().transform((n) => (n > 10 ? Math.round(n / 10) : n)),
+          rationale: z.string(),
+          estimatedConversionUplift: z.string(),
+          estimatedRevenueImpact: z.string(),
+          branches: z.object({
+            win: branchSchema,
+            loss: branchSchema,
+            inconclusive: branchSchema,
+          }),
+        }),
+      ),
+    }),
+    competitivePositioning: z.object({
+      description: z.string(),
+      competitors: z.array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          // Competitor homepage. Optional-with-default rather than required:
+          // web_search occasionally names a competitor it cannot resolve a
+          // clean URL for, and failing the whole competitive block over a
+          // missing link is far worse than an empty string.
+          website: z.string().default(''),
+          philosophy: z.string(),
+          freeTier: z.string(),
+          entryPaidPrice: z.string(),
+          valueMetric: z.string(),
+          enterpriseApproach: z.string(),
+          keyStrength: z.string(),
+          keyVulnerability: z.string(),
+          scores: z.object({
+            usability: z.number(),
+            clarity: z.number(),
+            friction: z.number(),
+            trust: z.number(),
+            style: z.number(),
+          }),
+        }),
+      ),
+      insight: z.string(),
+    }),
+  })
+  .passthrough();
 
 const ROADMAP_SYSTEM = `You are a world-class CRO Strategist and Business Consultant. You specialize in A/B testing roadmaps, conversion optimization, competitive analysis, and business growth strategy. Respond with structured JSON only.`;
 
 // ── Partial schemas for parallel roadmap calls ──
 
-export const decisionTreePartialSchema = z.object({
-  id: z.string(),
-  summary: z.string(),
-  totalRevenueImpact: z.string(),
-  // Objective-driven metric tile. Optional: reports predating these fields must still parse.
-  primaryMetricLabel: z.string().optional(),
-  primaryMetricValue: z.string().optional(),
-  rpvImprovement: z.string(),
-  decisionTree: z.object({
-    rootNodeId: z.string(),
-    nodes: z.array(
-      z.object({
-        id: z.string(),
-        name: z.string(),
-        hypothesis: z.string(),
-        impactScore: z.number().transform((n) => n > 10 ? Math.round(n / 10) : n),
-        rationale: z.string(),
-        estimatedConversionUplift: z.string(),
-        estimatedRevenueImpact: z.string(),
-        targetPage: z.string().optional(),
-        targetSectionRole: z.string().optional(),
-        targetSectionHook: z.string().optional(),
-        branches: z.object({
-          win: branchSchema,
-          loss: branchSchema,
-          inconclusive: branchSchema,
+export const decisionTreePartialSchema = z
+  .object({
+    id: z.string(),
+    summary: z.string(),
+    totalRevenueImpact: z.string(),
+    // Objective-driven metric tile. Optional: reports predating these fields must still parse.
+    primaryMetricLabel: z.string().optional(),
+    primaryMetricValue: z.string().optional(),
+    rpvImprovement: z.string(),
+    decisionTree: z.object({
+      rootNodeId: z.string(),
+      nodes: z.array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          hypothesis: z.string(),
+          impactScore: z.number().transform((n) => (n > 10 ? Math.round(n / 10) : n)),
+          rationale: z.string(),
+          estimatedConversionUplift: z.string(),
+          estimatedRevenueImpact: z.string(),
+          targetPage: z.string().optional(),
+          targetSectionRole: z.string().optional(),
+          targetSectionHook: z.string().optional(),
+          branches: z.object({
+            win: branchSchema,
+            loss: branchSchema,
+            inconclusive: branchSchema,
+          }),
         }),
-      }),
-    ),
-  }),
-  holisticStrategy: z.array(
-    z.object({
-      id: z.string(),
-      channel: z.string(),
-      recommendation: z.string(),
+      ),
     }),
-  ),
-}).passthrough();
-
-export const insightsPartialSchema = z.object({
-  heuristicAnalysis: z.object({
-    usability: z.string(),
-    usabilityScore: z.number().default(5),
-    clarity: z.string(),
-    clarityScore: z.number().default(5),
-    friction: z.string(),
-    frictionScore: z.number().default(5),
-    trust: z.string(),
-    trustScore: z.number().default(5),
-    style: z.string(),
-    styleScore: z.number().default(5),
-  }),
-  designSystemInsights: z.string(),
-  copywritingInsights: z.string(),
-  businessModelAnalysis: z.string(),
-  // Optional: insight objects cached before these fields existed must still parse.
-  keyFinding: z.string().optional(),
-  insightsSummary: z.string().optional(),
-}).passthrough();
-
-export const competitivePartialSchema = z.object({
-  competitivePositioning: z.object({
-    description: z.string(),
-    competitors: z.array(
+    holisticStrategy: z.array(
       z.object({
         id: z.string(),
-        name: z.string(),
-        // Competitor homepage. Optional-with-default rather than required:
-        // web_search occasionally names a competitor it cannot resolve a
-        // clean URL for, and failing the whole competitive block over a
-        // missing link is far worse than an empty string.
-        website: z.string().default(""),
-        philosophy: z.string(),
-        freeTier: z.string(),
-        entryPaidPrice: z.string(),
-        valueMetric: z.string(),
-        enterpriseApproach: z.string(),
-        keyStrength: z.string(),
-        keyVulnerability: z.string(),
-        scores: z.object({
-          usability: z.number(),
-          clarity: z.number(),
-          friction: z.number(),
-          trust: z.number(),
-          style: z.number(),
-        }),
+        channel: z.string(),
+        recommendation: z.string(),
       }),
     ),
-    insight: z.string(),
-  }),
-}).passthrough();
+  })
+  .passthrough();
+
+export const insightsPartialSchema = z
+  .object({
+    heuristicAnalysis: z.object({
+      usability: z.string(),
+      usabilityScore: z.number().default(5),
+      clarity: z.string(),
+      clarityScore: z.number().default(5),
+      friction: z.string(),
+      frictionScore: z.number().default(5),
+      trust: z.string(),
+      trustScore: z.number().default(5),
+      style: z.string(),
+      styleScore: z.number().default(5),
+    }),
+    designSystemInsights: z.string(),
+    copywritingInsights: z.string(),
+    businessModelAnalysis: z.string(),
+    // Optional: insight objects cached before these fields existed must still parse.
+    keyFinding: z.string().optional(),
+    insightsSummary: z.string().optional(),
+  })
+  .passthrough();
+
+export const competitivePartialSchema = z
+  .object({
+    competitivePositioning: z.object({
+      description: z.string(),
+      competitors: z.array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          // Competitor homepage. Optional-with-default rather than required:
+          // web_search occasionally names a competitor it cannot resolve a
+          // clean URL for, and failing the whole competitive block over a
+          // missing link is far worse than an empty string.
+          website: z.string().default(''),
+          philosophy: z.string(),
+          freeTier: z.string(),
+          entryPaidPrice: z.string(),
+          valueMetric: z.string(),
+          enterpriseApproach: z.string(),
+          keyStrength: z.string(),
+          keyVulnerability: z.string(),
+          scores: z.object({
+            usability: z.number(),
+            clarity: z.number(),
+            friction: z.number(),
+            trust: z.number(),
+            style: z.number(),
+          }),
+        }),
+      ),
+      insight: z.string(),
+    }),
+  })
+  .passthrough();
 
 // ── Per-node schemas for 2-phase decision tree generation ──
 
 /** Phase 1: Tree structure only — nodes without branch content. */
-export const treeStructureSchema = z.object({
-  id: z.string(),
-  summary: z.string(),
-  totalRevenueImpact: z.string(),
-  // Objective-driven metric tile. Optional: reports predating these fields must still parse.
-  primaryMetricLabel: z.string().optional(),
-  primaryMetricValue: z.string().optional(),
-  rpvImprovement: z.string(),
-  decisionTree: z.object({
-    rootNodeId: z.string(),
-    nodes: z.array(
+export const treeStructureSchema = z
+  .object({
+    id: z.string(),
+    summary: z.string(),
+    totalRevenueImpact: z.string(),
+    // Objective-driven metric tile. Optional: reports predating these fields must still parse.
+    primaryMetricLabel: z.string().optional(),
+    primaryMetricValue: z.string().optional(),
+    rpvImprovement: z.string(),
+    decisionTree: z.object({
+      rootNodeId: z.string(),
+      nodes: z.array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          hypothesis: z.string(),
+          impactScore: z.number().transform((n) => (n > 10 ? Math.round(n / 10) : n)),
+          rationale: z.string(),
+          estimatedConversionUplift: z.string(),
+          estimatedRevenueImpact: z.string(),
+          targetPage: z.string().optional(),
+          targetSectionRole: z.string().optional(),
+          targetSectionHook: z.string().optional(),
+          branches: z.object({
+            win: z.object({ nextNodeId: z.string() }),
+            loss: z.object({ nextNodeId: z.string() }),
+            inconclusive: z.object({ nextNodeId: z.string() }),
+          }),
+        }),
+      ),
+    }),
+    holisticStrategy: z.array(
       z.object({
         id: z.string(),
-        name: z.string(),
-        hypothesis: z.string(),
-        impactScore: z.number().transform((n) => n > 10 ? Math.round(n / 10) : n),
-        rationale: z.string(),
-        estimatedConversionUplift: z.string(),
-        estimatedRevenueImpact: z.string(),
-        targetPage: z.string().optional(),
-        targetSectionRole: z.string().optional(),
-        targetSectionHook: z.string().optional(),
-        branches: z.object({
-          win: z.object({ nextNodeId: z.string() }),
-          loss: z.object({ nextNodeId: z.string() }),
-          inconclusive: z.object({ nextNodeId: z.string() }),
-        }),
+        channel: z.string(),
+        recommendation: z.string(),
       }),
     ),
-  }),
-  holisticStrategy: z.array(
-    z.object({
-      id: z.string(),
-      channel: z.string(),
-      recommendation: z.string(),
-    }),
-  ),
-}).passthrough();
+  })
+  .passthrough();
 
 /**
  * Per-insight schema inside a branch's analysis. Title is short and
@@ -303,40 +316,44 @@ const branchInsightSchema = z.object({
  * Backward-compat: keeps `interpretation` as an optional fallback so
  * pre-migration audits already in flight can still validate.
  */
-const branchContentSchema = z.object({
-  analysis: z.object({
-    outcome: z.string(),
-    summary: z.string(),
-    insights: z.array(branchInsightSchema).default([]),
-    // Retired field — no longer requested from the model. Kept optional so
-    // pre-existing audits that stored a conclusion still parse on read.
-    conclusion: z.string().optional(),
-  }),
-  nextTest: z.object({
-    bridge: z.string().optional(),
-    testIdea: z.string(),
-    hypothesis: z.string(),
-    rationale: z.string(),
-  }),
-  /**
-   * Multi-channel exploitation plan — restored from the POC roadmap
-   * shape. Tells the operator how to take the test outcome (win or loss)
-   * and apply it across email / paid / on-site / post-purchase. This is
-   * the most operationally useful per-branch field — what colleagues
-   * actually take to marketing & engineering. Optional during the
-   * rollout so older audits without it still validate.
-   */
-  recommendation: z.string().optional(),
-  // Legacy field — emitted by old audits, ignored by the new frontend path.
-  interpretation: z.string().optional(),
-}).passthrough();
+const branchContentSchema = z
+  .object({
+    analysis: z.object({
+      outcome: z.string(),
+      summary: z.string(),
+      insights: z.array(branchInsightSchema).default([]),
+      // Retired field — no longer requested from the model. Kept optional so
+      // pre-existing audits that stored a conclusion still parse on read.
+      conclusion: z.string().optional(),
+    }),
+    nextTest: z.object({
+      bridge: z.string().optional(),
+      testIdea: z.string(),
+      hypothesis: z.string(),
+      rationale: z.string(),
+    }),
+    /**
+     * Multi-channel exploitation plan — restored from the POC roadmap
+     * shape. Tells the operator how to take the test outcome (win or loss)
+     * and apply it across email / paid / on-site / post-purchase. This is
+     * the most operationally useful per-branch field — what colleagues
+     * actually take to marketing & engineering. Optional during the
+     * rollout so older audits without it still validate.
+     */
+    recommendation: z.string().optional(),
+    // Legacy field — emitted by old audits, ignored by the new frontend path.
+    interpretation: z.string().optional(),
+  })
+  .passthrough();
 
 /** Phase 2: Branch content for a single node (3 outcomes, no nextNodeId). */
-export const nodeBranchesSchema = z.object({
-  win: branchContentSchema,
-  loss: branchContentSchema,
-  inconclusive: branchContentSchema,
-}).passthrough();
+export const nodeBranchesSchema = z
+  .object({
+    win: branchContentSchema,
+    loss: branchContentSchema,
+    inconclusive: branchContentSchema,
+  })
+  .passthrough();
 
 // ── Shared field descriptions ──
 // These fields appear in three different schema hints. Defining the text once
@@ -540,7 +557,9 @@ export interface RoadmapService {
     trafficVolume?: string;
     monthlyTransactions?: string;
     conversionRate?: string;
-  }): Promise<RoadmapResult & { roadmapId: string; shareUrl: string; variations: readonly RoadmapVariation[] }>;
+  }): Promise<
+    RoadmapResult & { roadmapId: string; shareUrl: string; variations: readonly RoadmapVariation[] }
+  >;
   save(roadmapData: unknown): Promise<string>;
   getById(id: string): Promise<RoadmapResult | null>;
 }
@@ -557,7 +576,7 @@ export function createRoadmapService(
     opts: RoadmapOptions,
     prompt: string,
   ): Promise<RoadmapResult> {
-    console.log(">>> STARTING AI ROADMAP GENERATION with provider: claude (single-call)");
+    console.log('>>> STARTING AI ROADMAP GENERATION with provider: claude (single-call)');
     const startTime = Date.now();
 
     const result = await generateWithClaude(anthropic, {
@@ -587,14 +606,14 @@ export function createRoadmapService(
     imageParts: readonly ImagePart[] = [],
   ): Promise<RoadmapResult> {
     const skippedCalls: string[] = [];
-    if (cached?.insights) skippedCalls.push("B (insights — cached)");
-    if (cached?.competitive) skippedCalls.push("C (competitive — cached)");
+    if (cached?.insights) skippedCalls.push('B (insights — cached)');
+    if (cached?.competitive) skippedCalls.push('C (competitive — cached)');
     const callCount = 3 - skippedCalls.length;
     console.log(
       `>>> STARTING PARALLEL AI ROADMAP GENERATION (${callCount} calls` +
-        (imageParts.length > 0 ? `, ${imageParts.length} screenshots` : ", text-only") +
+        (imageParts.length > 0 ? `, ${imageParts.length} screenshots` : ', text-only') +
         `)` +
-        (skippedCalls.length > 0 ? ` — skipping: ${skippedCalls.join(", ")}` : ""),
+        (skippedCalls.length > 0 ? ` — skipping: ${skippedCalls.join(', ')}` : ''),
     );
     const startTime = Date.now();
 
@@ -605,7 +624,8 @@ export function createRoadmapService(
       (async () => {
         console.log(
           `[CRO:roadmap:parallel] Call A: Decision tree + holistic strategy` +
-            (imageParts.length > 0 ? ` + ${imageParts.length} screenshots` : "") + `...`,
+            (imageParts.length > 0 ? ` + ${imageParts.length} screenshots` : '') +
+            `...`,
         );
         const callStart = Date.now();
         const r = await generateWithClaude(anthropic!, {
@@ -627,10 +647,10 @@ export function createRoadmapService(
       // Call B: Heuristic + design/copy/business insights (Haiku — simpler task)
       (async () => {
         if (cached?.insights) {
-          console.log("[CRO:roadmap:parallel] Call B: Using cached insights (skipped)");
+          console.log('[CRO:roadmap:parallel] Call B: Using cached insights (skipped)');
           return cached.insights;
         }
-        console.log("[CRO:roadmap:parallel] Call B: Heuristic + insights...");
+        console.log('[CRO:roadmap:parallel] Call B: Heuristic + insights...');
         const callStart = Date.now();
         try {
           const r = await generateWithClaude(anthropic!, {
@@ -646,27 +666,27 @@ export function createRoadmapService(
           return r;
         } catch (err) {
           console.warn(
-            "[CRO:roadmap:parallel] Call B FAILED, using placeholder insights:",
+            '[CRO:roadmap:parallel] Call B FAILED, using placeholder insights:',
             err instanceof Error ? err.message : err,
           );
           return {
             heuristicAnalysis: {
-              usability: "Assessment unavailable — analysis call failed.",
+              usability: 'Assessment unavailable — analysis call failed.',
               usabilityScore: 5,
-              clarity: "Assessment unavailable — analysis call failed.",
+              clarity: 'Assessment unavailable — analysis call failed.',
               clarityScore: 5,
-              friction: "Assessment unavailable — analysis call failed.",
+              friction: 'Assessment unavailable — analysis call failed.',
               frictionScore: 5,
-              trust: "Assessment unavailable — analysis call failed.",
+              trust: 'Assessment unavailable — analysis call failed.',
               trustScore: 5,
-              style: "Assessment unavailable — analysis call failed.",
+              style: 'Assessment unavailable — analysis call failed.',
               styleScore: 5,
             },
-            designSystemInsights: "Design system insights unavailable — analysis call failed.",
-            copywritingInsights: "Copywriting insights unavailable — analysis call failed.",
-            businessModelAnalysis: "Business model analysis unavailable — analysis call failed.",
-            keyFinding: "",
-            insightsSummary: "",
+            designSystemInsights: 'Design system insights unavailable — analysis call failed.',
+            copywritingInsights: 'Copywriting insights unavailable — analysis call failed.',
+            businessModelAnalysis: 'Business model analysis unavailable — analysis call failed.',
+            keyFinding: '',
+            insightsSummary: '',
           };
         }
       })(),
@@ -679,10 +699,10 @@ export function createRoadmapService(
       // is unchanged. (Mirrors the CompetitiveResearcher agent.)
       (async () => {
         if (cached?.competitive) {
-          console.log("[CRO:roadmap:parallel] Call C: Using cached competitive (skipped)");
+          console.log('[CRO:roadmap:parallel] Call C: Using cached competitive (skipped)');
           return cached.competitive;
         }
-        console.log("[CRO:roadmap:parallel] Call C: Competitive positioning (Gemini)...");
+        console.log('[CRO:roadmap:parallel] Call C: Competitive positioning (Gemini)...');
         const callStart = Date.now();
         const corePrompt = buildCompetitivePrompt(promptInputs);
         // No schema block here — generateWithGeminiVertex appends its own from
@@ -705,9 +725,9 @@ knowledge of this market plus the observations above. For each competitor:
             imageParts: [],
             schema: competitivePartialSchema,
             schemaHint: COMPETITIVE_SCHEMA_HINT,
-            op: "competitive_research",
-            taskName: "competitive-researcher",
-            promptName: "roadmap.system",
+            op: 'competitive_research',
+            taskName: 'competitive-researcher',
+            promptName: 'roadmap.system',
           });
           console.log(
             `[CRO:roadmap:parallel] Call C done in ${Date.now() - callStart}ms — ` +
@@ -716,14 +736,14 @@ knowledge of this market plus the observations above. For each competitor:
           return validated;
         } catch (err) {
           console.warn(
-            "[CRO:roadmap:parallel] Call C FAILED, using empty placeholder:",
+            '[CRO:roadmap:parallel] Call C FAILED, using empty placeholder:',
             err instanceof Error ? err.message : err,
           );
           return {
             competitivePositioning: {
-              description: "Competitive analysis unavailable — Gemini competitive call failed.",
+              description: 'Competitive analysis unavailable — Gemini competitive call failed.',
               competitors: [],
-              insight: "Unable to generate competitive insights at this time.",
+              insight: 'Unable to generate competitive insights at this time.',
             },
           };
         }
@@ -757,7 +777,7 @@ knowledge of this market plus the observations above. For each competitor:
     if (!validation.valid) {
       console.warn(
         `[CRO:roadmap:parallel] Roadmap has ${validation.issues.length} validation issues: ` +
-          validation.issues.map((i) => `${i.field}: ${i.problem}`).join("; "),
+          validation.issues.map((i) => `${i.field}: ${i.problem}`).join('; '),
       );
     }
 
@@ -773,8 +793,8 @@ knowledge of this market plus the observations above. For each competitor:
     },
   ): Promise<RoadmapResult & { roadmapId: string; shareUrl: string }> {
     const totalStart = Date.now();
-    const trafficNum = parseRangeToNumber(opts.trafficVolume ?? "");
-    const transNum = parseRangeToNumber(opts.monthlyTransactions ?? "");
+    const trafficNum = parseRangeToNumber(opts.trafficVolume ?? '');
+    const transNum = parseRangeToNumber(opts.monthlyTransactions ?? '');
     let baselineCR = 0;
     if (trafficNum > 0 && transNum > 0) {
       baselineCR = (transNum / trafficNum) * 100;
@@ -828,8 +848,7 @@ knowledge of this market plus the observations above. For each competitor:
 
     // Auto-save roadmap and return ID + share URL
     const roadmapId =
-      Math.random().toString(36).substring(2, 15) +
-      Math.random().toString(36).substring(2, 15);
+      Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
     await roadmapRepo.save(db, roadmapId, JSON.stringify(roadmapResult));
     console.log(`[CRO:roadmap] Saved roadmapId=${roadmapId}`);
 
@@ -850,7 +869,7 @@ knowledge of this market plus the observations above. For each competitor:
 
       const raw = await analysisRepo.getById(db, opts.analysisId);
       if (!raw) {
-        throw Object.assign(new Error("Analysis not found."), {
+        throw Object.assign(new Error('Analysis not found.'), {
           statusCode: 404,
         });
       }
@@ -859,13 +878,12 @@ knowledge of this market plus the observations above. For each competitor:
       const stored = JSON.parse(raw);
       const analysisResult = stored.result ?? stored;
       const storedRunId: string | undefined = stored.runId;
-      const storedSectionIndex: SectionIndexEntry[] =
-        stored.sectionIndex ?? [];
+      const storedSectionIndex: SectionIndexEntry[] = stored.sectionIndex ?? [];
       const storedObservations = stored.observations;
       const cachedInsights = stored.insights;
       const cachedCompetitive = stored.competitive;
       console.log(
-        `[CRO:roadmap:fromAnalysis] Stored data — runId=${storedRunId ?? "none"}, ` +
+        `[CRO:roadmap:fromAnalysis] Stored data — runId=${storedRunId ?? 'none'}, ` +
           `sectionIndex=${storedSectionIndex.length}, ` +
           `testIdeas=${(analysisResult.testIdeas ?? []).length}, ` +
           `observations=${storedObservations?.length ?? 0} batches, ` +
@@ -873,59 +891,51 @@ knowledge of this market plus the observations above. For each competitor:
       );
 
       // Ensure test ideas have slugs
-      const testIdeas = addSlugsToTestIdeas(
-        (analysisResult.testIdeas ?? []) as TestIdea[],
-      );
+      const testIdeas = addSlugsToTestIdeas((analysisResult.testIdeas ?? []) as TestIdea[]);
 
       // Filter test ideas by slugs (preferred) or names (backward compat)
       let resolvedTests: TestIdea[];
       let filterMethod: string;
-      if (
-        opts.likedSlugs &&
-        Array.isArray(opts.likedSlugs) &&
-        opts.likedSlugs.length > 0
-      ) {
-        resolvedTests = testIdeas.filter((t) =>
-          opts.likedSlugs!.includes(t.slug),
-        );
-        filterMethod = "likedSlugs";
+      if (opts.likedSlugs && Array.isArray(opts.likedSlugs) && opts.likedSlugs.length > 0) {
+        resolvedTests = testIdeas.filter((t) => opts.likedSlugs!.includes(t.slug));
+        filterMethod = 'likedSlugs';
       } else if (
         opts.likedIdeaNames &&
         Array.isArray(opts.likedIdeaNames) &&
         opts.likedIdeaNames.length > 0
       ) {
-        resolvedTests = testIdeas.filter((t) =>
-          opts.likedIdeaNames!.includes(t.name),
-        );
-        filterMethod = "likedIdeaNames";
+        resolvedTests = testIdeas.filter((t) => opts.likedIdeaNames!.includes(t.name));
+        filterMethod = 'likedIdeaNames';
       } else {
         resolvedTests = testIdeas;
-        filterMethod = "all (no filter)";
+        filterMethod = 'all (no filter)';
       }
       console.log(
         `[CRO:roadmap:fromAnalysis] Resolved ${resolvedTests.length}/${testIdeas.length} tests via ${filterMethod}: ` +
-          resolvedTests.map((t) => `"${t.slug ?? t.name}"`).join(", "),
+          resolvedTests.map((t) => `"${t.slug ?? t.name}"`).join(', '),
       );
 
       // Ideas the operator explicitly rejected — matched the same way as
       // likedSlugs so the ids line up. Passed to the roadmap prompt as a hard
       // negative constraint so padding can't reintroduce them.
       const dislikedTests: TestIdea[] =
-        opts.dislikedSlugs &&
-        Array.isArray(opts.dislikedSlugs) &&
-        opts.dislikedSlugs.length > 0
+        opts.dislikedSlugs && Array.isArray(opts.dislikedSlugs) && opts.dislikedSlugs.length > 0
           ? testIdeas.filter((t) => opts.dislikedSlugs!.includes(t.slug))
           : [];
       if (dislikedTests.length > 0) {
         console.log(
           `[CRO:roadmap:fromAnalysis] Excluding ${dislikedTests.length} disliked test(s): ` +
-            dislikedTests.map((t) => `"${t.slug ?? t.name}"`).join(", "),
+            dislikedTests.map((t) => `"${t.slug ?? t.name}"`).join(', '),
         );
       }
 
       // Always build text context for the parallel roadmap path (no images needed)
       let observationsText: string;
-      if (storedObservations && Array.isArray(storedObservations) && storedObservations.length > 0) {
+      if (
+        storedObservations &&
+        Array.isArray(storedObservations) &&
+        storedObservations.length > 0
+      ) {
         observationsText = formatObservationsAsText(storedObservations);
         console.log(
           `[CRO:roadmap:fromAnalysis] Built observationsText from ${storedObservations.length} stored batches (${observationsText.length} chars)`,
@@ -939,21 +949,18 @@ knowledge of this market plus the observations above. For each competitor:
 
       const objective =
         opts.objective ??
-        (opts.conversionRate
-          ? "Quiz Funnel Optimization"
-          : "General conversion optimization");
+        (opts.conversionRate ? 'Quiz Funnel Optimization' : 'General conversion optimization');
       const trafficVolume =
         opts.trafficVolume ??
-        (opts.conversionRate
-          ? `Current CR: ${opts.conversionRate}`
-          : "Unknown");
-      const monthlyTransactions = opts.monthlyTransactions ?? "Unknown";
+        (opts.conversionRate ? `Current CR: ${opts.conversionRate}` : 'Unknown');
+      const monthlyTransactions = opts.monthlyTransactions ?? 'Unknown';
 
       // Pre-compute deterministic variation URLs (no I/O)
       const variationRunId = `roadmap-var-${Date.now()}`;
-      const matches = storedRunId && storedSectionIndex.length > 0
-        ? matchTestsToSections(resolvedTests, storedSectionIndex)
-        : [];
+      const matches =
+        storedRunId && storedSectionIndex.length > 0
+          ? matchTestsToSections(resolvedTests, storedSectionIndex)
+          : [];
       const variations = computeVariationUrls(matches, variationRunId, appUrl);
 
       if (matches.length > 0) {
@@ -967,7 +974,7 @@ knowledge of this market plus the observations above. For each competitor:
         }
       } else {
         console.log(
-          `[CRO:roadmap:fromAnalysis] Skipping variations — runId=${storedRunId ?? "none"}, ` +
+          `[CRO:roadmap:fromAnalysis] Skipping variations — runId=${storedRunId ?? 'none'}, ` +
             `sectionIndex=${storedSectionIndex.length}, matches=${matches.length}`,
         );
       }
@@ -1009,9 +1016,7 @@ knowledge of this market plus the observations above. For each competitor:
       // Merge pre-computed variation URLs into decision tree nodes
       let enrichedResult = roadmapResult;
       if (variations.length > 0) {
-        const slugToUrl = new Map(
-          variations.map((v) => [v.testSlug, v.variationUrl]),
-        );
+        const slugToUrl = new Map(variations.map((v) => [v.testSlug, v.variationUrl]));
         const enrichedNodes = roadmapResult.decisionTree.nodes.map((node) => {
           const nodeSlug = generateSlug(node.name);
           const variationUrl = slugToUrl.get(nodeSlug);
@@ -1059,8 +1064,7 @@ knowledge of this market plus the observations above. For each competitor:
 
     async save(roadmapData) {
       const id =
-        Math.random().toString(36).substring(2, 15) +
-        Math.random().toString(36).substring(2, 15);
+        Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
       await roadmapRepo.save(db, id, JSON.stringify(roadmapData));
       return id;
     },

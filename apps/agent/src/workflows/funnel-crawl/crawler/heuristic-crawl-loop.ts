@@ -1,42 +1,32 @@
-import type { Page } from "playwright";
-import type { ClaudeClient } from "../../../ai/claude-client.js";
-import type { CrawlerLogger, PageSnapshot } from "../types.js";
-import type { CrawlSession } from "./crawl-session.js";
-import type { ScreenshotStore } from "../storage/screenshot-store.js";
+import type { Page } from 'playwright';
+import type { ClaudeClient } from '../../../ai/claude-client.js';
+import { LlmUnavailableError } from '../../../core/errors.js';
+import { normalizeWebsiteUrl } from '../../../shared/url.js';
 import {
+  dismissPopups,
   extractPageSnapshot,
   snapshotDiff,
-  dismissPopups,
   waitForSettle,
-} from "../browser/page-utils.js";
-import {
-  executeAdvanceAction,
-  executeFillAction,
-  preparePageForCrawling,
-} from "./actions.js";
-import { detectOverlay } from "./detect-overlay.js";
-import { detectMode, isLegacyModeForced } from "../mode/detect-mode.js";
-import type { Mode } from "../mode/types.js";
-import { getPolicyForMode } from "../mode/policy.js";
-import {
-  runEcommerceCrawl,
-  isEcommerceSubagentEnabled,
-} from "../ecommerce/run-ecommerce-crawl.js";
-import {
-  createPopupCaptureContext,
-  maybeCapturePromoOverlay,
-} from "./popup-capture.js";
-import { classifyPage } from "./page-classifier.js";
-import { normalizeWebsiteUrl } from "../../../shared/url.js";
-import { getRecipe, scoreLink, type PlannedAction } from "./action-recipes.js";
-import { isAllowedNavigation } from "./url-policy.js";
-import { computeStateKey, RecentStates } from "./state-memory.js";
-import { capturePage, type CaptureResult } from "./capture-page.js";
-import { askLlm } from "./llm-fallback.js";
-import { LlmUnavailableError } from "../../../core/errors.js";
-import { escalateToAgent, type Tier2Attempt } from "./agent-escalation.js";
-import type { TranscriptCollector } from "./transcript.js";
-import type { LlmAction } from "../schemas.js";
+} from '../browser/page-utils.js';
+import { isEcommerceSubagentEnabled, runEcommerceCrawl } from '../ecommerce/run-ecommerce-crawl.js';
+import { detectMode, isLegacyModeForced } from '../mode/detect-mode.js';
+import { getPolicyForMode } from '../mode/policy.js';
+import type { Mode } from '../mode/types.js';
+import type { LlmAction } from '../schemas.js';
+import type { ScreenshotStore } from '../storage/screenshot-store.js';
+import type { CrawlerLogger, PageSnapshot } from '../types.js';
+import { type PlannedAction, getRecipe, scoreLink } from './action-recipes.js';
+import { executeAdvanceAction, executeFillAction, preparePageForCrawling } from './actions.js';
+import { type Tier2Attempt, escalateToAgent } from './agent-escalation.js';
+import { type CaptureResult, capturePage } from './capture-page.js';
+import type { CrawlSession } from './crawl-session.js';
+import { detectOverlay } from './detect-overlay.js';
+import { askLlm } from './llm-fallback.js';
+import { classifyPage } from './page-classifier.js';
+import { createPopupCaptureContext, maybeCapturePromoOverlay } from './popup-capture.js';
+import { RecentStates, computeStateKey } from './state-memory.js';
+import type { TranscriptCollector } from './transcript.js';
+import { isAllowedNavigation } from './url-policy.js';
 
 /** Max consecutive stuck iterations before popping branch or ending. */
 const MAX_CONSECUTIVE_STUCK = 3;
@@ -148,7 +138,7 @@ export async function runHeuristicCrawl(
 ): Promise<void> {
   // Accept incomplete input (`example.com`, `www.example.com/quiz`) — the
   // rest of the loop, and every same-site check, works off the completed URL.
-  const startUrl = normalizeWebsiteUrl(rawStartUrl, "startUrl");
+  const startUrl = normalizeWebsiteUrl(rawStartUrl, 'startUrl');
   const {
     page,
     store,
@@ -163,9 +153,7 @@ export async function runHeuristicCrawl(
 
   const loopStartedAt = Date.now();
   const enoughPagesEffective =
-    enoughPages !== undefined
-      ? Math.min(enoughPages, session.maxPages)
-      : undefined;
+    enoughPages !== undefined ? Math.min(enoughPages, session.maxPages) : undefined;
 
   let iteration = 0;
   let consecutiveStuck = 0;
@@ -184,8 +172,8 @@ export async function runHeuristicCrawl(
   // Same-recipe-at-same-URL detection: if we generate the exact same
   // recipe at the exact same URL twice in a row, we're stuck — skip
   // action execution and force Tier 3 escalation.
-  let lastRecipeFingerprint = "";
-  let lastRecipeUrl = "";
+  let lastRecipeFingerprint = '';
+  let lastRecipeUrl = '';
   let sameRecipeRepeatCount = 0;
 
   // Bounded state awareness: a rolling window of recent state identities.
@@ -197,12 +185,10 @@ export async function runHeuristicCrawl(
   const stateKeyOf = (snap: PageSnapshot, pageUrl: string): string =>
     computeStateKey({
       url: pageUrl,
-      labels: snap.elements
-        .filter((e) => e.tag === "button" || e.tag === "a")
-        .map((e) => e.text),
-      overlay: "",
+      labels: snap.elements.filter((e) => e.tag === 'button' || e.tag === 'a').map((e) => e.text),
+      overlay: '',
       formFields: snap.forms.flatMap((f) =>
-        f.fields.map((fd) => `${fd.tag}:${fd.type ?? ""}:${fd.name ?? ""}`),
+        f.fields.map((fd) => `${fd.tag}:${fd.type ?? ''}:${fd.name ?? ''}`),
       ),
     });
 
@@ -224,7 +210,7 @@ export async function runHeuristicCrawl(
 
   // Navigate to start URL
   logger.info(`Navigating to ${startUrl}`);
-  await page.goto(startUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
+  await page.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForSettle(page, config.waitAfterClick);
   await preparePageForCrawling(page);
   // Capture the landing-page popup (if any) BEFORE dismissing it — for
@@ -249,7 +235,7 @@ export async function runHeuristicCrawl(
   // later phases will branch scoring/budgets/prompts on it.
   let resolvedMode: Mode;
   if (isLegacyModeForced()) {
-    resolvedMode = "funnel";
+    resolvedMode = 'funnel';
     logger.info(`Mode: funnel (forced by CRAWLER_LEGACY_MODE=true)`);
   } else if (opts.modeOverride) {
     resolvedMode = opts.modeOverride;
@@ -259,7 +245,7 @@ export async function runHeuristicCrawl(
     const detection = await detectMode(page, startUrl, initialSnapshot);
     resolvedMode = detection.mode;
     logger.info(
-      `Mode: ${detection.mode} (auto, ${detection.confidence} confidence) — ${detection.signals.join("; ")}`,
+      `Mode: ${detection.mode} (auto, ${detection.confidence} confidence) — ${detection.signals.join('; ')}`,
     );
   }
   // resolvedMode now feeds Phase 3 dials: branch scoring + branch cap.
@@ -271,13 +257,13 @@ export async function runHeuristicCrawl(
   // agent loop that maps the shop's page-type structure, then return —
   // the funnel loop below never runs for these sites. Isolated on purpose so
   // this cannot regress funnel/landing behavior. See ecommerce/run-ecommerce-crawl.ts.
-  if (resolvedMode === "ecommerce" && isEcommerceSubagentEnabled()) {
+  if (resolvedMode === 'ecommerce' && isEcommerceSubagentEnabled()) {
     if (!claude) {
       logger.warning(
-        "Ecommerce subagent enabled but no ClaudeClient provided — falling back to funnel loop",
+        'Ecommerce subagent enabled but no ClaudeClient provided — falling back to funnel loop',
       );
     } else {
-      logger.info("Delegating to ecommerce structure-mapping subagent");
+      logger.info('Delegating to ecommerce structure-mapping subagent');
       await runEcommerceCrawl(startUrl, {
         page,
         store,
@@ -298,10 +284,7 @@ export async function runHeuristicCrawl(
     // Wall-clock budget — exit gracefully with whatever was captured.
     // Defends against slow funnels (disabled buttons, iframe traps,
     // multi-step third-party signups) by bounding total time.
-    if (
-      maxDurationMs !== undefined &&
-      Date.now() - loopStartedAt > maxDurationMs
-    ) {
+    if (maxDurationMs !== undefined && Date.now() - loopStartedAt > maxDurationMs) {
       logger.info(
         `Wall-clock budget reached (${maxDurationMs}ms) — ending crawl with ${session.getPages().length} pages captured`,
       );
@@ -335,9 +318,9 @@ export async function runHeuristicCrawl(
       // pages to free budget for reaching checkout/payment pages.
       const stats = session.getStats();
       if (stats.terminalsFound === 0) {
-        const quizCount = session.getPages().filter(
-          (p) => p.pageType === "quiz" && !p.isTerminal,
-        ).length;
+        const quizCount = session
+          .getPages()
+          .filter((p) => p.pageType === 'quiz' && !p.isTerminal).length;
         if (quizCount > QUIZ_PRUNE_MIN) {
           const pruned = session.pruneQuizPages(QUIZ_SAMPLE_EVERY, QUIZ_KEEP_LAST);
           if (pruned > 0) {
@@ -358,8 +341,8 @@ export async function runHeuristicCrawl(
       logger.info(
         `No new page captured in ${MAX_ITERATIONS_WITHOUT_CAPTURE} iterations — popping branch or ending`,
       );
-      if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
-        logger.info("No more branches — ending crawl");
+      if (!(await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls))) {
+        logger.info('No more branches — ending crawl');
         break;
       }
       stuckPopsInARow++;
@@ -372,7 +355,7 @@ export async function runHeuristicCrawl(
       lastCaptureIteration = iteration;
       consecutiveStuck = 0;
       sameRecipeRepeatCount = 0;
-      lastRecipeFingerprint = "";
+      lastRecipeFingerprint = '';
       continue;
     }
 
@@ -392,13 +375,11 @@ export async function runHeuristicCrawl(
       logger.warning(
         `[iter ${iteration}] Off-origin deviation (${url}) — backpedaling to mainline`,
       );
-      await page
-        .goBack({ waitUntil: "domcontentloaded", timeout: 15_000 })
-        .catch(() => {});
+      await page.goBack({ waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
       await waitForSettle(page, config.waitAfterClick);
       if (!isAllowedNavigation(page.url(), startUrl)) {
         if (!(await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls))) {
-          logger.info("No on-origin branches left after off-origin deviation — ending crawl");
+          logger.info('No on-origin branches left after off-origin deviation — ending crawl');
           break;
         }
       }
@@ -424,7 +405,7 @@ export async function runHeuristicCrawl(
     // If we already found and captured a terminal at this URL, skip it.
     if (terminalUrls.has(url)) {
       logger.info(`[iter ${iteration}] Already captured terminal at this URL — popping branch`);
-      if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
+      if (!(await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls))) {
         break;
       }
       consecutiveStuck = 0;
@@ -449,10 +430,12 @@ export async function runHeuristicCrawl(
         snapshot = await extractPageSnapshot(page);
       } catch (retryErr) {
         const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
-        logger.warning(`[iter ${iteration}] Snapshot retry failed: ${retryMsg} — skipping iteration`);
+        logger.warning(
+          `[iter ${iteration}] Snapshot retry failed: ${retryMsg} — skipping iteration`,
+        );
         consecutiveStuck++;
         if (consecutiveStuck >= MAX_CONSECUTIVE_STUCK) {
-          if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) break;
+          if (!(await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls))) break;
           consecutiveStuck = 0;
         }
         continue;
@@ -467,11 +450,10 @@ export async function runHeuristicCrawl(
     // costing 4-6s and ~$0.002. Short-circuit here: when we see the
     // unmistakable signature, wait once for auto-redirect; if still
     // blocked, mark the URL terminal-stalled and pop the branch.
-    if (
-      isCloudflareChallenge(snapshot) &&
-      !terminalUrls.has(url)
-    ) {
-      logger.info(`[iter ${iteration}] Cloudflare challenge detected — waiting briefly for auto-redirect`);
+    if (isCloudflareChallenge(snapshot) && !terminalUrls.has(url)) {
+      logger.info(
+        `[iter ${iteration}] Cloudflare challenge detected — waiting briefly for auto-redirect`,
+      );
       await page.waitForTimeout(5000);
       // Re-snapshot can hit a transient null body during navigation —
       // catch + treat as "still blocked" so the loop doesn't crash.
@@ -480,18 +462,22 @@ export async function runHeuristicCrawl(
         after = await extractPageSnapshot(page);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        logger.warning(`[iter ${iteration}] Cloudflare re-snapshot failed: ${msg} — assuming still blocked`);
+        logger.warning(
+          `[iter ${iteration}] Cloudflare re-snapshot failed: ${msg} — assuming still blocked`,
+        );
         terminalUrls.add(url);
-        if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
+        if (!(await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls))) {
           break;
         }
         consecutiveStuck = 0;
         continue;
       }
       if (isCloudflareChallenge(after)) {
-        logger.info(`[iter ${iteration}] Cloudflare challenge persists — marking URL terminal-stalled`);
+        logger.info(
+          `[iter ${iteration}] Cloudflare challenge persists — marking URL terminal-stalled`,
+        );
         terminalUrls.add(url);
-        if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
+        if (!(await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls))) {
           break;
         }
         consecutiveStuck = 0;
@@ -504,7 +490,7 @@ export async function runHeuristicCrawl(
     // Break out if we keep revisiting the same URL with the SAME content.
     // SPA quizzes (makeheadway, etc.) reuse a single URL but change headings
     // on each step — those are genuine progress, not loops.
-    const currentHeadings = snapshot.headings.join("|");
+    const currentHeadings = snapshot.headings.join('|');
     const lastHeadings = urlLastHeadings.get(url);
     const isStaleRevisit = lastHeadings !== undefined && lastHeadings === currentHeadings;
     urlLastHeadings.set(url, currentHeadings);
@@ -514,8 +500,10 @@ export async function runHeuristicCrawl(
       urlVisitCount.set(url, visitCount);
       if (visitCount > MAX_URL_VISITS) {
         terminalUrls.add(url); // Prevent future visits via terminal fast-path + branch skip
-        logger.info(`[iter ${iteration}] URL visited ${visitCount} times with same content — marking saturated`);
-        if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
+        logger.info(
+          `[iter ${iteration}] URL visited ${visitCount} times with same content — marking saturated`,
+        );
+        if (!(await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls))) {
           break;
         }
         stuckPopsInARow++;
@@ -533,20 +521,19 @@ export async function runHeuristicCrawl(
     // ─── CAPTURE (always try to capture the current state) ───
     const classification = classifyPage(snapshot, url);
     logger.info(
-      `[iter ${iteration}] Classified: ${classification.pageType} (${(classification.confidence * 100).toFixed(0)}%)${classification.subType ? ` / ${classification.subType}` : ""} — ${classification.signals.join(", ")}`,
+      `[iter ${iteration}] Classified: ${classification.pageType} (${(classification.confidence * 100).toFixed(0)}%)${classification.subType ? ` / ${classification.subType}` : ''} — ${classification.signals.join(', ')}`,
     );
 
     // Also detect payment overlays (Stripe iframes, etc.) — these are terminal
     const paymentOverlay = await detectOverlay(page);
     const isTerminal =
-      classification.pageType === "checkout" ||
-      paymentOverlay?.type === "payment_iframe";
+      classification.pageType === 'checkout' || paymentOverlay?.type === 'payment_iframe';
 
     // ─── LAYER 1: QUIZ THINNING ───
     // Track consecutive quiz pages. After a threshold, skip captures for
     // redundant quiz pages — the quiz still advances (actions execute below),
     // we just don't burn a page slot on every question.
-    if (classification.pageType === "quiz") {
+    if (classification.pageType === 'quiz') {
       quizRunLength++;
     } else {
       quizRunLength = 0;
@@ -561,7 +548,7 @@ export async function runHeuristicCrawl(
 
     const shouldSkipQuizCapture =
       nearBudgetLimit &&
-      classification.pageType === "quiz" &&
+      classification.pageType === 'quiz' &&
       quizRunLength > QUIZ_PRUNE_AFTER &&
       quizRunLength % QUIZ_SAMPLE_EVERY !== 1 && // keep 1st, 6th, 11th, ...
       !isTerminal;
@@ -581,11 +568,12 @@ export async function runHeuristicCrawl(
           session,
           logger,
           config,
-          pageType: isTerminal ? "checkout" : classification.pageType,
+          pageType: isTerminal ? 'checkout' : classification.pageType,
           isTerminal,
-          reasoning: isTerminal && paymentOverlay?.type === "payment_iframe"
-            ? `Payment iframe detected: ${paymentOverlay.text}`
-            : `Heuristic: ${classification.signals.join(", ")}`,
+          reasoning:
+            isTerminal && paymentOverlay?.type === 'payment_iframe'
+              ? `Payment iframe detected: ${paymentOverlay.text}`
+              : `Heuristic: ${classification.signals.join(', ')}`,
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -596,7 +584,7 @@ export async function runHeuristicCrawl(
     }
 
     if (captureResult.capReached) {
-      logger.info("Page cap reached during capture");
+      logger.info('Page cap reached during capture');
       break;
     }
 
@@ -612,11 +600,11 @@ export async function runHeuristicCrawl(
     if (isTerminal) {
       terminalUrls.add(url);
       logger.info(
-        `[iter ${iteration}] Terminal page found (${paymentOverlay?.type === "payment_iframe" ? "payment iframe" : "checkout"})`,
+        `[iter ${iteration}] Terminal page found (${paymentOverlay?.type === 'payment_iframe' ? 'payment iframe' : 'checkout'})`,
       );
       // Try next branch
-      if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
-        logger.info("No more branches to explore");
+      if (!(await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls))) {
+        logger.info('No more branches to explore');
         break;
       }
       consecutiveStuck = 0;
@@ -627,12 +615,16 @@ export async function runHeuristicCrawl(
     const actions: readonly PlannedAction[] = getRecipe(snapshot, classification, resolvedMode);
 
     if (actions.length > 0) {
-      logger.info(`[iter ${iteration}] Recipe (${actions.length} actions): ${actions.map((a) => `${a.type}:${a.label}${a.value ? `="${a.value}"` : ""}`).join(", ")}`);
+      logger.info(
+        `[iter ${iteration}] Recipe (${actions.length} actions): ${actions.map((a) => `${a.type}:${a.label}${a.value ? `="${a.value}"` : ''}`).join(', ')}`,
+      );
     } else {
       // Debug: log form/element info to understand why no recipe was generated
       const formFieldCount = snapshot.forms.flatMap((f) => f.fields).length;
-      const inputElements = snapshot.elements.filter((el) => el.tag === "input").length;
-      logger.info(`[iter ${iteration}] Empty recipe — forms: ${snapshot.forms.length} (${formFieldCount} fields), input elements: ${inputElements}, elements total: ${snapshot.elements.length}`);
+      const inputElements = snapshot.elements.filter((el) => el.tag === 'input').length;
+      logger.info(
+        `[iter ${iteration}] Empty recipe — forms: ${snapshot.forms.length} (${formFieldCount} fields), input elements: ${inputElements}, elements total: ${snapshot.elements.length}`,
+      );
     }
 
     // ─── TIER 1 → TIER 2 ESCALATION ───
@@ -642,10 +634,18 @@ export async function runHeuristicCrawl(
       // No heuristic recipe → run Tier 2 chain from scratch
       logger.info(`[iter ${iteration}] No heuristic recipe — running Tier 2 chain`);
       const t2 = await runTier2Chain({
-        claude, page, snapshot, pageType: classification.pageType,
+        claude,
+        page,
+        snapshot,
+        pageType: classification.pageType,
         mode: resolvedMode,
-        priorAttempts: [], failedActions, session, logger, config,
-        transcript: opts.transcript, iteration,
+        priorAttempts: [],
+        failedActions,
+        session,
+        logger,
+        config,
+        transcript: opts.transcript,
+        iteration,
       });
       llmCallCount += t2.attempts.length;
       crawlLlmErrors += t2.llmErrors;
@@ -664,7 +664,7 @@ export async function runHeuristicCrawl(
       if (t2.isTerminal && !tooEarlyForTerminal) {
         terminalUrls.add(page.url());
         logger.info(`[iter ${iteration}] Tier 2 chain says terminal — popping branch`);
-        if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
+        if (!(await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls))) {
           break;
         }
         consecutiveStuck = 0;
@@ -679,11 +679,10 @@ export async function runHeuristicCrawl(
       if (t2.madeProgress) {
         consecutiveStuck = 0;
         sameRecipeRepeatCount = 0;
-        lastRecipeFingerprint = "";
+        lastRecipeFingerprint = '';
         continue;
       }
       // Fall through to Tier 3
-
     } else if (actions.length > 0) {
       // ─── Push alternate branches to stack ───
       // Quiz pages in FUNNEL mode get skipped — quiz options are answers,
@@ -692,21 +691,30 @@ export async function runHeuristicCrawl(
       // "quiz" hit is often a false positive on storefront / marketing
       // pages with option-button-like UI (e.g. tryholo.ai), and breadth
       // is the explicit policy for those modes.
-      const skipBranches =
-        resolvedMode === "funnel" && classification.pageType === "quiz";
+      const skipBranches = resolvedMode === 'funnel' && classification.pageType === 'quiz';
       if (!skipBranches) {
-        collectBranches(snapshot, url, actions, branchStack, everStackedSelectors, session, logger, resolvedMode, startUrl);
+        collectBranches(
+          snapshot,
+          url,
+          actions,
+          branchStack,
+          everStackedSelectors,
+          session,
+          logger,
+          resolvedMode,
+          startUrl,
+        );
       }
 
       // ─── SAME-RECIPE LOOP DETECTION ───
       const recipeFingerprint = actions
-        .map((a) => `${a.type}:${a.label}:${a.value ?? ""}`)
-        .join("|");
+        .map((a) => `${a.type}:${a.label}:${a.value ?? ''}`)
+        .join('|');
 
       if (
         url === lastRecipeUrl &&
         recipeFingerprint === lastRecipeFingerprint &&
-        recipeFingerprint !== ""
+        recipeFingerprint !== ''
       ) {
         sameRecipeRepeatCount++;
       } else {
@@ -751,8 +759,7 @@ export async function runHeuristicCrawl(
           // to try the other progression, e.g. filling the modal's form).
           const beforeKey = stateKeyOf(snapshotBefore, urlBefore);
           const afterKey = stateKeyOf(snapshotAfter, urlAfter);
-          const advanced =
-            afterKey !== beforeKey && recent.classify(afterKey) === "advanced";
+          const advanced = afterKey !== beforeKey && recent.classify(afterKey) === 'advanced';
 
           if (advanced) {
             if (overlay) {
@@ -763,11 +770,13 @@ export async function runHeuristicCrawl(
             consecutiveStuck = 0;
             continue; // Progress! Next iteration captures the new state
           }
-          logger.info(`[iter ${iteration}] No new state after action (re-click/no-op) — not progress`);
+          logger.info(
+            `[iter ${iteration}] No new state after action (re-click/no-op) — not progress`,
+          );
 
           // Fill+click with no page change: submit button may still be disabled
-          const hadFill = actions.some((a) => a.type === "fill");
-          const clickActions = actions.filter((a) => a.type === "click");
+          const hadFill = actions.some((a) => a.type === 'fill');
+          const clickActions = actions.filter((a) => a.type === 'click');
           if (hadFill && clickActions.length > 0) {
             let retrySuccess = false;
             for (let retry = 1; retry <= 3; retry++) {
@@ -783,7 +792,9 @@ export async function runHeuristicCrawl(
               if (page.url() !== urlBefore || retryDiff.structureChanged || retryOverlay !== null) {
                 logger.info(`[iter ${iteration}] Click retry ${retry} succeeded`);
                 if (retryOverlay) {
-                  logger.info(`[iter ${iteration}] Overlay detected on retry: ${retryOverlay.type}`);
+                  logger.info(
+                    `[iter ${iteration}] Overlay detected on retry: ${retryOverlay.type}`,
+                  );
                 }
                 await dismissPopups(page);
                 consecutiveStuck = 0;
@@ -798,16 +809,25 @@ export async function runHeuristicCrawl(
         // Tier 1 actions failed to produce change → run Tier 2 chain with context
         if (claude) {
           const actionSummary = actions
-            .map((a) => `${a.type}:${a.label}${a.value ? `="${a.value}"` : ""}`)
-            .join(", ");
-          logger.info(`[iter ${iteration}] Tier 1 actions produced no change — running Tier 2 chain`);
+            .map((a) => `${a.type}:${a.label}${a.value ? `="${a.value}"` : ''}`)
+            .join(', ');
+          logger.info(
+            `[iter ${iteration}] Tier 1 actions produced no change — running Tier 2 chain`,
+          );
 
           const t2 = await runTier2Chain({
-            claude, page, snapshot, pageType: classification.pageType,
+            claude,
+            page,
+            snapshot,
+            pageType: classification.pageType,
             mode: resolvedMode,
-            priorAttempts: [{ actionSummary, reasoning: "heuristic recipe" }],
-            failedActions, session, logger, config,
-            transcript: opts.transcript, iteration,
+            priorAttempts: [{ actionSummary, reasoning: 'heuristic recipe' }],
+            failedActions,
+            session,
+            logger,
+            config,
+            transcript: opts.transcript,
+            iteration,
           });
           llmCallCount += t2.attempts.length;
           tier2Attempts = t2.attempts;
@@ -817,7 +837,7 @@ export async function runHeuristicCrawl(
           if (t2.isTerminal && !tooEarlyForTerminal2) {
             terminalUrls.add(page.url());
             logger.info(`[iter ${iteration}] Tier 2 chain says terminal — popping branch`);
-            if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
+            if (!(await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls))) {
               break;
             }
             consecutiveStuck = 0;
@@ -832,7 +852,7 @@ export async function runHeuristicCrawl(
           if (t2.madeProgress) {
             consecutiveStuck = 0;
             sameRecipeRepeatCount = 0;
-            lastRecipeFingerprint = "";
+            lastRecipeFingerprint = '';
             continue;
           }
         }
@@ -842,7 +862,9 @@ export async function runHeuristicCrawl(
 
     // ─── TIER 3: AGENT LOOP (when Tier 1+2 both failed) ───
     if (claude && agentCallCount < MAX_AGENT_ESCALATIONS) {
-      logger.info(`[iter ${iteration}] Escalating to agent loop (Tier 3, call ${agentCallCount + 1}/${MAX_AGENT_ESCALATIONS})`);
+      logger.info(
+        `[iter ${iteration}] Escalating to agent loop (Tier 3, call ${agentCallCount + 1}/${MAX_AGENT_ESCALATIONS})`,
+      );
       agentCallCount++;
       const t3Entry = opts.transcript?.startEntry(3, iteration, url);
       const agentResult = await escalateToAgent({
@@ -863,26 +885,26 @@ export async function runHeuristicCrawl(
       if (agentResult.madeProgress) {
         consecutiveStuck = 0;
         sameRecipeRepeatCount = 0;
-        lastRecipeFingerprint = "";
+        lastRecipeFingerprint = '';
         await dismissPopups(page);
         continue; // Resume heuristic loop from whatever state agent left
       }
     } else if (claude && agentCallCount >= MAX_AGENT_ESCALATIONS) {
-      logger.info(`[iter ${iteration}] Agent escalation cap reached (${MAX_AGENT_ESCALATIONS}) — skipping Tier 3`);
+      logger.info(
+        `[iter ${iteration}] Agent escalation cap reached (${MAX_AGENT_ESCALATIONS}) — skipping Tier 3`,
+      );
     }
 
     // ─── ALL TIERS FAILED ───
     consecutiveStuck++;
-    logger.info(
-      `[iter ${iteration}] All tiers failed (consecutiveStuck=${consecutiveStuck})`,
-    );
+    logger.info(`[iter ${iteration}] All tiers failed (consecutiveStuck=${consecutiveStuck})`);
 
     if (consecutiveStuck >= MAX_CONSECUTIVE_STUCK) {
       logger.info(`${MAX_CONSECUTIVE_STUCK} consecutive stuck — popping branch or ending`);
     }
 
-    if (!await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls)) {
-      logger.info("No more branches — ending crawl");
+    if (!(await popAndNavigateBranch(page, branchStack, config, logger, terminalUrls))) {
+      logger.info('No more branches — ending crawl');
       break;
     }
     stuckPopsInARow++;
@@ -895,7 +917,7 @@ export async function runHeuristicCrawl(
     // Branch navigation succeeded — reset counters
     consecutiveStuck = 0;
     sameRecipeRepeatCount = 0;
-    lastRecipeFingerprint = "";
+    lastRecipeFingerprint = '';
   }
 
   const pagesCaptured = session.getPages().length;
@@ -910,12 +932,12 @@ export async function runHeuristicCrawl(
   //   no_more_actions → genuine dead-end: nothing left to click, branches exhausted
   const endReason =
     crawlLlmErrors > 0
-      ? "llm_unavailable"
+      ? 'llm_unavailable'
       : iteration >= maxIterations
-        ? "max_iterations"
+        ? 'max_iterations'
         : terminalsFound > 0
-          ? "reached_terminal"
-          : "no_more_actions";
+          ? 'reached_terminal'
+          : 'no_more_actions';
 
   // Always log where/why the crawl ended. Goes through the pino child, so it
   // carries the ambient analysis_id / url correlation from the audit run.
@@ -923,7 +945,7 @@ export async function runHeuristicCrawl(
     `Crawl ended: reason=${endReason} at iteration ${iteration}/${maxIterations}, ` +
       `lastUrl=${lastUrl}, pages=${pagesCaptured}, terminals=${terminalsFound}, ` +
       `llmCalls=${llmCallCount}, agentCalls=${agentCallCount}, llmErrors=${crawlLlmErrors}` +
-      (lastCrawlLlmError ? `, lastLlmError="${lastCrawlLlmError}"` : ""),
+      (lastCrawlLlmError ? `, lastLlmError="${lastCrawlLlmError}"` : ''),
   );
 
   // Error-driven failure: if the navigation LLM was unreachable at any point
@@ -937,7 +959,7 @@ export async function runHeuristicCrawl(
     throw new LlmUnavailableError(
       `Crawl aborted at iteration ${iteration} (${endReason}): ${crawlLlmErrors} LLM transport ` +
         `failure(s), ${pagesCaptured} page(s) captured, lastUrl=${lastUrl}` +
-        (lastCrawlLlmError ? ` — last error: ${lastCrawlLlmError}` : ""),
+        (lastCrawlLlmError ? ` — last error: ${lastCrawlLlmError}` : ''),
       crawlLlmErrors,
     );
   }
@@ -974,8 +996,8 @@ function isSignificantChange(
     return true;
   }
 
-  const baseHeadings = baseline.headings.join("|");
-  const currHeadings = current.headings.join("|");
+  const baseHeadings = baseline.headings.join('|');
+  const currHeadings = current.headings.join('|');
   if (baseHeadings !== currHeadings) {
     logger?.info(`    progress: headings changed "${baseHeadings}" → "${currHeadings}"`);
     return true;
@@ -992,7 +1014,7 @@ function isSignificantChange(
   const buttonLabelSet = (s: PageSnapshot): Set<string> =>
     new Set(
       s.elements
-        .filter((e) => e.tag === "button" || e.tag === "a")
+        .filter((e) => e.tag === 'button' || e.tag === 'a')
         .map((e) => e.text.trim())
         .filter((t) => t.length > 0),
     );
@@ -1047,8 +1069,16 @@ async function runTier2Chain(opts: {
   readonly iteration: number;
 }): Promise<Tier2ChainResult> {
   const {
-    claude, page, pageType, mode, failedActions, session, logger, config,
-    transcript, iteration,
+    claude,
+    page,
+    pageType,
+    mode,
+    failedActions,
+    session,
+    logger,
+    config,
+    transcript,
+    iteration,
   } = opts;
 
   const attempts: Tier2Attempt[] = [...opts.priorAttempts];
@@ -1062,12 +1092,14 @@ async function runTier2Chain(opts: {
 
   for (let i = 0; i < MAX_TIER2_ATTEMPTS; i++) {
     // Build context string from all prior attempts
-    const context = attempts.length > 0
-      ? attempts
-          .map((a, idx) => `Attempt ${idx + 1}: [${a.actionSummary}] — no progress. ${a.reasoning}`)
-          .join("\n") +
-        "\nAll the above failed. Try a completely different approach."
-      : undefined;
+    const context =
+      attempts.length > 0
+        ? attempts
+            .map(
+              (a, idx) => `Attempt ${idx + 1}: [${a.actionSummary}] — no progress. ${a.reasoning}`,
+            )
+            .join('\n') + '\nAll the above failed. Try a completely different approach.'
+        : undefined;
 
     // Fresh snapshot each call — the page may have subtly changed
     const freshSnapshot = await extractPageSnapshot(page);
@@ -1098,8 +1130,10 @@ async function runTier2Chain(opts: {
 
     if (llmResult.actions.length === 0) {
       // Loading/spinner pages: wait for auto-redirect instead of retrying immediately
-      if (llmResult.pageType === "loading") {
-        logger.info(`[iter ${iteration}] Tier 2 chain: loading page detected — waiting for auto-redirect`);
+      if (llmResult.pageType === 'loading') {
+        logger.info(
+          `[iter ${iteration}] Tier 2 chain: loading page detected — waiting for auto-redirect`,
+        );
         try {
           await page.waitForURL((url) => url.toString() !== baselineUrl, { timeout: 15_000 });
           logger.info(`[iter ${iteration}] Tier 2 chain: loading page redirected → ${page.url()}`);
@@ -1116,9 +1150,18 @@ async function runTier2Chain(opts: {
             const postWaitSnap = await extractPageSnapshot(page);
             if (
               page.url() !== baselineUrl ||
-              isSignificantChange(baselineSnapshot, postWaitSnap, baselineUrl, page.url(), null, logger)
+              isSignificantChange(
+                baselineSnapshot,
+                postWaitSnap,
+                baselineUrl,
+                page.url(),
+                null,
+                logger,
+              )
             ) {
-              logger.info(`[iter ${iteration}] Tier 2 chain: loader resolved after ${(poll + 1) * 2.5}s`);
+              logger.info(
+                `[iter ${iteration}] Tier 2 chain: loader resolved after ${(poll + 1) * 2.5}s`,
+              );
               await waitForSettle(page, config.waitAfterClick);
               await preparePageForCrawling(page);
               return { madeProgress: true, isTerminal: false, attempts, llmErrors, lastLlmError };
@@ -1128,7 +1171,7 @@ async function runTier2Chain(opts: {
         }
       }
       attempts.push({
-        actionSummary: "(no actions returned)",
+        actionSummary: '(no actions returned)',
         reasoning: llmResult.reasoning,
       });
       continue;
@@ -1149,8 +1192,8 @@ async function runTier2Chain(opts: {
 
     if (!anySuccess) {
       const actionSummary = llmResult.actions
-        .map((a) => `${a.type}:${a.label}${a.value ? `="${a.value}"` : ""}`)
-        .join(", ");
+        .map((a) => `${a.type}:${a.label}${a.value ? `="${a.value}"` : ''}`)
+        .join(', ');
       attempts.push({ actionSummary, reasoning: llmResult.reasoning });
       continue;
     }
@@ -1168,7 +1211,9 @@ async function runTier2Chain(opts: {
     const overlay = await detectOverlay(page);
 
     // Use strict progress check: URL change, overlay, or heading change.
-    if (isSignificantChange(baselineSnapshot, snapshotAfter, baselineUrl, page.url(), overlay, logger)) {
+    if (
+      isSignificantChange(baselineSnapshot, snapshotAfter, baselineUrl, page.url(), overlay, logger)
+    ) {
       if (overlay) {
         logger.info(`[iter ${iteration}] Tier 2 chain: overlay detected: ${overlay.type}`);
       }
@@ -1177,12 +1222,14 @@ async function runTier2Chain(opts: {
     }
 
     // Fill+click retry: submit button may be disabled until React processes
-    const hadFill = llmResult.actions.some((a) => a.type === "fill");
-    const clickActions = llmResult.actions.filter((a) => a.type === "click");
+    const hadFill = llmResult.actions.some((a) => a.type === 'fill');
+    const clickActions = llmResult.actions.filter((a) => a.type === 'click');
     if (hadFill && clickActions.length > 0) {
       let retryWorked = false;
       for (let retry = 1; retry <= 3; retry++) {
-        logger.info(`[iter ${iteration}] Tier 2 chain: retrying clicks after fill (attempt ${retry}/3)`);
+        logger.info(
+          `[iter ${iteration}] Tier 2 chain: retrying clicks after fill (attempt ${retry}/3)`,
+        );
         await page.waitForTimeout(1000);
         for (const ca of clickActions) {
           await executeAction(page, ca, config, logger);
@@ -1190,7 +1237,16 @@ async function runTier2Chain(opts: {
         await waitForSettle(page, config.waitAfterClick);
         const retrySnap = await extractPageSnapshot(page);
         const retryOverlay = await detectOverlay(page);
-        if (isSignificantChange(baselineSnapshot, retrySnap, baselineUrl, page.url(), retryOverlay, logger)) {
+        if (
+          isSignificantChange(
+            baselineSnapshot,
+            retrySnap,
+            baselineUrl,
+            page.url(),
+            retryOverlay,
+            logger,
+          )
+        ) {
           logger.info(`[iter ${iteration}] Tier 2 chain: click retry ${retry} succeeded`);
           if (retryOverlay) {
             logger.info(`[iter ${iteration}] Tier 2 chain: overlay on retry: ${retryOverlay.type}`);
@@ -1211,11 +1267,7 @@ async function runTier2Chain(opts: {
     // clicking it. This catches the noom-style gender selection case
     // where the LLM picks an option expecting auto-advance but the
     // page actually requires both the option click AND a Next click.
-    if (
-      !hadFill &&
-      clickActions.length === 1 &&
-      isOptionLikeLabel(clickActions[0]!.label)
-    ) {
+    if (!hadFill && clickActions.length === 1 && isOptionLikeLabel(clickActions[0]!.label)) {
       const nextBtn = findNextButton(snapshotAfter);
       if (nextBtn !== null) {
         logger.info(
@@ -1224,7 +1276,7 @@ async function runTier2Chain(opts: {
         await executeAction(
           page,
           {
-            type: "click",
+            type: 'click',
             selector: nextBtn.selector,
             label: nextBtn.text,
           },
@@ -1234,7 +1286,16 @@ async function runTier2Chain(opts: {
         await waitForSettle(page, config.waitAfterClick);
         const finalSnap = await extractPageSnapshot(page);
         const finalOverlay = await detectOverlay(page);
-        if (isSignificantChange(baselineSnapshot, finalSnap, baselineUrl, page.url(), finalOverlay, logger)) {
+        if (
+          isSignificantChange(
+            baselineSnapshot,
+            finalSnap,
+            baselineUrl,
+            page.url(),
+            finalOverlay,
+            logger,
+          )
+        ) {
           logger.info(`[iter ${iteration}] Tier 2 chain: auto-Next succeeded`);
           await dismissPopups(page);
           return { madeProgress: true, isTerminal: false, attempts, llmErrors, lastLlmError };
@@ -1244,8 +1305,8 @@ async function runTier2Chain(opts: {
 
     // No progress — record attempt and continue chain
     const actionSummary = llmResult.actions
-      .map((a) => `${a.type}:${a.label}${a.value ? `="${a.value}"` : ""}`)
-      .join(", ");
+      .map((a) => `${a.type}:${a.label}${a.value ? `="${a.value}"` : ''}`)
+      .join(', ');
     attempts.push({ actionSummary, reasoning: llmResult.reasoning });
     logger.info(
       `[iter ${iteration}] Tier 2 chain attempt ${attempts.length}: no progress — [${actionSummary}]`,
@@ -1266,23 +1327,23 @@ async function executeAction(
   config: { readonly waitAfterClick: number },
   logger: CrawlerLogger,
 ): Promise<boolean> {
-  if (action.type === "fill") {
+  if (action.type === 'fill') {
     const llmAction: LlmAction = {
-      kind: "fill",
+      kind: 'fill',
       selector: action.selector,
       label: action.label,
       value: action.value,
-      fillType: action.fillType ?? "text",
+      fillType: action.fillType ?? 'text',
     };
     return executeFillAction(page, llmAction, logger);
   }
 
   // click
   const llmAction: LlmAction = {
-    kind: "advance",
+    kind: 'advance',
     selector: action.selector,
     label: action.label,
-    fillType: "click",
+    fillType: 'click',
   };
   return executeAdvanceAction(page, llmAction, config.waitAfterClick, logger);
 }
@@ -1294,7 +1355,7 @@ async function executeAction(
 function stripHash(url: string): string {
   try {
     const u = new URL(url);
-    u.hash = "";
+    u.hash = '';
     return u.toString();
   } catch {
     return url;
@@ -1330,12 +1391,12 @@ function collectBranches(
   const candidates: BranchEntry[] = [];
   for (const el of snapshot.elements) {
     if (!el.text) continue;
-    if (el.tag !== "button" && el.tag !== "a" && !el.href) continue;
+    if (el.tag !== 'button' && el.tag !== 'a' && !el.href) continue;
     if (currentSelectors.has(el.selector)) continue;
     if (everStacked.has(el.selector)) continue;
 
     // Skip same-page hash links (e.g. #about, #contact on a single-page site)
-    if (el.href && stripHash(el.href) === currentUrlBase && el.href.includes("#")) continue;
+    if (el.href && stripHash(el.href) === currentUrlBase && el.href.includes('#')) continue;
 
     // Never queue an OFF-ORIGIN CTA as a branch. `snapshot.links` is already
     // same-origin filtered, but interactive CTAs (`snapshot.elements`) keep
@@ -1364,7 +1425,7 @@ function collectBranches(
     if (session.hasVisitedUrl(link.href)) continue;
     if (everStacked.has(link.selector)) continue;
     // Skip same-page hash links
-    if (stripHash(link.href) === currentUrlBase && link.href.includes("#")) continue;
+    if (stripHash(link.href) === currentUrlBase && link.href.includes('#')) continue;
     // Defense-in-depth: snapshot.links is already same-origin filtered, but
     // guard against any off-origin href reaching the branch stack.
     if (!isAllowedNavigation(link.href, startUrl)) continue;
@@ -1384,7 +1445,7 @@ function collectBranches(
 
   if (toAdd.length > 0) {
     logger.info(
-      `Pushed ${toAdd.length} branches: ${toAdd.map((b) => `"${b.label}" (${b.score})`).join(", ")}`,
+      `Pushed ${toAdd.length} branches: ${toAdd.map((b) => `"${b.label}" (${b.score})`).join(', ')}`,
     );
     // Push in reverse so highest-score pops first
     for (let i = toAdd.length - 1; i >= 0; i--) {
@@ -1407,17 +1468,15 @@ async function popAndNavigateBranch(
 ): Promise<boolean> {
   while (stack.length > 0) {
     const branch = stack.pop()!;
-    logger.info(
-      `Popping branch: "${branch.label}" at ${branch.url}`,
-    );
+    logger.info(`Popping branch: "${branch.label}" at ${branch.url}`);
 
     try {
       const currentUrl = page.url();
 
       // If branch is at a different URL, navigate there first
-      if (branch.url !== currentUrl && branch.url.startsWith("http")) {
+      if (branch.url !== currentUrl && branch.url.startsWith('http')) {
         await page.goto(branch.url, {
-          waitUntil: "domcontentloaded",
+          waitUntil: 'domcontentloaded',
           timeout: 30_000,
         });
         await waitForSettle(page, config.waitAfterClick);
@@ -1427,17 +1486,12 @@ async function popAndNavigateBranch(
 
       // Try clicking the branch element
       const action: LlmAction = {
-        kind: "advance",
+        kind: 'advance',
         selector: branch.selector,
         label: branch.label,
-        fillType: "click",
+        fillType: 'click',
       };
-      const success = await executeAdvanceAction(
-        page,
-        action,
-        config.waitAfterClick,
-        logger,
-      );
+      const success = await executeAdvanceAction(page, action, config.waitAfterClick, logger);
 
       if (success) {
         await preparePageForCrawling(page);
@@ -1454,9 +1508,9 @@ async function popAndNavigateBranch(
       }
 
       // If click failed, try navigating to the URL directly (for links)
-      if (branch.url.startsWith("http") && branch.url !== currentUrl) {
+      if (branch.url.startsWith('http') && branch.url !== currentUrl) {
         await page.goto(branch.url, {
-          waitUntil: "domcontentloaded",
+          waitUntil: 'domcontentloaded',
           timeout: 30_000,
         });
         await waitForSettle(page, config.waitAfterClick);
@@ -1490,13 +1544,12 @@ async function popAndNavigateBranch(
  */
 function isCloudflareChallenge(snapshot: PageSnapshot): boolean {
   const titleHit = /just a moment/i.test(snapshot.title);
-  const bodyHit = /(connection needs to be verified|checking your browser|ddos protection by cloudflare)/i.test(
-    snapshot.bodyText,
-  );
+  const bodyHit =
+    /(connection needs to be verified|checking your browser|ddos protection by cloudflare)/i.test(
+      snapshot.bodyText,
+    );
   const hasNoInteraction =
-    snapshot.elements.length === 0 &&
-    snapshot.forms.length === 0 &&
-    snapshot.links.length === 0;
+    snapshot.elements.length === 0 && snapshot.forms.length === 0 && snapshot.links.length === 0;
   return (titleHit || bodyHit) && hasNoInteraction;
 }
 
@@ -1509,7 +1562,8 @@ function isCloudflareChallenge(snapshot: PageSnapshot): boolean {
 function isOptionLikeLabel(label: string): boolean {
   const lower = label.toLowerCase();
   // Treat clear nav/CTA verbs as NOT option-like — they already advance.
-  const NAV_RE = /\b(continue|next|submit|proceed|get\s*started|begin|start|buy|checkout|subscribe|sign\s*up|register|add\s*to\s*cart)\b/i;
+  const NAV_RE =
+    /\b(continue|next|submit|proceed|get\s*started|begin|start|buy|checkout|subscribe|sign\s*up|register|add\s*to\s*cart)\b/i;
   if (NAV_RE.test(lower)) return false;
   // Short labels with "select"/"choose"/"pick" or just an option label
   // are option-like. A long label that's nav-style is excluded above.
@@ -1520,12 +1574,10 @@ function isOptionLikeLabel(label: string): boolean {
  * Find a visible Next/Continue/Submit button on the page snapshot.
  * Returns the element (selector + text) or null when nothing matches.
  */
-function findNextButton(
-  snapshot: PageSnapshot,
-): { selector: string; text: string } | null {
+function findNextButton(snapshot: PageSnapshot): { selector: string; text: string } | null {
   const NEXT_RE = /^\s*(continue|next|submit|proceed|tęsti|toliau|weiter|continuar|continuer)\s*$/i;
   for (const el of snapshot.elements) {
-    if (el.tag !== "button" && el.tag !== "a") continue;
+    if (el.tag !== 'button' && el.tag !== 'a') continue;
     if (!el.text) continue;
     if (NEXT_RE.test(el.text)) {
       return { selector: el.selector, text: el.text };

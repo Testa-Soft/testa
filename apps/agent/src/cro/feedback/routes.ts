@@ -2,9 +2,9 @@
  * Feedback routes — POST /api/feedback, GET /api/feedback/list
  */
 
-import { Hono } from "hono";
-import type { FeedbackService } from "./service.js";
-import { serverError } from "../../api/middleware/error-handler.js";
+import { Hono } from 'hono';
+import { serverError } from '../../api/middleware/error-handler.js';
+import type { FeedbackService } from './service.js';
 
 /**
  * Normalize an incoming vote to the INTEGER the `feedback.vote` column stores
@@ -16,14 +16,14 @@ import { serverError } from "../../api/middleware/error-handler.js";
  * reject it with a 400 rather than a 500.
  */
 export function normalizeVote(raw: unknown): number | null {
-  if (typeof raw === "number") return Number.isInteger(raw) ? raw : null;
-  if (typeof raw === "boolean") return raw ? 1 : -1;
-  if (typeof raw === "string") {
+  if (typeof raw === 'number') return Number.isInteger(raw) ? raw : null;
+  if (typeof raw === 'boolean') return raw ? 1 : -1;
+  if (typeof raw === 'string') {
     const v = raw.trim().toLowerCase();
-    if (["up", "like", "liked", "yes", "true", "1", "+1"].includes(v)) return 1;
-    if (["down", "dislike", "disliked", "no", "false", "-1", "0"].includes(v)) return -1;
+    if (['up', 'like', 'liked', 'yes', 'true', '1', '+1'].includes(v)) return 1;
+    if (['down', 'dislike', 'disliked', 'no', 'false', '-1', '0'].includes(v)) return -1;
     const n = Number(v);
-    if (v !== "" && Number.isInteger(n)) return n;
+    if (v !== '' && Number.isInteger(n)) return n;
   }
   return null;
 }
@@ -31,11 +31,11 @@ export function normalizeVote(raw: unknown): number | null {
 export function createFeedbackRoutes(service: FeedbackService): Hono {
   const app = new Hono();
 
-  app.post("/api/feedback", async (c) => {
+  app.post('/api/feedback', async (c) => {
     const { testName, hypothesis, vote } = await c.req.json();
 
     if (!testName || vote === undefined) {
-      return c.json({ error: "Missing required feedback data." }, 400);
+      return c.json({ error: 'Missing required feedback data.' }, 400);
     }
 
     const normalizedVote = normalizeVote(vote);
@@ -56,7 +56,7 @@ export function createFeedbackRoutes(service: FeedbackService): Hono {
     }
   });
 
-  app.get("/api/feedback/list", async (c) => {
+  app.get('/api/feedback/list', async (c) => {
     try {
       const rows = await service.listAll();
       return c.json(rows);

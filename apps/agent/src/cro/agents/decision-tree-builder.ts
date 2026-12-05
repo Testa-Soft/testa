@@ -8,29 +8,32 @@
  *   Phase 3: Assembly — merge structure + branch content into DecisionTreeResult
  */
 
-import type Anthropic from "@anthropic-ai/sdk";
-import type { z } from "zod";
-import { generateWithClaude } from "../shared/claude-cro.js";
-import type { ImagePart } from "../shared/types.js";
+import type Anthropic from '@anthropic-ai/sdk';
+import type { z } from 'zod';
+import { MODELS } from '../../config.js';
+import { getPrompt } from '../console/prompt-registry.js';
 import {
-  buildTreeStructurePrompt,
+  NODE_BRANCHES_SCHEMA_HINT,
+  TREE_STRUCTURE_SCHEMA_HINT,
+  type decisionTreePartialSchema,
+  nodeBranchesSchema,
+  treeStructureSchema,
+} from '../roadmap/service.js';
+import { generateWithClaude } from '../shared/claude-cro.js';
+import {
+  type RoadmapPromptInputs,
   buildNodeBranchesPrompt,
   buildRoadmapContext,
-  type RoadmapPromptInputs,
-} from "../shared/prompts.js";
+  buildTreeStructurePrompt,
+} from '../shared/prompts.js';
 import {
-  decisionTreePartialSchema,
-  treeStructureSchema,
-  nodeBranchesSchema,
-  TREE_STRUCTURE_SCHEMA_HINT,
-  NODE_BRANCHES_SCHEMA_HINT,
-} from "../roadmap/service.js";
-import { validateRoadmapCompleteness, type RoadmapValidationIssue } from "../shared/roadmap-validator.js";
-import { MODELS } from "../../config.js";
-import { getPrompt } from "../console/prompt-registry.js";
+  type RoadmapValidationIssue,
+  validateRoadmapCompleteness,
+} from '../shared/roadmap-validator.js';
+import type { ImagePart } from '../shared/types.js';
 
 const DEFAULT_MODEL = MODELS.claudeSonnet;
-const ROADMAP_PROMPT_NAME = "roadmap.system";
+const ROADMAP_PROMPT_NAME = 'roadmap.system';
 
 export type DecisionTreeResult = z.infer<typeof decisionTreePartialSchema>;
 
@@ -97,8 +100,8 @@ export class DecisionTreeBuilder {
       `[CRO:decision-tree-builder] Building from ${selectedTests.length} liked tests ` +
         `(${allTests?.length ?? 0} total), observationsText=${observationsText.length} chars, ` +
         `screenshots=${screenshots.length}` +
-        (auxContext?.insights ? ", +insights" : "") +
-        (auxContext?.competitive ? ", +competitive" : ""),
+        (auxContext?.insights ? ', +insights' : '') +
+        (auxContext?.competitive ? ', +competitive' : ''),
     );
     const start = Date.now();
 
@@ -116,7 +119,7 @@ export class DecisionTreeBuilder {
     };
 
     // ── Phase 1: Structure call ──
-    onProgress?.("Building decision tree structure");
+    onProgress?.('Building decision tree structure');
     console.log(`[CRO:decision-tree-builder] Phase 1: Structure call...`);
     const structureStart = Date.now();
 
@@ -141,10 +144,8 @@ export class DecisionTreeBuilder {
     const businessContextText = buildRoadmapContext(promptInputs);
 
     // ── Phase 2: Per-node branch content calls (parallel) ──
-    onProgress?.("Generating node content", `0/${nodeCount}`);
-    console.log(
-      `[CRO:decision-tree-builder] Phase 2: ${nodeCount} parallel per-node calls...`,
-    );
+    onProgress?.('Generating node content', `0/${nodeCount}`);
+    console.log(`[CRO:decision-tree-builder] Phase 2: ${nodeCount} parallel per-node calls...`);
     const phase2Start = Date.now();
 
     // Pre-compute the full tree topology (every node's name + hypothesis)
@@ -160,9 +161,7 @@ export class DecisionTreeBuilder {
     const branchResults = await Promise.all(
       structure.decisionTree.nodes.map(async (node) => {
         const nodeStart = Date.now();
-        console.log(
-          `[CRO:decision-tree-builder] Node "${node.name}" — starting branch generation`,
-        );
+        console.log(`[CRO:decision-tree-builder] Node "${node.name}" — starting branch generation`);
 
         const branches = await generateWithClaude(this.anthropic, {
           // Bumped from Haiku → Sonnet. Phase 2 is the densest creative
@@ -188,7 +187,7 @@ export class DecisionTreeBuilder {
         });
 
         completedNodes++;
-        onProgress?.("Generating node content", `${completedNodes}/${nodeCount}`);
+        onProgress?.('Generating node content', `${completedNodes}/${nodeCount}`);
         console.log(
           `[CRO:decision-tree-builder] Node "${node.name}" done in ${Date.now() - nodeStart}ms ` +
             `(${completedNodes}/${nodeCount})`,
@@ -216,10 +215,7 @@ export class DecisionTreeBuilder {
       // parse `interpretation` — keeps them rendering correctly during the
       // rollout window. Drop this synthesis once all clients consume the
       // new shape.
-      const withLegacyShape = (
-        b: typeof branches.win,
-        nextNodeId: string,
-      ) => ({
+      const withLegacyShape = (b: typeof branches.win, nextNodeId: string) => ({
         ...b,
         nextNodeId,
         interpretation: b.interpretation ?? synthesizeInterpretation(b),
@@ -229,7 +225,10 @@ export class DecisionTreeBuilder {
         branches: {
           win: withLegacyShape(branches.win, node.branches.win.nextNodeId),
           loss: withLegacyShape(branches.loss, node.branches.loss.nextNodeId),
-          inconclusive: withLegacyShape(branches.inconclusive, node.branches.inconclusive.nextNodeId),
+          inconclusive: withLegacyShape(
+            branches.inconclusive,
+            node.branches.inconclusive.nextNodeId,
+          ),
         },
       };
     });
@@ -307,7 +306,7 @@ export class DecisionTreeBuilder {
     }
 
     console.log(
-      `[CRO:decision-tree-builder] Retrying ${failingNodeIds.size} nodes: ${[...failingNodeIds].join(", ")}`,
+      `[CRO:decision-tree-builder] Retrying ${failingNodeIds.size} nodes: ${[...failingNodeIds].join(', ')}`,
     );
 
     // Retry each failing node in parallel
@@ -319,12 +318,14 @@ export class DecisionTreeBuilder {
           if (!structureNode) return { nodeId: node.id, branches: null };
 
           try {
-            const retryPrompt = buildNodeBranchesPrompt(
-              { name: node.name, hypothesis: node.hypothesis, rationale: node.rationale },
-              businessContextText,
-              observationsText,
-              treeContext,
-            ) + `\n\nIMPORTANT: Your previous response was missing required content. ` +
+            const retryPrompt =
+              buildNodeBranchesPrompt(
+                { name: node.name, hypothesis: node.hypothesis, rationale: node.rationale },
+                businessContextText,
+                observationsText,
+                treeContext,
+              ) +
+              `\n\nIMPORTANT: Your previous response was missing required content. ` +
               `EVERY branch (win/loss/inconclusive) MUST contain ALL THREE:\n` +
               `  - "analysis": object with at least one "insights" entry and a non-empty "summary" (40–60 words, written after the insights and distilling them)\n` +
               `  - "recommendation": multi-channel exploitation plan, 250+ words, with the four numbered sections (Email, Paid Ads, On-Site, Post-Purchase)\n` +
@@ -356,9 +357,7 @@ export class DecisionTreeBuilder {
 
     // Merge retried branches into the result
     const retryMap = new Map(
-      retryResults
-        .filter((r) => r.branches !== null)
-        .map((r) => [r.nodeId, r.branches!]),
+      retryResults.filter((r) => r.branches !== null).map((r) => [r.nodeId, r.branches!]),
     );
 
     if (retryMap.size === 0) {
@@ -376,9 +375,20 @@ export class DecisionTreeBuilder {
       return {
         ...node,
         branches: {
-          win: { ...retried.win, nextNodeId: structureNode?.branches.win.nextNodeId ?? node.branches.win.nextNodeId },
-          loss: { ...retried.loss, nextNodeId: structureNode?.branches.loss.nextNodeId ?? node.branches.loss.nextNodeId },
-          inconclusive: { ...retried.inconclusive, nextNodeId: structureNode?.branches.inconclusive.nextNodeId ?? node.branches.inconclusive.nextNodeId },
+          win: {
+            ...retried.win,
+            nextNodeId: structureNode?.branches.win.nextNodeId ?? node.branches.win.nextNodeId,
+          },
+          loss: {
+            ...retried.loss,
+            nextNodeId: structureNode?.branches.loss.nextNodeId ?? node.branches.loss.nextNodeId,
+          },
+          inconclusive: {
+            ...retried.inconclusive,
+            nextNodeId:
+              structureNode?.branches.inconclusive.nextNodeId ??
+              node.branches.inconclusive.nextNodeId,
+          },
         },
       };
     });
@@ -393,7 +403,7 @@ export class DecisionTreeBuilder {
     if (!revalidation.valid) {
       console.warn(
         `[CRO:decision-tree-builder] Post-retry validation still has ${revalidation.issues.length} issues: ` +
-          revalidation.issues.map((i) => `${i.field}: ${i.problem}`).join("; "),
+          revalidation.issues.map((i) => `${i.field}: ${i.problem}`).join('; '),
       );
     } else {
       console.log(`[CRO:decision-tree-builder] Post-retry validation passed`);
@@ -425,7 +435,7 @@ export function synthesizeInterpretation(b: {
     readonly rationale: string;
   };
 }): string {
-  if (!b.analysis && !b.nextTest) return "";
+  if (!b.analysis && !b.nextTest) return '';
 
   const parts: string[] = [];
 
@@ -456,5 +466,5 @@ export function synthesizeInterpretation(b: {
     }
   }
 
-  return parts.join("\n\n");
+  return parts.join('\n\n');
 }

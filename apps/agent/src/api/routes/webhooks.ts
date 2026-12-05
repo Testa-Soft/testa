@@ -1,12 +1,12 @@
-import { Hono } from "hono";
-import type { WebhookRouter } from "../../webhooks/webhook-router.js";
-import { handleApiError } from "../middleware/error-handler.js";
+import { Hono } from 'hono';
+import type { WebhookRouter } from '../../webhooks/webhook-router.js';
+import { handleApiError } from '../middleware/error-handler.js';
 
 export function createWebhookRoutes(webhookRouter: WebhookRouter): Hono {
   const app = new Hono();
 
-  app.post("/webhooks/:source", async (c) => {
-    const source = c.req.param("source");
+  app.post('/webhooks/:source', async (c) => {
+    const source = c.req.param('source');
     const headers = Object.fromEntries(c.req.raw.headers.entries());
     const body = await c.req.text();
 

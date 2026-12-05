@@ -15,10 +15,10 @@
  * and returned 500 directly (without throwing).
  */
 
-import type { Context } from "hono";
-import { WorkflowError, ValidationError } from "../../core/errors.js";
+import type { Context } from 'hono';
+import { ValidationError, WorkflowError } from '../../core/errors.js';
 
-export const ERROR_CONTEXT_KEY = "__caughtError";
+export const ERROR_CONTEXT_KEY = '__caughtError';
 
 interface ServerErrorBody {
   readonly error: string;
@@ -49,19 +49,13 @@ export function getCapturedError(c: Context): unknown {
  * The body always includes `requestId` so callers can grep logs to find
  * the matching server-side trace.
  */
-export function serverError(
-  c: Context,
-  err: unknown,
-  friendlyMessage?: string,
-): Response {
+export function serverError(c: Context, err: unknown, friendlyMessage?: string): Response {
   captureError(c, err);
-  const requestId = c.req.header("x-request-id") ?? "unknown";
-  const message =
-    friendlyMessage ??
-    (err instanceof Error ? err.message : "Internal server error");
+  const requestId = c.req.header('x-request-id') ?? 'unknown';
+  const message = friendlyMessage ?? (err instanceof Error ? err.message : 'Internal server error');
   const body: ServerErrorBody = {
     error: message,
-    code: "INTERNAL_ERROR",
+    code: 'INTERNAL_ERROR',
     requestId,
   };
   return c.json(body, 500);
@@ -75,7 +69,7 @@ export function serverError(
  */
 export function handleApiError(err: unknown, c: Context): Response {
   captureError(c, err);
-  const requestId = c.req.header("x-request-id") ?? "unknown";
+  const requestId = c.req.header('x-request-id') ?? 'unknown';
 
   if (err instanceof ValidationError) {
     return c.json(
@@ -90,12 +84,9 @@ export function handleApiError(err: unknown, c: Context): Response {
   }
 
   if (err instanceof WorkflowError) {
-    return c.json(
-      { error: err.message, code: err.code, requestId },
-      500,
-    );
+    return c.json({ error: err.message, code: err.code, requestId }, 500);
   }
 
-  const message = err instanceof Error ? err.message : "Internal server error";
-  return c.json({ error: message, code: "INTERNAL_ERROR", requestId }, 500);
+  const message = err instanceof Error ? err.message : 'Internal server error';
+  return c.json({ error: message, code: 'INTERNAL_ERROR', requestId }, 500);
 }

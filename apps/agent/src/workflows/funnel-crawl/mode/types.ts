@@ -12,13 +12,13 @@
  *               brochure site, breadth across content + opportunistic
  *               terminal hunt. Safe default for unknown sites.
  */
-export type Mode = "funnel" | "ecommerce" | "landing";
+export type Mode = 'funnel' | 'ecommerce' | 'landing';
 
 /**
  * Confidence in the mode decision. Used by callers that may want to
  * downgrade to a safer default on low-confidence detections.
  */
-export type ModeConfidence = "high" | "medium" | "low";
+export type ModeConfidence = 'high' | 'medium' | 'low';
 
 /**
  * Result of running mode detection on the first crawled page.

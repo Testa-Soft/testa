@@ -9,18 +9,18 @@
  *     catches the cases that mattered, the third tier almost never fired).
  */
 
-import type Anthropic from "@anthropic-ai/sdk";
-import type { z } from "zod";
-import { extractJson } from "../../ai/claude-client.js";
-import { callWithRetry } from "./call-with-retry.js";
-import { withLlmCall } from "../../observability/llm-instrument.js";
-import { MODELS, CRO_PROVIDER } from "../../config.js";
-import type { ImagePart } from "./types.js";
+import type Anthropic from '@anthropic-ai/sdk';
+import type { z } from 'zod';
+import { extractJson } from '../../ai/claude-client.js';
 import {
+  generateWithGeminiVertex,
   isFallbackEnabled,
   shouldFallbackForError,
-  generateWithGeminiVertex,
-} from "../../ai/fallback-router.js";
+} from '../../ai/fallback-router.js';
+import { CRO_PROVIDER, MODELS } from '../../config.js';
+import { withLlmCall } from '../../observability/llm-instrument.js';
+import { callWithRetry } from './call-with-retry.js';
+import type { ImagePart } from './types.js';
 
 /** Hard cap per Anthropic call. Anthropic has no native AbortSignal support
  *  on `messages.create`, so a wrapper is the only thing standing between us
@@ -92,18 +92,16 @@ export interface GenerateWithClaudeOptions<T> {
 }
 
 /** Convert ImagePart[] (Gemini format) to Anthropic ImageBlockParam[]. */
-function toImageBlocks(
-  imageParts: readonly ImagePart[],
-): Anthropic.Messages.ImageBlockParam[] {
+function toImageBlocks(imageParts: readonly ImagePart[]): Anthropic.Messages.ImageBlockParam[] {
   return imageParts.map((part) => ({
-    type: "image" as const,
+    type: 'image' as const,
     source: {
-      type: "base64" as const,
+      type: 'base64' as const,
       media_type: part.inlineData.mimeType as
-        | "image/jpeg"
-        | "image/png"
-        | "image/gif"
-        | "image/webp",
+        | 'image/jpeg'
+        | 'image/png'
+        | 'image/gif'
+        | 'image/webp',
       data: part.inlineData.data,
     },
   }));
@@ -134,7 +132,7 @@ export function tryParseAndValidate<T>(
     const topKeys = Object.keys(parsed);
     if (
       topKeys.length === 1 &&
-      typeof parsed[topKeys[0]!] === "object" &&
+      typeof parsed[topKeys[0]!] === 'object' &&
       parsed[topKeys[0]!] !== null &&
       !Array.isArray(parsed[topKeys[0]!])
     ) {
@@ -160,8 +158,8 @@ export function tryParseAndValidate<T>(
 
     // All attempts failed — report the direct (non-unwrapped) error
     const errorSummary = directResult.error.issues
-      .map((i) => `${i.path.join(".")}: ${i.message}`)
-      .join("; ");
+      .map((i) => `${i.path.join('.')}: ${i.message}`)
+      .join('; ');
     return { error: errorSummary, rawJson: jsonStr };
   } catch (err) {
     return {
@@ -187,7 +185,7 @@ export async function generateWithClaude<T>(
   // Claude. Same prompts, same schemas, same image payload — just a
   // different model behind the same contract. Lets us A/B the two
   // providers end-to-end on identical inputs by flipping one env var.
-  if (CRO_PROVIDER === "gemini") {
+  if (CRO_PROVIDER === 'gemini') {
     console.log(
       `[CRO:provider-override] CRO_LLM_PROVIDER=gemini — routing this call to Gemini-via-Vertex ` +
         `(prompt=${opts.prompt.length}c, images=${opts.imageParts.length})`,
@@ -207,35 +205,30 @@ export async function generateWithClaude<T>(
 
   const imageBlocks = toImageBlocks(opts.imageParts);
 
-  const totalImageBytes = opts.imageParts.reduce(
-    (sum, p) => sum + p.inlineData.data.length,
-    0,
-  );
+  const totalImageBytes = opts.imageParts.reduce((sum, p) => sum + p.inlineData.data.length, 0);
 
   // Extended thinking: when a budget is requested, bump max_tokens so there
   // is room for both the thinking scratchpad and the actual JSON output.
   // budget_tokens must be strictly less than max_tokens (Anthropic enforced).
   const thinkingBudget = opts.extendedThinking?.budgetTokens ?? 0;
   const effectiveMaxTokens =
-    thinkingBudget > 0
-      ? Math.max(opts.maxTokens, thinkingBudget + 4096)
-      : opts.maxTokens;
+    thinkingBudget > 0 ? Math.max(opts.maxTokens, thinkingBudget + 4096) : opts.maxTokens;
 
   console.log(
     `[CRO:claude] Preparing request: model=${model}, images=${imageBlocks.length}, ` +
       `imagePayload=${(totalImageBytes / 1024).toFixed(0)}KB, maxTokens=${effectiveMaxTokens}` +
-      (thinkingBudget > 0 ? ` (thinking budget=${thinkingBudget})` : "") +
+      (thinkingBudget > 0 ? ` (thinking budget=${thinkingBudget})` : '') +
       `, promptLen=${opts.prompt.length} chars`,
   );
 
   const schemaInstruction = opts.schemaHint
     ? `\n\nYou MUST respond with a single JSON object using EXACTLY this structure (no wrapper keys, no renaming):\n${opts.schemaHint}`
-    : "";
+    : '';
 
   const userContent: Anthropic.Messages.ContentBlockParam[] = [
     ...imageBlocks,
     {
-      type: "text" as const,
+      type: 'text' as const,
       text: `${opts.prompt}${schemaInstruction}\n\nRespond ONLY with valid JSON matching the required schema. No markdown, no code blocks, no explanation.`,
     },
   ];
@@ -250,18 +243,12 @@ export async function generateWithClaude<T>(
       () =>
         withLlmCall(
           {
-            provider: "claude",
+            provider: 'claude',
             model,
-            op: "cro.generate",
-            ...(opts.observability?.auditId
-              ? { auditId: opts.observability.auditId }
-              : {}),
-            ...(opts.observability?.jobId
-              ? { jobId: opts.observability.jobId }
-              : {}),
-            ...(opts.observability?.taskName
-              ? { taskName: opts.observability.taskName }
-              : {}),
+            op: 'cro.generate',
+            ...(opts.observability?.auditId ? { auditId: opts.observability.auditId } : {}),
+            ...(opts.observability?.jobId ? { jobId: opts.observability.jobId } : {}),
+            ...(opts.observability?.taskName ? { taskName: opts.observability.taskName } : {}),
             ...(opts.observability?.promptName
               ? { promptName: opts.observability.promptName }
               : {}),
@@ -275,39 +262,39 @@ export async function generateWithClaude<T>(
             },
           },
           () => {
-              // Build typed params object — spread of optional `thinking`
-              // confuses the overload resolver, so we construct explicitly.
-              const createParams: Anthropic.Messages.MessageCreateParamsNonStreaming = {
-                model,
-                max_tokens: effectiveMaxTokens,
-                // Structured system blocks let Anthropic prompt caching pin
-                // the system text across this PR's multi-call recovery
-                // cascade and across audits running back-to-back within the
-                // 5-minute cache window. Cache hits cost ~10% of normal
-                // input tokens which materially shifts our input-TPM budget.
-                system: [
-                  {
-                    type: "text" as const,
-                    text: opts.system,
-                    cache_control: { type: "ephemeral" as const },
-                  },
-                ],
-                messages: [{ role: "user", content: userContent }],
+            // Build typed params object — spread of optional `thinking`
+            // confuses the overload resolver, so we construct explicitly.
+            const createParams: Anthropic.Messages.MessageCreateParamsNonStreaming = {
+              model,
+              max_tokens: effectiveMaxTokens,
+              // Structured system blocks let Anthropic prompt caching pin
+              // the system text across this PR's multi-call recovery
+              // cascade and across audits running back-to-back within the
+              // 5-minute cache window. Cache hits cost ~10% of normal
+              // input tokens which materially shifts our input-TPM budget.
+              system: [
+                {
+                  type: 'text' as const,
+                  text: opts.system,
+                  cache_control: { type: 'ephemeral' as const },
+                },
+              ],
+              messages: [{ role: 'user', content: userContent }],
+            };
+
+            // Extended thinking — only injected when caller requests it.
+            // The model reasons internally for up to budgetTokens tokens
+            // before generating; thinking blocks are filtered out by the
+            // text-block extraction below (type === "text" filter).
+            if (thinkingBudget > 0) {
+              createParams.thinking = {
+                type: 'enabled' as const,
+                budget_tokens: thinkingBudget,
               };
+            }
 
-              // Extended thinking — only injected when caller requests it.
-              // The model reasons internally for up to budgetTokens tokens
-              // before generating; thinking blocks are filtered out by the
-              // text-block extraction below (type === "text" filter).
-              if (thinkingBudget > 0) {
-                createParams.thinking = {
-                  type: "enabled" as const,
-                  budget_tokens: thinkingBudget,
-                };
-              }
-
-              return client.messages.create(createParams);
-            },
+            return client.messages.create(createParams);
+          },
         ),
       {
         label: `claude:${model}:cro.generate`,
@@ -324,9 +311,7 @@ export async function generateWithClaude<T>(
     // against Gemini-via-Vertex. Default OFF — wire is in place so we
     // can flip during an incident without redeploying.
     if (isFallbackEnabled() && shouldFallbackForError(err)) {
-      console.warn(
-        `[CRO:claude] Step 1 EXHAUSTED — falling back to Gemini via Vertex AI`,
-      );
+      console.warn(`[CRO:claude] Step 1 EXHAUSTED — falling back to Gemini via Vertex AI`);
       return await generateWithGeminiVertex<T>({
         system: opts.system,
         prompt: opts.prompt,
@@ -347,17 +332,17 @@ export async function generateWithClaude<T>(
   );
 
   const textBlocks = response.content.filter(
-    (b): b is Anthropic.Messages.TextBlock => b.type === "text",
+    (b): b is Anthropic.Messages.TextBlock => b.type === 'text',
   );
-  const responseText = textBlocks.map((b) => b.text).join("\n");
+  const responseText = textBlocks.map((b) => b.text).join('\n');
 
   console.log(`[CRO:claude] Response text length: ${responseText.length} chars`);
 
   if (!responseText.trim()) {
-    throw new Error("Claude returned empty response for CRO generation");
+    throw new Error('Claude returned empty response for CRO generation');
   }
 
-  if (response.stop_reason === "max_tokens") {
+  if (response.stop_reason === 'max_tokens') {
     console.warn(
       `[CRO:claude] WARNING: Response truncated (stop_reason=max_tokens). ` +
         `Used ${response.usage.output_tokens}/${opts.maxTokens} output tokens. ` +
@@ -366,8 +351,8 @@ export async function generateWithClaude<T>(
   }
 
   // Try parsing the primary response
-  const primaryResult = tryParseAndValidate(responseText, opts.schema, "claude", opts.normalize);
-  if ("data" in primaryResult) {
+  const primaryResult = tryParseAndValidate(responseText, opts.schema, 'claude', opts.normalize);
+  if ('data' in primaryResult) {
     console.log(`[CRO:claude] Step 1 SUCCESS — schema validation passed`);
     return primaryResult.data;
   }
@@ -382,26 +367,24 @@ export async function generateWithClaude<T>(
     try {
       const repairResponse = await callWithRetry(
         () =>
-          withLlmCall(
-            { provider: "claude", model, op: "cro.repair" },
-            () =>
-              client.messages.create({
-                model,
-                max_tokens: Math.max(opts.maxTokens, 8192),
-                // Same caching rationale as the primary call — the
-                // repair system prompt is constant across every audit so
-                // it lives in the cache for the full window.
-                system: [
-                  {
-                    type: "text" as const,
-                    text: "You are a JSON repair assistant. Fix the JSON to match the required schema exactly. Return ONLY valid JSON.",
-                    cache_control: { type: "ephemeral" as const },
-                  },
-                ],
-                messages: [
-                  {
-                    role: "user",
-                    content: `The following JSON response has validation errors. Fix it to match the required schema.
+          withLlmCall({ provider: 'claude', model, op: 'cro.repair' }, () =>
+            client.messages.create({
+              model,
+              max_tokens: Math.max(opts.maxTokens, 8192),
+              // Same caching rationale as the primary call — the
+              // repair system prompt is constant across every audit so
+              // it lives in the cache for the full window.
+              system: [
+                {
+                  type: 'text' as const,
+                  text: 'You are a JSON repair assistant. Fix the JSON to match the required schema exactly. Return ONLY valid JSON.',
+                  cache_control: { type: 'ephemeral' as const },
+                },
+              ],
+              messages: [
+                {
+                  role: 'user',
+                  content: `The following JSON response has validation errors. Fix it to match the required schema.
 
 VALIDATION ERRORS:
 ${primaryResult.error}
@@ -413,9 +396,9 @@ BROKEN JSON:
 ${primaryResult.rawJson ?? responseText}
 
 Return ONLY the fixed JSON. No explanation, no markdown, no code blocks.`,
-                  },
-                ],
-              }),
+                },
+              ],
+            }),
           ),
         {
           label: `claude:${model}:cro.repair`,
@@ -428,17 +411,22 @@ Return ONLY the fixed JSON. No explanation, no markdown, no code blocks.`,
 
       const repairMs = Date.now() - repairStart;
       const repairText = repairResponse.content
-        .filter((b): b is Anthropic.Messages.TextBlock => b.type === "text")
+        .filter((b): b is Anthropic.Messages.TextBlock => b.type === 'text')
         .map((b) => b.text)
-        .join("\n");
+        .join('\n');
 
       console.log(
         `[CRO:claude] Repair response in ${repairMs}ms — ` +
           `inputTokens=${repairResponse.usage.input_tokens}, outputTokens=${repairResponse.usage.output_tokens}`,
       );
 
-      const repairResult = tryParseAndValidate(repairText, opts.schema, "claude-repair", opts.normalize);
-      if ("data" in repairResult) {
+      const repairResult = tryParseAndValidate(
+        repairText,
+        opts.schema,
+        'claude-repair',
+        opts.normalize,
+      );
+      if ('data' in repairResult) {
         console.log(`[CRO:claude] Step 2 SUCCESS — repair fixed the schema`);
         return repairResult.data;
       }

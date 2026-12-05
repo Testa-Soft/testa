@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { ChevronRight, ChevronDown } from "lucide-react";
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import { useState } from 'react';
 
 /**
  * Minimal JSON tree viewer. Collapses arrays/objects > 3 keys deep,
@@ -18,10 +18,10 @@ export function JsonView({
   if (value === null) return <span className="text-slate-500">null</span>;
   if (value === undefined) return <span className="text-slate-500">undefined</span>;
 
-  if (typeof value === "string") {
+  if (typeof value === 'string') {
     return <StringValue value={value} />;
   }
-  if (typeof value === "number" || typeof value === "boolean") {
+  if (typeof value === 'number' || typeof value === 'boolean') {
     return <span className="text-emerald-700">{String(value)}</span>;
   }
   if (Array.isArray(value)) {
@@ -41,7 +41,7 @@ export function JsonView({
       </Collapsible>
     );
   }
-  if (typeof value === "object") {
+  if (typeof value === 'object') {
     const entries = Object.entries(value as Record<string, unknown>);
     return (
       <Collapsible
@@ -79,11 +79,7 @@ function Collapsible({
         onClick={() => setCollapsed((v) => !v)}
         className="inline-flex items-center text-slate-500 hover:text-slate-700 align-middle"
       >
-        {collapsed ? (
-          <ChevronRight className="w-3 h-3" />
-        ) : (
-          <ChevronDown className="w-3 h-3" />
-        )}
+        {collapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
         <span className="ml-1 text-xs">{label}</span>
       </button>
       {!collapsed && children}
@@ -95,8 +91,8 @@ function StringValue({ value }: { value: string }) {
   // Pretty-print embedded JSON when the string itself is JSON — Anthropic
   // text blocks often serialize as a JSON string of structured content.
   if (
-    (value.startsWith("{") && value.endsWith("}")) ||
-    (value.startsWith("[") && value.endsWith("]"))
+    (value.startsWith('{') && value.endsWith('}')) ||
+    (value.startsWith('[') && value.endsWith(']'))
   ) {
     try {
       const parsed = JSON.parse(value);
@@ -113,11 +109,7 @@ function StringValue({ value }: { value: string }) {
   if (value.length > 200) {
     return <LongString value={value} />;
   }
-  return (
-    <span className="text-rose-700 break-all whitespace-pre-wrap">
-      "{value}"
-    </span>
-  );
+  return <span className="text-rose-700 break-all whitespace-pre-wrap">"{value}"</span>;
 }
 
 function LongString({ value }: { value: string }) {
@@ -126,13 +118,13 @@ function LongString({ value }: { value: string }) {
   return (
     <span className="text-rose-700 break-all whitespace-pre-wrap">
       "{shown}
-      {!expanded && "…"}"
+      {!expanded && '…'}"
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
         className="ml-2 text-xs text-indigo-600 hover:underline"
       >
-        {expanded ? "collapse" : `show full (${value.length} chars)`}
+        {expanded ? 'collapse' : `show full (${value.length} chars)`}
       </button>
     </span>
   );

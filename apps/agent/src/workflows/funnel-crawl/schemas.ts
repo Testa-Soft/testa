@@ -1,5 +1,5 @@
-import { z } from "zod";
-import { WebsiteUrlSchema } from "../../shared/url.js";
+import { z } from 'zod';
+import { WebsiteUrlSchema } from '../../shared/url.js';
 
 // ─── Semantic slug constants ───
 
@@ -21,11 +21,7 @@ export const SEMANTIC_SEGMENT_RE = /^[a-z0-9][a-z0-9_-]*$/;
 export const SEMANTIC_SLUG_RE =
   /^[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_-]*__[a-z0-9][a-z0-9_-]*(?:-\d+)?$/;
 
-export const ClassifiedBySchema = z.enum([
-  "haiku",
-  "haiku-partial",
-  "fallback",
-]);
+export const ClassifiedBySchema = z.enum(['haiku', 'haiku-partial', 'fallback']);
 
 export type ClassifiedBy = z.infer<typeof ClassifiedBySchema>;
 
@@ -88,12 +84,12 @@ export const FunnelCrawlInputSchema = z.object({
    * forces "funnel" mode (current pre-detector behavior) as an emergency
    * revert.
    */
-  mode: z.enum(["auto", "funnel", "ecommerce", "landing"]).default("auto"),
+  mode: z.enum(['auto', 'funnel', 'ecommerce', 'landing']).default('auto'),
   /**
    * Test email used when filling forms during crawling.
    * Defaults to "mbagdonas6@gmail.com".
    */
-  testEmail: z.string().email().default("mbagdonas6@gmail.com"),
+  testEmail: z.string().email().default('mbagdonas6@gmail.com'),
   /**
    * URL to POST results to when crawl finishes. Matches the old
    * testa-funnel-crawler webhook contract.
@@ -293,26 +289,26 @@ export type FunnelCrawlOutput = z.infer<typeof FunnelCrawlOutputSchema>;
 // ─── LLM response (analyze_page tool) ───
 
 export const LlmActionSchema = z.object({
-  kind: z.enum(["fill", "advance", "branch"]),
+  kind: z.enum(['fill', 'advance', 'branch']),
   selector: z.string(),
   label: z.string(),
   value: z.string().optional(),
-  fillType: z.enum(["text", "email", "select", "checkbox", "radio", "click"]).optional(),
+  fillType: z.enum(['text', 'email', 'select', 'checkbox', 'radio', 'click']).optional(),
 });
 
 export type LlmAction = z.infer<typeof LlmActionSchema>;
 
 export const AnalyzeResponseSchema = z.object({
   pageType: z.enum([
-    "quiz",
-    "form",
-    "landing",
-    "product_listing",
-    "product",
-    "checkout",
-    "results",
-    "loading",
-    "other",
+    'quiz',
+    'form',
+    'landing',
+    'product_listing',
+    'product',
+    'checkout',
+    'results',
+    'loading',
+    'other',
   ]),
   actions: z.array(LlmActionSchema),
   isTerminal: z.boolean(),

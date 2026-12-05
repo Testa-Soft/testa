@@ -1,22 +1,16 @@
-import { Hono } from "hono";
-import type { WorkflowRegistry } from "../../workflows/registry.js";
-import type { WorkflowEngine } from "../../core/workflow-engine.js";
-import { handleApiError } from "../middleware/error-handler.js";
-import type { FunnelCrawlOutput } from "../../workflows/funnel-crawl/schemas.js";
-import {
-  buildWebhookPayload,
-  fireCrawlWebhook,
-} from "../../workflows/funnel-crawl/webhook.js";
-import { resolveRunId } from "../../workflows/funnel-crawl/storage/screenshot-store.js";
+import { Hono } from 'hono';
+import type { WorkflowEngine } from '../../core/workflow-engine.js';
+import type { FunnelCrawlOutput } from '../../workflows/funnel-crawl/schemas.js';
+import { resolveRunId } from '../../workflows/funnel-crawl/storage/screenshot-store.js';
+import { buildWebhookPayload, fireCrawlWebhook } from '../../workflows/funnel-crawl/webhook.js';
+import type { WorkflowRegistry } from '../../workflows/registry.js';
+import { handleApiError } from '../middleware/error-handler.js';
 
-export function createWorkflowRoutes(
-  registry: WorkflowRegistry,
-  engine: WorkflowEngine,
-): Hono {
+export function createWorkflowRoutes(registry: WorkflowRegistry, engine: WorkflowEngine): Hono {
   const app = new Hono();
 
   /** List all registered workflows */
-  app.get("/workflows", (c) => {
+  app.get('/workflows', (c) => {
     const workflows = registry.list().map((w) => ({
       name: w.name,
       description: w.description,
@@ -31,8 +25,8 @@ export function createWorkflowRoutes(
   });
 
   /** Run a workflow by name */
-  app.post("/workflows/:name/run", async (c) => {
-    const name = c.req.param("name");
+  app.post('/workflows/:name/run', async (c) => {
+    const name = c.req.param('name');
     const workflow = registry.get(name);
 
     if (!workflow) {
@@ -43,12 +37,12 @@ export function createWorkflowRoutes(
       const params = await c.req.json();
 
       // ── Resolve human-readable name → runId for funnel-crawl ──
-      const isFunnelCrawl = name === "funnel-crawl";
+      const isFunnelCrawl = name === 'funnel-crawl';
       let resolvedParams = params;
 
       if (isFunnelCrawl && !params.runId) {
         const runId = await resolveRunId({
-          name: typeof params.name === "string" ? params.name : undefined,
+          name: typeof params.name === 'string' ? params.name : undefined,
           fallbackId: crypto.randomUUID(),
         });
         resolvedParams = { ...params, runId };
@@ -58,29 +52,25 @@ export function createWorkflowRoutes(
       // When funnel-crawl is triggered with webhookUrl, return immediately
       // and fire the webhook on completion (matches old testa-funnel-crawler).
       const webhookUrl =
-        typeof resolvedParams.webhookUrl === "string"
-          ? resolvedParams.webhookUrl
-          : undefined;
+        typeof resolvedParams.webhookUrl === 'string' ? resolvedParams.webhookUrl : undefined;
       const webhookSecret =
-        typeof resolvedParams.webhookSecret === "string"
-          ? resolvedParams.webhookSecret
-          : undefined;
+        typeof resolvedParams.webhookSecret === 'string' ? resolvedParams.webhookSecret : undefined;
 
       if (isFunnelCrawl && webhookUrl) {
         const runId = resolvedParams.runId as string;
 
         // Derive base URL from request or env
-        const baseUrl =
-          process.env["BASE_URL"] ?? new URL(c.req.url).origin;
+        const baseUrl = process.env['BASE_URL'] ?? new URL(c.req.url).origin;
 
         // Fire-and-forget: run workflow in background, POST webhook when done
         void (async () => {
           try {
             const result = await engine.run(workflow, resolvedParams);
 
-            if (result.status === "completed") {
-              const output = result.results.get("write-manifest")
-                ?.output as FunnelCrawlOutput | undefined;
+            if (result.status === 'completed') {
+              const output = result.results.get('write-manifest')?.output as
+                | FunnelCrawlOutput
+                | undefined;
 
               if (output) {
                 const payload = buildWebhookPayload(output, baseUrl);
@@ -92,18 +82,16 @@ export function createWorkflowRoutes(
               }
             } else {
               console.error(
-                `[webhook] Crawl failed: ${result.error ?? "unknown"} (runId=${runId})`,
+                `[webhook] Crawl failed: ${result.error ?? 'unknown'} (runId=${runId})`,
               );
             }
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
-            console.error(
-              `[webhook] Background run failed: ${msg} (runId=${runId})`,
-            );
+            console.error(`[webhook] Background run failed: ${msg} (runId=${runId})`);
           }
         })();
 
-        return c.json({ runId, status: "accepted" });
+        return c.json({ runId, status: 'accepted' });
       }
 
       // ── Synchronous mode (default) ──

@@ -7,21 +7,21 @@
  * instead of raw screenshots.
  */
 
-import type Anthropic from "@anthropic-ai/sdk";
-import type { AnalysisResult, ImagePart } from "../shared/types.js";
-import type { VisualAnalystObservation } from "./visual-analyst.js";
-import type { InsightsResult } from "./insights-aggregator.js";
-import type { CompetitiveResult } from "./competitive-researcher.js";
-import { generateWithClaude } from "../shared/claude-cro.js";
-import { buildSynthesisPrompt } from "../shared/prompts.js";
-import { getPrompt } from "../console/prompt-registry.js";
+import type Anthropic from '@anthropic-ai/sdk';
+import { CRO, MODELS } from '../../config.js';
 import {
+  ANALYSIS_SCHEMA_HINT,
   analysisZodSchema,
   normalizeAnalysisResponse,
-  ANALYSIS_SCHEMA_HINT,
-} from "../analysis/service.js";
-import { addSlugsToTestIdeas } from "../shared/utils.js";
-import { MODELS, CRO } from "../../config.js";
+} from '../analysis/service.js';
+import { getPrompt } from '../console/prompt-registry.js';
+import { generateWithClaude } from '../shared/claude-cro.js';
+import { buildSynthesisPrompt } from '../shared/prompts.js';
+import type { AnalysisResult, ImagePart } from '../shared/types.js';
+import { addSlugsToTestIdeas } from '../shared/utils.js';
+import type { CompetitiveResult } from './competitive-researcher.js';
+import type { InsightsResult } from './insights-aggregator.js';
+import type { VisualAnalystObservation } from './visual-analyst.js';
 
 /**
  * Optional analysis context the synthesizer can incorporate when it
@@ -46,7 +46,7 @@ export interface SynthesisContext {
 }
 
 const DEFAULT_MODEL = MODELS.claudeSonnet;
-const SYNTHESIS_PROMPT_NAME = "synthesis.system";
+const SYNTHESIS_PROMPT_NAME = 'synthesis.system';
 
 /** Convert VisualAnalystObservation[] to the batch format expected by buildSynthesisPrompt. */
 function toBatchFormat(observations: readonly VisualAnalystObservation[]) {
@@ -98,7 +98,7 @@ export class TestSynthesizer {
     if (observations.length === 0) {
       throw new Error(
         `[CRO:test-synthesizer] 0 observations provided — cannot produce meaningful test ideas. ` +
-        `This indicates visual analysis failed for all pages.`,
+          `This indicates visual analysis failed for all pages.`,
       );
     }
 
@@ -106,13 +106,13 @@ export class TestSynthesizer {
     const thinkingBudget = CRO.synthesisThinkingBudget;
     console.log(
       `[CRO:test-synthesizer] Synthesizing from ${observations.length} page observations` +
-        (context?.insights ? " + insights" : "") +
-        (context?.competitive ? " + competitive" : "") +
+        (context?.insights ? ' + insights' : '') +
+        (context?.competitive ? ' + competitive' : '') +
         (context?.baseline?.baselineConversionRatePct !== undefined
           ? ` + baselineCR=${context.baseline.baselineConversionRatePct.toFixed(2)}%`
-          : "") +
-        (images.length > 0 ? ` + ${images.length} screenshots (multimodal)` : "") +
-        (thinkingBudget > 0 ? ` + extended-thinking(budget=${thinkingBudget})` : ""),
+          : '') +
+        (images.length > 0 ? ` + ${images.length} screenshots (multimodal)` : '') +
+        (thinkingBudget > 0 ? ` + extended-thinking(budget=${thinkingBudget})` : ''),
     );
     const start = Date.now();
 
@@ -129,15 +129,13 @@ export class TestSynthesizer {
       schema: analysisZodSchema,
       schemaHint: ANALYSIS_SCHEMA_HINT,
       normalize: normalizeAnalysisResponse,
-      observability: { promptName: SYNTHESIS_PROMPT_NAME, taskName: "test-synthesizer" },
+      observability: { promptName: SYNTHESIS_PROMPT_NAME, taskName: 'test-synthesizer' },
       // Extended thinking — enabled when CRO_SYNTHESIS_THINKING_BUDGET > 0.
       // The model reasons internally before generating ideas, which produces
       // more non-obvious, higher-signal hypotheses (the structural advantage
       // Gemini's ThinkingLevel.MINIMAL mode has over our standard generation).
       // Requires LLM_PROVIDER=direct; leave unset on Bedrock.
-      ...(thinkingBudget > 0
-        ? { extendedThinking: { budgetTokens: thinkingBudget } }
-        : {}),
+      ...(thinkingBudget > 0 ? { extendedThinking: { budgetTokens: thinkingBudget } } : {}),
     });
 
     const analysis: AnalysisResult = {

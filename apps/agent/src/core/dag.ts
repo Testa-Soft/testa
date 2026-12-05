@@ -1,4 +1,4 @@
-import { DagValidationError } from "./errors.js";
+import { DagValidationError } from './errors.js';
 
 /**
  * Detect cycles in a directed graph using DFS.
@@ -63,9 +63,7 @@ export function topologicalLayers(
     const deps = dependencies.get(node) ?? [];
     for (const dep of deps) {
       if (!adjacency.has(dep)) {
-        throw new DagValidationError(
-          `Step "${node}" depends on unknown step "${dep}"`,
-        );
+        throw new DagValidationError(`Step "${node}" depends on unknown step "${dep}"`);
       }
       adjacency.get(dep)!.push(node);
       inDegree.set(node, (inDegree.get(node) ?? 0) + 1);
@@ -79,9 +77,7 @@ export function topologicalLayers(
   }
   const cycle = detectCycle(depAdjacency);
   if (cycle) {
-    throw new DagValidationError(
-      `Cycle detected: ${cycle.join(" → ")}`,
-    );
+    throw new DagValidationError(`Cycle detected: ${cycle.join(' → ')}`);
   }
 
   // Kahn's algorithm — layer by layer
@@ -94,7 +90,7 @@ export function topologicalLayers(
       .map(([node]) => node);
 
     if (layer.length === 0) {
-      throw new DagValidationError("Unable to resolve dependency order");
+      throw new DagValidationError('Unable to resolve dependency order');
     }
 
     layers.push(layer);

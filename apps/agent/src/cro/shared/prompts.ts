@@ -95,22 +95,25 @@ export const ITERATE_SYSTEM_INSTRUCTION = `You are a senior Conversion Rate Opti
 Your task is to provide an alternative A/B test idea based on a previous one.
 Keep it specific, revenue-focused, and actionable.`;
 
-export const OUTCOME_WIN_SYSTEM = "You are a senior CRO expert. Recommend how to exploit a winning A/B test insight in other funnel areas.";
-export const OUTCOME_LOSS_SYSTEM = "You are a senior CRO expert. Analyze why an A/B test might have lost and suggest the next best logical test idea.";
-export const OUTCOME_INCONCLUSIVE_SYSTEM = "You are a senior CRO expert. Analyze why an A/B test might have ended up inconclusive.";
+export const OUTCOME_WIN_SYSTEM =
+  'You are a senior CRO expert. Recommend how to exploit a winning A/B test insight in other funnel areas.';
+export const OUTCOME_LOSS_SYSTEM =
+  'You are a senior CRO expert. Analyze why an A/B test might have lost and suggest the next best logical test idea.';
+export const OUTCOME_INCONCLUSIVE_SYSTEM =
+  'You are a senior CRO expert. Analyze why an A/B test might have ended up inconclusive.';
 
 export function buildOutcomeUserPrompt(
   name: string,
   hypothesis: string,
-  outcome: "win" | "loss" | "inconclusive",
+  outcome: 'win' | 'loss' | 'inconclusive',
 ): string {
-  if (outcome === "loss") {
+  if (outcome === 'loss') {
     return `The A/B test "${name}" (Hypothesis: ${hypothesis}) LOST against the control.
 1. Provide a critical interpretation of why it might have lost.
 2. Suggest the next best logical A/B test idea assuming this loss.
 Keep the response concise and insightful.`;
   }
-  if (outcome === "inconclusive") {
+  if (outcome === 'inconclusive') {
     return `The A/B test "${name}" (Hypothesis: ${hypothesis}) was INCONCLUSIVE.
 Provide a critical interpretation of why it might have lacked statistical significance.
 Keep the response concise and insightful.`;
@@ -121,11 +124,9 @@ Recommend how this insight can be exploited in other areas like Meta/Google ads,
 Keep the response concise and insightful.`;
 }
 
-export function buildOutcomeSystemPrompt(
-  outcome: "win" | "loss" | "inconclusive",
-): string {
-  if (outcome === "loss") return OUTCOME_LOSS_SYSTEM;
-  if (outcome === "inconclusive") return OUTCOME_INCONCLUSIVE_SYSTEM;
+export function buildOutcomeSystemPrompt(outcome: 'win' | 'loss' | 'inconclusive'): string {
+  if (outcome === 'loss') return OUTCOME_LOSS_SYSTEM;
+  if (outcome === 'inconclusive') return OUTCOME_INCONCLUSIVE_SYSTEM;
   return OUTCOME_WIN_SYSTEM;
 }
 
@@ -179,10 +180,7 @@ IMPORTANT:
 - You have a summary of the FULL funnel, but only see screenshots for YOUR batch.
 - Note cross-page patterns you can infer from the funnel summary + your screenshots.`;
 
-export function buildObservationPrompt(
-  manifestSummary: string,
-  screenshotCount: number,
-): string {
+export function buildObservationPrompt(manifestSummary: string, screenshotCount: number): string {
   return `${manifestSummary}
 
 You are seeing ${screenshotCount} page screenshots from this funnel. Analyze each page and document:
@@ -196,7 +194,23 @@ Respond with structured JSON only.`;
 }
 
 export function buildSynthesisPrompt(
-  observations: readonly { pageObservations: readonly { pageUrl: string; pageTitle: string; issues: readonly string[]; opportunities: readonly string[]; heuristicNotes: { usability: string; clarity: string; friction: string; trust: string; style: string } }[]; crossPagePatterns: readonly string[]; quickWins: readonly string[] }[],
+  observations: readonly {
+    pageObservations: readonly {
+      pageUrl: string;
+      pageTitle: string;
+      issues: readonly string[];
+      opportunities: readonly string[];
+      heuristicNotes: {
+        usability: string;
+        clarity: string;
+        friction: string;
+        trust: string;
+        style: string;
+      };
+    }[];
+    crossPagePatterns: readonly string[];
+    quickWins: readonly string[];
+  }[],
   businessContext: string,
   context?: {
     readonly insights?: unknown;
@@ -216,21 +230,21 @@ export function buildSynthesisPrompt(
     .map(
       (obs) =>
         `PAGE: "${obs.pageTitle}" (${obs.pageUrl})
-  Issues: ${obs.issues.join("; ")}
-  Opportunities: ${obs.opportunities.join("; ")}
+  Issues: ${obs.issues.join('; ')}
+  Opportunities: ${obs.opportunities.join('; ')}
   Heuristics: usability=${obs.heuristicNotes.usability}, clarity=${obs.heuristicNotes.clarity}, friction=${obs.heuristicNotes.friction}, trust=${obs.heuristicNotes.trust}, style=${obs.heuristicNotes.style}`,
     )
-    .join("\n\n");
+    .join('\n\n');
 
   const patternsSection =
     allCrossPagePatterns.length > 0
-      ? `\n\nCROSS-PAGE PATTERNS:\n${allCrossPagePatterns.map((p) => `- ${p}`).join("\n")}`
-      : "";
+      ? `\n\nCROSS-PAGE PATTERNS:\n${allCrossPagePatterns.map((p) => `- ${p}`).join('\n')}`
+      : '';
 
   const quickWinsSection =
     allQuickWins.length > 0
-      ? `\n\nQUICK WINS IDENTIFIED:\n${allQuickWins.map((w) => `- ${w}`).join("\n")}`
-      : "";
+      ? `\n\nQUICK WINS IDENTIFIED:\n${allQuickWins.map((w) => `- ${w}`).join('\n')}`
+      : '';
 
   // Inject pre-computed insights / competitive / baseline math so the
   // synthesizer can ground test ideas in heuristic gaps, competitor
@@ -238,16 +252,15 @@ export function buildSynthesisPrompt(
   const insightsSection =
     context?.insights !== undefined
       ? `\n\nHEURISTIC INSIGHTS (from insights-aggregator):\n${JSON.stringify(context.insights, null, 2)}`
-      : "";
+      : '';
   const competitiveSection =
     context?.competitive !== undefined
       ? `\n\nCOMPETITIVE LANDSCAPE (from competitive-researcher):\n${JSON.stringify(context.competitive, null, 2)}`
-      : "";
+      : '';
   // The baseline note is now inlined into the user prompt body below
   // (POC-style supplemental context, not a heavyweight prescriptive
   // block). We just lift the flag here so the branch is readable.
-  const haveRealBaseline =
-    context?.baseline?.baselineConversionRatePct !== undefined;
+  const haveRealBaseline = context?.baseline?.baselineConversionRatePct !== undefined;
 
   // Mirror the POC's user-prompt posture: a short instruction, then a few
   // appended context lines for objective/traffic/baseline (only when set).
@@ -263,15 +276,13 @@ export function buildSynthesisPrompt(
         const cr = bl!.baselineConversionRatePct!;
         const trafficLine =
           bl?.monthlyTraffic !== undefined
-            ? `- Estimated Monthly Sessions:  ${bl.monthlyTraffic.toLocaleString("en-US")}`
-            : "";
+            ? `- Estimated Monthly Sessions:  ${bl.monthlyTraffic.toLocaleString('en-US')}`
+            : '';
         const txLine =
           bl?.monthlyTransactions !== undefined
-            ? `- Estimated Monthly Conversions: ${bl.monthlyTransactions.toLocaleString("en-US")}`
-            : "";
-        const metricsLines = [trafficLine, txLine]
-          .filter(Boolean)
-          .join("\n");
+            ? `- Estimated Monthly Conversions: ${bl.monthlyTransactions.toLocaleString('en-US')}`
+            : '';
+        const metricsLines = [trafficLine, txLine].filter(Boolean).join('\n');
 
         // Build a concrete worked example using the actual baseline CR so the
         // model sees how "+X% relative uplift" translates to real numbers.
@@ -279,17 +290,17 @@ export function buildSynthesisPrompt(
         const newCR = cr * (1 + upliftPct / 100);
         const additionalConversions =
           bl?.monthlyTraffic !== undefined
-            ? ` Revenue impact per month = ${((newCR - cr) / 100 * bl.monthlyTraffic).toFixed(0)} additional conversions × AOV.`
-            : "";
+            ? ` Revenue impact per month = ${(((newCR - cr) / 100) * bl.monthlyTraffic).toFixed(0)} additional conversions × AOV.`
+            : '';
 
         return `\n\nCALCULATED BASELINE METRICS:
-${metricsLines ? metricsLines + "\n" : ""}- Calculated Baseline Conversion Rate: ${cr.toFixed(2)}%
+${metricsLines ? metricsLines + '\n' : ''}- Calculated Baseline Conversion Rate: ${cr.toFixed(2)}%
 
 Use these metrics when populating \`estimatedConversionUplift\` and \`estimatedRevenueImpact\` for each test idea.
 Example: a +${upliftPct}% relative uplift on a ${cr.toFixed(2)}% CR → new CR = ${newCR.toFixed(2)}%.${additionalConversions}
 Express uplift as a relative range (e.g. "+5–12% relative CR lift"), not a fabricated point value.`;
       })()
-    : "\n\nNo analytics-sourced baseline CR is available for this site. Use directional phrasing (\"meaningful uplift\", \"a few percent\") instead of inventing precise numbers.";
+    : '\n\nNo analytics-sourced baseline CR is available for this site. Use directional phrasing ("meaningful uplift", "a few percent") instead of inventing precise numbers.';
 
   // Traffic-adaptive instruction — mirrors the Gemini agent's approach of
   // calibrating idea scope to statistical reality. Low-traffic sites can't
@@ -298,27 +309,34 @@ Express uplift as a relative range (e.g. "+5–12% relative CR lift"), not a fab
   // when available, and skip the block entirely when we have no data.
   const trafficTierNote = (() => {
     const traffic = bl?.monthlyTraffic;
-    if (traffic === undefined) return "";
+    if (traffic === undefined) return '';
     if (traffic < 10_000) {
-      return `\n\nTESTING CAPACITY: ~${traffic.toLocaleString("en-US")} monthly sessions (low-traffic). ` +
+      return (
+        `\n\nTESTING CAPACITY: ~${traffic.toLocaleString('en-US')} monthly sessions (low-traffic). ` +
         `Prioritise bold, high-delta changes — small micro-optimisations will not reach statistical significance in a reasonable timeframe. ` +
         `Each idea should target a change large enough to move the needle clearly: major copy rewrites, structural layout changes, ` +
-        `full offer repositioning, or step removal. Granular element tweaks (button colour, icon swap) are not viable at this scale.`;
+        `full offer repositioning, or step removal. Granular element tweaks (button colour, icon swap) are not viable at this scale.`
+      );
     }
     if (traffic < 200_000) {
-      return `\n\nTESTING CAPACITY: ~${traffic.toLocaleString("en-US")} monthly sessions (medium-traffic). ` +
+      return (
+        `\n\nTESTING CAPACITY: ~${traffic.toLocaleString('en-US')} monthly sessions (medium-traffic). ` +
         `Both bold structural changes and focused element-level tests are viable. ` +
-        `Favour ideas that isolate a single mechanism (copy, layout, or offer framing) so results are interpretable.`;
+        `Favour ideas that isolate a single mechanism (copy, layout, or offer framing) so results are interpretable.`
+      );
     }
-    return `\n\nTESTING CAPACITY: ~${traffic.toLocaleString("en-US")} monthly sessions (high-traffic). ` +
+    return (
+      `\n\nTESTING CAPACITY: ~${traffic.toLocaleString('en-US')} monthly sessions (high-traffic). ` +
       `Granular, well-isolated tests are fully viable — you can detect small lifts quickly. ` +
-      `Favour precise, single-variable changes over broad redesigns so wins can be rolled out and compounded efficiently.`;
+      `Favour precise, single-variable changes over broad redesigns so wins can be rolled out and compounded efficiently.`
+    );
   })();
 
-  const observationsNote = allObservations.length > 0
-    ? `\n\nFor reference, here are quick page-by-page notes from a first-pass scan (the screenshots are still the source of truth — use these only as supplemental context):
+  const observationsNote =
+    allObservations.length > 0
+      ? `\n\nFor reference, here are quick page-by-page notes from a first-pass scan (the screenshots are still the source of truth — use these only as supplemental context):
 ${observationsSummary}${patternsSection}${quickWinsSection}`
-    : "";
+      : '';
 
   return `Analyze these funnel screenshots. Give me a concise overall assessment of the funnel and exactly 5 high-impact A/B test ideas. Keep it Slack-concise: \`hypothesis\` 1–2 sentences, \`rationale\` 2–3 sentences. Also list 0–3 critical fixes (defects to fix before testing, not experiments).
 
@@ -364,9 +382,9 @@ export function buildRoadmapContext(opts: RoadmapPromptInputs): string {
     (t) => !likedNames.has(t.name) && !dislikedNames.has(t.name),
   );
 
-  let testsBlock = `- User's Preferred Tests (MUST include all of these — these are the ones the operator explicitly wants to deepen): ${opts.selectedTests.map((t) => `\n  - ${t.name}: ${t.hypothesis}`).join("")}`;
+  let testsBlock = `- User's Preferred Tests (MUST include all of these — these are the ones the operator explicitly wants to deepen): ${opts.selectedTests.map((t) => `\n  - ${t.name}: ${t.hypothesis}`).join('')}`;
   if (remainingTests.length > 0) {
-    testsBlock += `\n- Additional Available Tests (use to fill roadmap): ${remainingTests.map((t) => `\n  - ${t.name}: ${t.hypothesis}`).join("")}`;
+    testsBlock += `\n- Additional Available Tests (use to fill roadmap): ${remainingTests.map((t) => `\n  - ${t.name}: ${t.hypothesis}`).join('')}`;
   } else {
     // No additional pool means the operator picked a subset deliberately.
     // Bias fillers toward the same focus areas, but don't force it — if
@@ -381,22 +399,22 @@ export function buildRoadmapContext(opts: RoadmapPromptInputs): string {
   if ((opts.dislikedTests ?? []).length > 0) {
     testsBlock += `\n- REJECTED Tests (the operator explicitly disliked these — NEVER include them as nodes, and do NOT generate close variants or the same underlying idea under a different name): ${opts
       .dislikedTests!.map((t) => `\n  - ${t.name}: ${t.hypothesis}`)
-      .join("")}`;
+      .join('')}`;
   }
 
   const insightsBlock =
     opts.insights !== undefined
       ? `\n\nPRE-COMPUTED HEURISTIC INSIGHTS (from insights-aggregator — use to ground branch interpretations):\n${JSON.stringify(opts.insights, null, 2)}`
-      : "";
+      : '';
   const competitiveBlock =
     opts.competitive !== undefined
       ? `\n\nPRE-COMPUTED COMPETITIVE LANDSCAPE (from competitive-researcher — use when choosing follow-up tests):\n${JSON.stringify(opts.competitive, null, 2)}`
-      : "";
+      : '';
 
   const baselineKnown = opts.baselineCR > 0;
   const baselineGuidance = baselineKnown
-    ? "BASELINE STATUS: A conversion rate is provided. Anchor numeric estimates to it, but use RANGES, not single point values."
-    : "BASELINE STATUS: NO analytics-sourced conversion rate is available — the value above is a free-form range, not a measurement. Do not fabricate specific lift percentages or revenue numbers. Use short directional ranges (e.g. \"low single-digit %\", \"low-$X range\") — not invented precise figures.";
+    ? 'BASELINE STATUS: A conversion rate is provided. Anchor numeric estimates to it, but use RANGES, not single point values.'
+    : 'BASELINE STATUS: NO analytics-sourced conversion rate is available — the value above is a free-form range, not a measurement. Do not fabricate specific lift percentages or revenue numbers. Use short directional ranges (e.g. "low single-digit %", "low-$X range") — not invented precise figures.';
 
   // Impact field format rule — injected into every roadmap prompt.
   // The UI renders these as compact pills/chips; prose qualifiers waste space.
@@ -426,9 +444,9 @@ ${testsBlock}
 - Primary Objective: ${opts.objective}
 - Monthly Traffic Volume: ${opts.trafficVolume}
 - Monthly Transactions: ${opts.monthlyTransactions}
-- Calculated Baseline Conversion Rate: ${baselineKnown ? opts.baselineCR.toFixed(2) + "%" : "Unknown"}
+- Calculated Baseline Conversion Rate: ${baselineKnown ? opts.baselineCR.toFixed(2) + '%' : 'Unknown'}
 
-${baselineGuidance}${opts.observationsText ? `\n\nDETAILED PAGE-BY-PAGE CRO OBSERVATIONS (from prior analysis):\n${opts.observationsText}` : ""}${insightsBlock}${competitiveBlock}`;
+${baselineGuidance}${opts.observationsText ? `\n\nDETAILED PAGE-BY-PAGE CRO OBSERVATIONS (from prior analysis):\n${opts.observationsText}` : ''}${insightsBlock}${competitiveBlock}`;
 }
 
 /** Call A: Decision tree + holistic strategy (the bulk of the output). */
@@ -494,10 +512,20 @@ Respond with structured JSON only.`;
 function computeMinNodes(trafficVolume: string): number {
   const vol = trafficVolume.toLowerCase();
   // Parse common traffic descriptors
-  if (vol.includes("1m") || vol.includes("million") || vol.includes("500k") || vol.includes("500,000")) {
+  if (
+    vol.includes('1m') ||
+    vol.includes('million') ||
+    vol.includes('500k') ||
+    vol.includes('500,000')
+  ) {
     return 8;
   }
-  if (vol.includes("100k") || vol.includes("100,000") || vol.includes("200k") || vol.includes("250k")) {
+  if (
+    vol.includes('100k') ||
+    vol.includes('100,000') ||
+    vol.includes('200k') ||
+    vol.includes('250k')
+  ) {
     return 7;
   }
   return 6;
@@ -581,10 +609,8 @@ export function buildNodeBranchesPrompt(
   const treeBlock =
     treeContext && treeContext.length > 0
       ? `\n\nFULL TREE CONTEXT (${treeContext.length} nodes — every test in the same roadmap as this one). Use this to cross-reference: don't repeat sibling tests as your nextTest, and where it makes sense route the next-test suggestion toward an existing sibling instead of inventing a duplicate:
-${treeContext
-            .map((t, i) => `  ${i + 1}. ${t.name} — ${t.hypothesis}`)
-            .join("\n")}`
-      : "";
+${treeContext.map((t, i) => `  ${i + 1}. ${t.name} — ${t.hypothesis}`).join('\n')}`
+      : '';
 
   return `Generate rich outcome analysis for this A/B test node.
 
@@ -596,7 +622,7 @@ TEST (the one you're analyzing):
 - Rationale: ${node.rationale}
 
 ${businessContextText}${treeBlock}
-${observationsText ? `\nDETAILED CRO OBSERVATIONS:\n${observationsText}` : ""}
+${observationsText ? `\nDETAILED CRO OBSERVATIONS:\n${observationsText}` : ''}
 
 For each outcome (win, loss, inconclusive), produce THREE structured objects:
 
@@ -677,13 +703,13 @@ export function buildRoadmapPrompt(opts: {
 As a world-class CRO Strategist and Business Consultant, generate an expert-level 3-month A/B testing roadmap and business growth strategy.
 
 INPUTS:
-- User's Preferred Tests (Validation Engine): ${opts.selectedTests.map((t) => `- ${t.name}: ${t.hypothesis}`).join("\n")}
+- User's Preferred Tests (Validation Engine): ${opts.selectedTests.map((t) => `- ${t.name}: ${t.hypothesis}`).join('\n')}
 - Primary Objective: ${opts.objective}
 - Monthly Traffic Volume: ${opts.trafficVolume}
 - Monthly Transactions: ${opts.monthlyTransactions}
-- Calculated Baseline Conversion Rate: ${opts.baselineCR > 0 ? opts.baselineCR.toFixed(2) + "%" : "Unknown"}
+- Calculated Baseline Conversion Rate: ${opts.baselineCR > 0 ? opts.baselineCR.toFixed(2) + '%' : 'Unknown'}
 
-${opts.baselineCR > 0 ? "BASELINE STATUS: A conversion rate is provided. Anchor numeric estimates to it, but use RANGES, not single point values." : "BASELINE STATUS: NO analytics-sourced conversion rate is available. Do not fabricate specific lift percentages or revenue numbers. Use short directional ranges only."}
+${opts.baselineCR > 0 ? 'BASELINE STATUS: A conversion rate is provided. Anchor numeric estimates to it, but use RANGES, not single point values.' : 'BASELINE STATUS: NO analytics-sourced conversion rate is available. Do not fabricate specific lift percentages or revenue numbers. Use short directional ranges only.'}
 
 IMPACT FIELD FORMAT — strict: All impact fields must be "value range + metric unit" only — no "approx.", no prose, no qualifiers. For \`estimatedConversionUplift\`, match the unit to the Primary Objective (CR → "+3-8%"; AOV → "+€5-15 AOV"; leads → "+50-100 leads/mo"; other → match that metric). Examples: "+7-15% CR", "+€5-15 AOV", "+$0.70-$1.50", "+$1K-$3K/mo".
 

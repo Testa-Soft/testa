@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { nodeBranchesSchema } from "../../src/cro/roadmap/service.js";
+import { describe, expect, it } from 'vitest';
+import { nodeBranchesSchema } from '../../src/cro/roadmap/service.js';
 
 /**
  * The Phase 2 per-node call returns three branches (win/loss/inconclusive).
@@ -10,43 +10,52 @@ import { nodeBranchesSchema } from "../../src/cro/roadmap/service.js";
 
 const validBranchContent = {
   analysis: {
-    outcome: "Why It Won",
-    summary: "Lead paragraph.",
-    insights: [{ title: "Anchor", body: "Paragraph one." }],
-    conclusion: "Wrap-up sentence.",
+    outcome: 'Why It Won',
+    summary: 'Lead paragraph.',
+    insights: [{ title: 'Anchor', body: 'Paragraph one.' }],
+    conclusion: 'Wrap-up sentence.',
   },
   nextTest: {
-    testIdea: "Show Plan Preview Before Email Capture",
-    hypothesis: "If preview, abandonment falls.",
-    rationale: "Removes value-delivery delay at email gate.",
+    testIdea: 'Show Plan Preview Before Email Capture',
+    hypothesis: 'If preview, abandonment falls.',
+    rationale: 'Removes value-delivery delay at email gate.',
   },
 };
 
-describe("nodeBranchesSchema (Phase 2 per-node)", () => {
-  it("accepts a canonical Claude response", () => {
+describe('nodeBranchesSchema (Phase 2 per-node)', () => {
+  it('accepts a canonical Claude response', () => {
     const parsed = nodeBranchesSchema.safeParse({
       win: validBranchContent,
-      loss: { ...validBranchContent, analysis: { ...validBranchContent.analysis, outcome: "Why It Lost" } },
-      inconclusive: { ...validBranchContent, analysis: { ...validBranchContent.analysis, outcome: "Why It Was Inconclusive" } },
+      loss: {
+        ...validBranchContent,
+        analysis: { ...validBranchContent.analysis, outcome: 'Why It Lost' },
+      },
+      inconclusive: {
+        ...validBranchContent,
+        analysis: { ...validBranchContent.analysis, outcome: 'Why It Was Inconclusive' },
+      },
     });
     expect(parsed.success).toBe(true);
   });
 
-  it("accepts an optional bridge sentence", () => {
+  it('accepts an optional bridge sentence', () => {
     const parsed = nodeBranchesSchema.safeParse({
-      win: { ...validBranchContent, nextTest: { ...validBranchContent.nextTest, bridge: "Bridge sentence." } },
+      win: {
+        ...validBranchContent,
+        nextTest: { ...validBranchContent.nextTest, bridge: 'Bridge sentence.' },
+      },
       loss: validBranchContent,
       inconclusive: validBranchContent,
     });
     expect(parsed.success).toBe(true);
   });
 
-  it("defaults insights to [] when omitted", () => {
+  it('defaults insights to [] when omitted', () => {
     const noInsights = {
       analysis: {
-        outcome: "Why It Won",
-        summary: "Lead.",
-        conclusion: "Wrap.",
+        outcome: 'Why It Won',
+        summary: 'Lead.',
+        conclusion: 'Wrap.',
       },
       nextTest: validBranchContent.nextTest,
     };
@@ -73,15 +82,15 @@ describe("nodeBranchesSchema (Phase 2 per-node)", () => {
     });
     expect(parsed.success).toBe(false);
     if (!parsed.success) {
-      const paths = parsed.error.issues.map((i) => i.path.join("."));
-      expect(paths).toContain("win.nextTest");
+      const paths = parsed.error.issues.map((i) => i.path.join('.'));
+      expect(paths).toContain('win.nextTest');
     }
   });
 
-  it("rejects a branch where nextTest.hypothesis is missing", () => {
+  it('rejects a branch where nextTest.hypothesis is missing', () => {
     const bad = {
       ...validBranchContent,
-      nextTest: { testIdea: "x", rationale: "y" },
+      nextTest: { testIdea: 'x', rationale: 'y' },
     };
     const parsed = nodeBranchesSchema.safeParse({
       win: bad,
@@ -90,18 +99,18 @@ describe("nodeBranchesSchema (Phase 2 per-node)", () => {
     });
     expect(parsed.success).toBe(false);
     if (!parsed.success) {
-      const paths = parsed.error.issues.map((i) => i.path.join("."));
-      expect(paths).toContain("win.nextTest.hypothesis");
+      const paths = parsed.error.issues.map((i) => i.path.join('.'));
+      expect(paths).toContain('win.nextTest.hypothesis');
     }
   });
 
-  it("rejects a branch where analysis.summary is missing", () => {
+  it('rejects a branch where analysis.summary is missing', () => {
     const bad = {
       analysis: {
-        outcome: "Why It Won",
+        outcome: 'Why It Won',
         // summary missing
         insights: [],
-        conclusion: "Wrap.",
+        conclusion: 'Wrap.',
       },
       nextTest: validBranchContent.nextTest,
     };
@@ -112,15 +121,15 @@ describe("nodeBranchesSchema (Phase 2 per-node)", () => {
     });
     expect(parsed.success).toBe(false);
     if (!parsed.success) {
-      const paths = parsed.error.issues.map((i) => i.path.join("."));
-      expect(paths).toContain("win.analysis.summary");
+      const paths = parsed.error.issues.map((i) => i.path.join('.'));
+      expect(paths).toContain('win.analysis.summary');
     }
   });
 
-  it("passthrough preserves an extra `interpretation` legacy blob if Claude emits one", () => {
+  it('passthrough preserves an extra `interpretation` legacy blob if Claude emits one', () => {
     const withLegacy = {
       ...validBranchContent,
-      interpretation: "Some legacy markdown the LLM included anyway.",
+      interpretation: 'Some legacy markdown the LLM included anyway.',
     };
     const parsed = nodeBranchesSchema.safeParse({
       win: withLegacy,

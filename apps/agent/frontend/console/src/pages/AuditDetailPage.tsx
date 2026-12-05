@@ -1,17 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Check, ClipboardCopy, Loader2, RefreshCw, RotateCcw } from "lucide-react";
-import {
-  api,
-  type AuditDetail,
-  type CallSummary,
-} from "../lib/api";
-import { StageTimeline } from "../components/StageTimeline";
-import { StatusPill } from "../components/StatusPill";
-import { ErrorBanner } from "../components/ErrorBanner";
-import { CallList } from "../components/CallList";
-import { CallDetail } from "../components/CallDetail";
-import { StageOutputView, RoadmapView } from "../components/StageOutputView";
+import { ArrowLeft, Check, ClipboardCopy, Loader2, RefreshCw, RotateCcw } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { CallDetail } from '../components/CallDetail';
+import { CallList } from '../components/CallList';
+import { ErrorBanner } from '../components/ErrorBanner';
+import { RoadmapView, StageOutputView } from '../components/StageOutputView';
+import { StageTimeline } from '../components/StageTimeline';
+import { StatusPill } from '../components/StatusPill';
+import { type AuditDetail, type CallSummary, api } from '../lib/api';
 
 export default function AuditDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -54,16 +50,15 @@ export default function AuditDetailPage() {
   // finish slightly after the job flips to "complete" get their final status.
   useEffect(() => {
     if (!audit) return;
-    const isActive =
-      audit.status === "running" || audit.status === "pending";
+    const isActive = audit.status === 'running' || audit.status === 'pending';
     const hasRunningTasks = audit.tasks.some(
-      (t) => t.effectiveStatus === "running" || t.effectiveStatus === "stuck",
+      (t) => t.effectiveStatus === 'running' || t.effectiveStatus === 'stuck',
     );
     if (!isActive && !hasRunningTasks) return;
     const handle = setInterval(reload, 5000);
     return () => clearInterval(handle);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [audit?.status, audit?.tasks.map((t) => t.effectiveStatus).join(",")]);
+  }, [audit?.status, audit?.tasks.map((t) => t.effectiveStatus).join(',')]);
 
   const callsForSelectedTask = useMemo(() => {
     if (!calls || !selectedTask) return [];
@@ -94,14 +89,14 @@ export default function AuditDetailPage() {
         </Link>
         <div className="flex-1">
           <h1 className="text-xl font-semibold flex items-center gap-2">
-            {(audit.metadata["startUrl"] as string) ?? audit.id}
+            {(audit.metadata['startUrl'] as string) ?? audit.id}
             <StatusPill status={audit.status} />
           </h1>
           <div className="text-xs text-slate-500 font-mono">
             audit {audit.id} · created {new Date(audit.createdAt).toLocaleString()}
           </div>
         </div>
-        {audit.status === "complete" && audit.runId && (
+        {audit.status === 'complete' && audit.runId && (
           <button
             type="button"
             disabled={reanalysing}
@@ -112,9 +107,7 @@ export default function AuditDetailPage() {
                 const res = await api.regenerateAudit(id);
                 navigate(`/audits/${res.auditId}`);
               } catch (err) {
-                alert(
-                  `Re-analyse failed: ${err instanceof Error ? err.message : String(err)}`,
-                );
+                alert(`Re-analyse failed: ${err instanceof Error ? err.message : String(err)}`);
                 setReanalysing(false);
               }
             }}
@@ -148,12 +141,9 @@ export default function AuditDetailPage() {
       {audit.roadmap && (
         <div className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900 flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2">
-            <span className="text-emerald-700 font-semibold">
-              Roadmap generated.
-            </span>
+            <span className="text-emerald-700 font-semibold">Roadmap generated.</span>
             <span className="text-emerald-700/80">
-              {(audit.roadmap.decisionTree?.nodes?.length ?? 0)} test nodes
-              ready to review.
+              {audit.roadmap.decisionTree?.nodes?.length ?? 0} test nodes ready to review.
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -187,15 +177,15 @@ export default function AuditDetailPage() {
         </div>
       )}
 
-      {audit.jobIsStale && audit.status !== "complete" && audit.status !== "failed" && (
+      {audit.jobIsStale && audit.status !== 'complete' && audit.status !== 'failed' && (
         <div className="rounded-md border border-orange-200 bg-orange-50 p-3 text-sm text-orange-800">
-          <strong>Audit may have crashed.</strong>{" "}
+          <strong>Audit may have crashed.</strong>{' '}
           {audit.heartbeatAgeMs
             ? `Last heartbeat ${Math.round(audit.heartbeatAgeMs / 1000)}s ago`
-            : "No heartbeat ever recorded"}
-          . The orchestrator should ping every few seconds while running —
-          stages still flagged "running" below are zombie rows. Check Datadog
-          for the audit's last log line, or just start a new audit.
+            : 'No heartbeat ever recorded'}
+          . The orchestrator should ping every few seconds while running — stages still flagged
+          "running" below are zombie rows. Check Datadog for the audit's last log line, or just
+          start a new audit.
         </div>
       )}
 
@@ -217,9 +207,7 @@ export default function AuditDetailPage() {
         {/* Middle column: stage output */}
         <section className="col-span-12 lg:col-span-5 rounded-md border border-slate-200 bg-white p-4 min-h-[300px]">
           <div className="flex items-baseline justify-between mb-3">
-            <h2 className="font-semibold">
-              {selectedTask ?? "Pick a stage"}
-            </h2>
+            <h2 className="font-semibold">{selectedTask ?? 'Pick a stage'}</h2>
             {selectedTask && (
               <span className="text-xs text-slate-500">
                 {audit.callsByTask[selectedTask] ?? 0} call(s)
@@ -230,8 +218,7 @@ export default function AuditDetailPage() {
             <StageOutputView stageName={selectedTask} audit={audit} />
           ) : (
             <p className="text-sm text-slate-500">
-              Select a pipeline stage on the left to inspect its output and
-              underlying LLM calls.
+              Select a pipeline stage on the left to inspect its output and underlying LLM calls.
             </p>
           )}
         </section>
@@ -262,12 +249,10 @@ export default function AuditDetailPage() {
           className="rounded-md border border-slate-200 bg-white p-6 mt-4 scroll-mt-4"
         >
           <div className="flex items-baseline justify-between mb-4 gap-3 flex-wrap">
-            <h2 className="text-lg font-semibold text-slate-800">
-              Generated Roadmap
-            </h2>
+            <h2 className="text-lg font-semibold text-slate-800">Generated Roadmap</h2>
             <span className="text-xs text-slate-500">
-              Share this page with your colleagues — the URL contains the
-              audit id and renders the full tree.
+              Share this page with your colleagues — the URL contains the audit id and renders the
+              full tree.
             </span>
           </div>
           <RoadmapView audit={audit} />

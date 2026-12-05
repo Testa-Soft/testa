@@ -5,11 +5,8 @@
  * index. Returns only matches with score > 0, sorted by match quality.
  */
 
-import {
-  rankLexical,
-  tokenize,
-} from "../../workflows/funnel-crawl/search/lexical-rank.js";
-import type { SectionIndexEntry } from "../../workflows/funnel-crawl/schemas.js";
+import type { SectionIndexEntry } from '../../workflows/funnel-crawl/schemas.js';
+import { rankLexical, tokenize } from '../../workflows/funnel-crawl/search/lexical-rank.js';
 
 /** Minimal shape required for section matching — works with TestIdea or DecisionTreeNode. */
 export interface MatchableTest {
@@ -85,15 +82,13 @@ export function matchTestsToSections(
     // ── Shared helper: resolve page-candidate sections from targetPage ─────
     // Used by both Priority 1 and Priority 2.
     const resolvePageCandidates = (tp: string): SectionIndexEntry[] => {
-      if (tp === "") {
+      if (tp === '') {
         // Empty string = landing/home page → first page (lowest pageSeq).
         const minSeq = Math.min(...sections.map((s) => s.pageSeq));
         return sections.filter((s) => s.pageSeq === minSeq);
       }
       return sections.filter(
-        (s) =>
-          s.pageRole.toLowerCase() === tp ||
-          s.pageUrl.toLowerCase().includes(`/${tp}`),
+        (s) => s.pageRole.toLowerCase() === tp || s.pageUrl.toLowerCase().includes(`/${tp}`),
       );
     };
 
@@ -107,16 +102,12 @@ export function matchTestsToSections(
 
       if (pageCandidates.length > 0) {
         // Filter by sectionRole.
-        let roleCandidates = pageCandidates.filter(
-          (s) => s.sectionRole.toLowerCase() === role,
-        );
+        let roleCandidates = pageCandidates.filter((s) => s.sectionRole.toLowerCase() === role);
 
         // Optionally narrow by hook.
         if (idea.targetSectionHook && roleCandidates.length > 1) {
           const hook = idea.targetSectionHook.trim().toLowerCase();
-          const hookNarrowed = roleCandidates.filter(
-            (s) => s.hook.toLowerCase() === hook,
-          );
+          const hookNarrowed = roleCandidates.filter((s) => s.hook.toLowerCase() === hook);
           // Only apply hook filter if it doesn't eliminate all candidates.
           if (hookNarrowed.length > 0) {
             roleCandidates = hookNarrowed;
@@ -125,9 +116,7 @@ export function matchTestsToSections(
 
         if (roleCandidates.length > 0) {
           // Sort by sectionSeq ascending — take the first on the page.
-          const best = [...roleCandidates].sort(
-            (a, b) => a.sectionSeq - b.sectionSeq,
-          )[0]!;
+          const best = [...roleCandidates].sort((a, b) => a.sectionSeq - b.sectionSeq)[0]!;
           matches.push({
             testSlug: idea.slug ?? idea.id,
             hypothesis: idea.hypothesis,
@@ -172,9 +161,7 @@ export function matchTestsToSections(
     );
 
     if (targetPageRole !== undefined) {
-      const pageSections = sections.filter(
-        (s) => s.pageRole === targetPageRole,
-      );
+      const pageSections = sections.filter((s) => s.pageRole === targetPageRole);
       if (pageSections.length > 0) {
         const pageResults = rankLexical(query, pageSections, 1);
         if (pageResults.length > 0 && pageResults[0]!.score > 0) {

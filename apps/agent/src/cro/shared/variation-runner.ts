@@ -6,22 +6,19 @@
  * caught and logged — variation failure is non-fatal.
  */
 
-import type { GoogleGenAI } from "@google/genai";
+import type { GoogleGenAI } from '@google/genai';
+import { labelToSlug, seqSlug } from '../../workflows/funnel-crawl/storage/slug.js';
 import {
-  generateVariation,
   DEFAULT_VARIATION_MODEL,
-} from "../../workflows/variation-generator/gemini.js";
+  generateVariation,
+} from '../../workflows/variation-generator/gemini.js';
 import {
-  VariationStore,
   VARIATION_URL_PREFIX,
-} from "../../workflows/variation-generator/storage/variation-store.js";
-import {
-  labelToSlug,
-  seqSlug,
-} from "../../workflows/funnel-crawl/storage/slug.js";
-import { loadSectionScreenshot } from "./screenshot-loader.js";
-import type { SectionMatch } from "./section-matcher.js";
-import type { RoadmapVariation } from "./types.js";
+  VariationStore,
+} from '../../workflows/variation-generator/storage/variation-store.js';
+import { loadSectionScreenshot } from './screenshot-loader.js';
+import type { SectionMatch } from './section-matcher.js';
+import type { RoadmapVariation } from './types.js';
 
 /**
  * Pre-compute deterministic variation URLs without generating images.
@@ -71,7 +68,7 @@ export async function generateVariationsForMatches(
   }
 
   console.log(
-    `[CRO:variation-runner] Starting — runId=${variationRunId}, matches=${matches.length}, appUrl=${appUrl ?? "(none)"}`,
+    `[CRO:variation-runner] Starting — runId=${variationRunId}, matches=${matches.length}, appUrl=${appUrl ?? '(none)'}`,
   );
 
   const store = new VariationStore(variationRunId);
@@ -93,9 +90,7 @@ export async function generateVariationsForMatches(
             `section="${match.sectionEntry.semanticSlug}"`,
         );
         try {
-          const imagePart = await loadSectionScreenshot(
-            match.sectionEntry.screenshotAbsolutePath,
-          );
+          const imagePart = await loadSectionScreenshot(match.sectionEntry.screenshotAbsolutePath);
           console.log(
             `[CRO:variation-runner]   [${i + 1}] Screenshot loaded: ${(imagePart.inlineData.data.length / 1024).toFixed(0)}KB`,
           );
@@ -116,11 +111,13 @@ export async function generateVariationsForMatches(
           const ref = await store.writeVariation(
             i + 1,
             match.hypothesis,
-            Buffer.from(result.imageBase64, "base64"),
+            Buffer.from(result.imageBase64, 'base64'),
           );
 
           const finalUrl = appUrl ? `${appUrl}${ref.apiPath}` : ref.apiPath;
-          console.log(`[CRO:variation-runner]   [${i + 1}] Written: ${finalUrl} (${Date.now() - stepStart}ms total)`);
+          console.log(
+            `[CRO:variation-runner]   [${i + 1}] Written: ${finalUrl} (${Date.now() - stepStart}ms total)`,
+          );
 
           return {
             testSlug: match.testSlug,
@@ -153,7 +150,7 @@ export async function generateVariationsForMatches(
       });
       console.log(`[CRO:variation-runner] Manifest written — ${results.length} variations`);
     } catch (err) {
-      console.error("[CRO:variation-runner] Failed to write variation manifest:", err);
+      console.error('[CRO:variation-runner] Failed to write variation manifest:', err);
     }
   }
 

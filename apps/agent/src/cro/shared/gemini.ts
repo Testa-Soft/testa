@@ -20,13 +20,13 @@
  * (if Express key set) → direct. Pass `mode` explicitly to override.
  */
 
-import { writeFileSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI } from '@google/genai';
 
-export type GeminiMode = "direct" | "vertex" | "vertex-sa";
+export type GeminiMode = 'direct' | 'vertex' | 'vertex-sa';
 
 export interface GeminiClientOptions {
   readonly mode?: GeminiMode;
@@ -34,7 +34,7 @@ export interface GeminiClientOptions {
   readonly apiKey?: string;
 }
 
-const DEFAULT_VERTEX_LOCATION = "us-central1";
+const DEFAULT_VERTEX_LOCATION = 'us-central1';
 
 let materialized = false;
 
@@ -49,17 +49,17 @@ function materializeVertexServiceAccount(): void {
   if (materialized) return;
   materialized = true;
 
-  const existing = process.env["GOOGLE_APPLICATION_CREDENTIALS"]?.trim();
+  const existing = process.env['GOOGLE_APPLICATION_CREDENTIALS']?.trim();
   if (existing && existsSync(existing)) return;
 
-  const b64 = process.env["GOOGLE_VERTEX_SA_JSON"]?.trim();
+  const b64 = process.env['GOOGLE_VERTEX_SA_JSON']?.trim();
   if (!b64) return;
 
   try {
-    const json = Buffer.from(b64, "base64").toString("utf8");
-    const path = join(tmpdir(), "vertex-sa.json");
+    const json = Buffer.from(b64, 'base64').toString('utf8');
+    const path = join(tmpdir(), 'vertex-sa.json');
     writeFileSync(path, json, { mode: 0o600 });
-    process.env["GOOGLE_APPLICATION_CREDENTIALS"] = path;
+    process.env['GOOGLE_APPLICATION_CREDENTIALS'] = path;
   } catch (err) {
     throw new Error(
       `Failed to materialize GOOGLE_VERTEX_SA_JSON to a key file: ${
@@ -71,9 +71,9 @@ function materializeVertexServiceAccount(): void {
 
 function resolveMode(opts: GeminiClientOptions): GeminiMode {
   if (opts.mode) return opts.mode;
-  if (process.env["GOOGLE_VERTEX_PROJECT"]?.trim()) return "vertex-sa";
-  if (process.env["GEMINI_VERTEX_API_KEY"]?.trim()) return "vertex";
-  return "direct";
+  if (process.env['GOOGLE_VERTEX_PROJECT']?.trim()) return 'vertex-sa';
+  if (process.env['GEMINI_VERTEX_API_KEY']?.trim()) return 'vertex';
+  return 'direct';
 }
 
 /**
@@ -84,40 +84,37 @@ function resolveMode(opts: GeminiClientOptions): GeminiMode {
  */
 export function isGeminiConfigured(): boolean {
   return Boolean(
-    process.env["GOOGLE_VERTEX_PROJECT"]?.trim() ||
-      process.env["GEMINI_VERTEX_API_KEY"]?.trim() ||
-      process.env["GEMINI_API_KEY_NEW"]?.trim() ||
-      process.env["GEMINI_API_KEY"]?.trim(),
+    process.env['GOOGLE_VERTEX_PROJECT']?.trim() ||
+      process.env['GEMINI_VERTEX_API_KEY']?.trim() ||
+      process.env['GEMINI_API_KEY_NEW']?.trim() ||
+      process.env['GEMINI_API_KEY']?.trim(),
   );
 }
 
-export function createGeminiClient(
-  opts: GeminiClientOptions = {},
-): GoogleGenAI {
+export function createGeminiClient(opts: GeminiClientOptions = {}): GoogleGenAI {
   const mode = resolveMode(opts);
 
-  if (mode === "vertex-sa") {
+  if (mode === 'vertex-sa') {
     materializeVertexServiceAccount();
-    const project = process.env["GOOGLE_VERTEX_PROJECT"]?.trim();
+    const project = process.env['GOOGLE_VERTEX_PROJECT']?.trim();
     if (!project) {
       throw new Error(
-        "GOOGLE_VERTEX_PROJECT required for vertex-sa mode. Set it (and " +
-          "GOOGLE_APPLICATION_CREDENTIALS or GOOGLE_VERTEX_SA_JSON for auth).",
+        'GOOGLE_VERTEX_PROJECT required for vertex-sa mode. Set it (and ' +
+          'GOOGLE_APPLICATION_CREDENTIALS or GOOGLE_VERTEX_SA_JSON for auth).',
       );
     }
-    const location =
-      process.env["GOOGLE_VERTEX_LOCATION"]?.trim() ?? DEFAULT_VERTEX_LOCATION;
+    const location = process.env['GOOGLE_VERTEX_LOCATION']?.trim() ?? DEFAULT_VERTEX_LOCATION;
     // NOTE: do NOT pass apiKey here — project/location and apiKey are
     // mutually exclusive in the SDK initializer. Auth flows from ADC /
     // GOOGLE_APPLICATION_CREDENTIALS.
     return new GoogleGenAI({ vertexai: true, project, location });
   }
 
-  if (mode === "vertex") {
-    const apiKey = opts.apiKey ?? process.env["GEMINI_VERTEX_API_KEY"]?.trim();
+  if (mode === 'vertex') {
+    const apiKey = opts.apiKey ?? process.env['GEMINI_VERTEX_API_KEY']?.trim();
     if (!apiKey) {
       throw new Error(
-        "GEMINI_VERTEX_API_KEY required for Vertex Express mode. Set the env var or pass opts.apiKey.",
+        'GEMINI_VERTEX_API_KEY required for Vertex Express mode. Set the env var or pass opts.apiKey.',
       );
     }
     return new GoogleGenAI({ apiKey, vertexai: true });
@@ -125,11 +122,11 @@ export function createGeminiClient(
 
   const directKey =
     opts.apiKey ??
-    process.env["GEMINI_API_KEY_NEW"]?.trim() ??
-    process.env["GEMINI_API_KEY"]?.trim();
+    process.env['GEMINI_API_KEY_NEW']?.trim() ??
+    process.env['GEMINI_API_KEY']?.trim();
   if (!directKey) {
     throw new Error(
-      "GEMINI_API_KEY_NEW required for direct mode. Set the env var or pass opts.apiKey.",
+      'GEMINI_API_KEY_NEW required for direct mode. Set the env var or pass opts.apiKey.',
     );
   }
   return new GoogleGenAI({ apiKey: directKey });

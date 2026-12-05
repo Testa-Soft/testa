@@ -1,5 +1,5 @@
-import type { z } from "zod";
-import type Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from '@anthropic-ai/sdk';
+import type { z } from 'zod';
 
 export interface Tool<TInput = unknown, TOutput = unknown> {
   readonly name: string;

@@ -1,20 +1,20 @@
-import { promises as fs } from "node:fs";
-import path from "node:path";
-import { assertSafeRunId, nameToSlug, seqSlug } from "./slug.js";
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { assertSafeRunId, nameToSlug, seqSlug } from './slug.js';
 
 /**
  * Absolute filesystem root under which all runs are written.
  * Env: SCREENSHOT_ROOT (default: ./storage/screenshots)
  */
 export const SCREENSHOT_ROOT = path.resolve(
-  process.env["SCREENSHOT_ROOT"] ?? "./storage/screenshots",
+  process.env['SCREENSHOT_ROOT'] ?? './storage/screenshots',
 );
 
 /**
  * URL prefix under which screenshots are served by the Hono API.
  * Must match the mount point of the `screenshotRoutes` router.
  */
-export const SCREENSHOT_URL_PREFIX = "/screenshots";
+export const SCREENSHOT_URL_PREFIX = '/screenshots';
 
 export interface ScreenshotRef {
   /** Absolute path on disk. */
@@ -96,13 +96,9 @@ export class ScreenshotStore {
     await fs.mkdir(this.runRoot, { recursive: true });
   }
 
-  async writeFullPage(
-    pageSeq: number,
-    pageSlug: string,
-    buffer: Buffer,
-  ): Promise<ScreenshotRef> {
+  async writeFullPage(pageSeq: number, pageSlug: string, buffer: Buffer): Promise<ScreenshotRef> {
     const pageDir = seqSlug(pageSeq, pageSlug);
-    const relativePath = path.join("pages", pageDir, "full.jpg");
+    const relativePath = path.join('pages', pageDir, 'full.jpg');
     return this.writeFile(relativePath, buffer);
   }
 
@@ -117,7 +113,7 @@ export class ScreenshotStore {
     buffer: Buffer,
   ): Promise<ScreenshotRef> {
     const pageDir = seqSlug(pageSeq, pageSlug);
-    const relativePath = path.join("pages", pageDir, "full-active.jpg");
+    const relativePath = path.join('pages', pageDir, 'full-active.jpg');
     return this.writeFile(relativePath, buffer);
   }
 
@@ -130,37 +126,29 @@ export class ScreenshotStore {
   ): Promise<ScreenshotRef> {
     const pageDir = seqSlug(pageSeq, pageSlug);
     const sectionFile = `${seqSlug(sectionSeq, sectionSlug)}.jpg`;
-    const relativePath = path.join(
-      "pages",
-      pageDir,
-      "sections",
-      sectionFile,
-    );
+    const relativePath = path.join('pages', pageDir, 'sections', sectionFile);
     return this.writeFile(relativePath, buffer);
   }
 
   async writeManifest(json: unknown): Promise<ScreenshotRef> {
-    const relativePath = "manifest.json";
-    const buffer = Buffer.from(JSON.stringify(json, null, 2), "utf8");
+    const relativePath = 'manifest.json';
+    const buffer = Buffer.from(JSON.stringify(json, null, 2), 'utf8');
     return this.writeFile(relativePath, buffer);
   }
 
   async writeTranscript(json: unknown): Promise<ScreenshotRef> {
-    const relativePath = "transcript.json";
-    const buffer = Buffer.from(JSON.stringify(json, null, 2), "utf8");
+    const relativePath = 'transcript.json';
+    const buffer = Buffer.from(JSON.stringify(json, null, 2), 'utf8');
     return this.writeFile(relativePath, buffer);
   }
 
-  private async writeFile(
-    relativePath: string,
-    buffer: Buffer,
-  ): Promise<ScreenshotRef> {
+  private async writeFile(relativePath: string, buffer: Buffer): Promise<ScreenshotRef> {
     const absolutePath = path.join(this.runRoot, relativePath);
     await fs.mkdir(path.dirname(absolutePath), { recursive: true });
     await fs.writeFile(absolutePath, buffer);
 
     // apiPath uses POSIX separators regardless of host OS
-    const posixRel = relativePath.split(path.sep).join("/");
+    const posixRel = relativePath.split(path.sep).join('/');
     const apiPath = `${SCREENSHOT_URL_PREFIX}/${this.runId}/${posixRel}`;
 
     return {

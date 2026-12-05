@@ -1,7 +1,7 @@
-import type { z } from "zod";
-import type { WorkflowStep, AgentContext } from "../core/types.js";
-import type { ClaudeClient, CompletionOptions } from "./claude-client.js";
-import { renderPrompt } from "./prompt-template.js";
+import type { z } from 'zod';
+import type { AgentContext, WorkflowStep } from '../core/types.js';
+import type { ClaudeClient, CompletionOptions } from './claude-client.js';
+import { renderPrompt } from './prompt-template.js';
 
 export interface AiStepDefinition<TInput, TOutput> {
   readonly id: string;
@@ -29,7 +29,7 @@ export interface AiStepDefinition<TInput, TOutput> {
   readonly buildVariables?: (input: TInput, context: AgentContext) => Record<string, string>;
 
   /** Additional completion options */
-  readonly completionOptions?: Omit<CompletionOptions, "system">;
+  readonly completionOptions?: Omit<CompletionOptions, 'system'>;
 }
 
 /**

@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { buildSynthesisPrompt } from "../../../src/cro/shared/prompts.js";
-import { ANALYSIS_SCHEMA_HINT } from "../../../src/cro/analysis/service.js";
+import { describe, expect, it } from 'vitest';
+import { ANALYSIS_SCHEMA_HINT } from '../../../src/cro/analysis/service.js';
+import { buildSynthesisPrompt } from '../../../src/cro/shared/prompts.js';
 
 /**
  * Two synthesis paths produce overallAssessment for the marketing-web
@@ -22,16 +22,16 @@ const STUB_OBSERVATIONS = [
   {
     pageObservations: [
       {
-        pageUrl: "https://x.com/",
-        pageTitle: "Home",
-        issues: ["weak hero copy"],
-        opportunities: ["add social proof"],
+        pageUrl: 'https://x.com/',
+        pageTitle: 'Home',
+        issues: ['weak hero copy'],
+        opportunities: ['add social proof'],
         heuristicNotes: {
-          usability: "ok",
-          clarity: "weak",
-          friction: "low",
-          trust: "low",
-          style: "ok",
+          usability: 'ok',
+          clarity: 'weak',
+          friction: 'low',
+          trust: 'low',
+          style: 'ok',
         },
       },
     ],
@@ -40,41 +40,41 @@ const STUB_OBSERVATIONS = [
   },
 ];
 
-describe("buildSynthesisPrompt — POC-style minimal contract", () => {
-  const prompt = buildSynthesisPrompt(STUB_OBSERVATIONS, "Test business context");
+describe('buildSynthesisPrompt — POC-style minimal contract', () => {
+  const prompt = buildSynthesisPrompt(STUB_OBSERVATIONS, 'Test business context');
 
-  it("asks for exactly 5 high-impact A/B test ideas", () => {
+  it('asks for exactly 5 high-impact A/B test ideas', () => {
     expect(prompt).toMatch(/exactly 5 high-impact A\/B test ideas/);
   });
 
-  it("asks for 0–3 critical fixes separated from test ideas", () => {
+  it('asks for 0–3 critical fixes separated from test ideas', () => {
     expect(prompt).toMatch(/critical fixes/);
   });
 
-  it("forces structured JSON only on the response", () => {
+  it('forces structured JSON only on the response', () => {
     expect(prompt).toMatch(/structured JSON only/);
   });
 
-  it("threads through the business context block", () => {
+  it('threads through the business context block', () => {
     expect(prompt).toMatch(/Test business context/);
   });
 
-  it("threads through the per-page observations as supplemental context", () => {
+  it('threads through the per-page observations as supplemental context', () => {
     // The observations should be present but framed as supplemental — the
     // screenshots remain the source of truth.
     expect(prompt).toMatch(/weak hero copy/);
     expect(prompt).toMatch(/add social proof/);
   });
 
-  it("inlines a baseline-status guard when no analytics CR is provided", () => {
+  it('inlines a baseline-status guard when no analytics CR is provided', () => {
     // Without a baselineConversionRatePct, the prompt should explicitly
     // tell the model not to fabricate precise numbers.
     expect(prompt).toMatch(/No analytics-sourced baseline/);
   });
 });
 
-describe("ANALYSIS_SCHEMA_HINT — single-call path keeps the 4-part spec", () => {
-  it("describes the 4-part shape on the overallAssessment field", () => {
+describe('ANALYSIS_SCHEMA_HINT — single-call path keeps the 4-part spec', () => {
+  it('describes the 4-part shape on the overallAssessment field', () => {
     expect(ANALYSIS_SCHEMA_HINT).toMatch(/4 parts/i);
     expect(ANALYSIS_SCHEMA_HINT).toMatch(/headline verdict/i);
     expect(ANALYSIS_SCHEMA_HINT).toMatch(/\(1\)[^(]*\(2\)[^(]*\(3\)/);

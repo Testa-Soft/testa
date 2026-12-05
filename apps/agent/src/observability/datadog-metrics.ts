@@ -21,7 +21,7 @@
 
 const FLUSH_INTERVAL_MS = 10_000;
 
-type MetricType = "count" | "gauge" | "distribution";
+type MetricType = 'count' | 'gauge' | 'distribution';
 
 interface MetricPoint {
   readonly type: MetricType;
@@ -40,7 +40,7 @@ interface MetricsClientOptions {
   readonly globalTags?: readonly string[];
 }
 
-const METRIC_PREFIX = "testa_agent.";
+const METRIC_PREFIX = 'testa_agent.';
 
 class MetricsClient {
   private readonly opts: MetricsClientOptions;
@@ -62,24 +62,21 @@ class MetricsClient {
 
     this.scheduleFlush();
     // Best-effort drain on graceful shutdown.
-    process.once("beforeExit", () => {
+    process.once('beforeExit', () => {
       void this.flush();
     });
-    process.once("SIGTERM", () => {
+    process.once('SIGTERM', () => {
       void this.flush();
     });
   }
 
   private formatTags(tags: Record<string, string | number | boolean> = {}): string[] {
-    return [
-      ...this.baseTags,
-      ...Object.entries(tags).map(([k, v]) => `${k}:${String(v)}`),
-    ];
+    return [...this.baseTags, ...Object.entries(tags).map(([k, v]) => `${k}:${String(v)}`)];
   }
 
   count(metric: string, value = 1, tags: Record<string, string | number | boolean> = {}): void {
     this.buffer.push({
-      type: "count",
+      type: 'count',
       metric: METRIC_PREFIX + metric,
       value,
       tags: this.formatTags(tags),
@@ -89,7 +86,7 @@ class MetricsClient {
 
   gauge(metric: string, value: number, tags: Record<string, string | number | boolean> = {}): void {
     this.buffer.push({
-      type: "gauge",
+      type: 'gauge',
       metric: METRIC_PREFIX + metric,
       value,
       tags: this.formatTags(tags),
@@ -103,7 +100,7 @@ class MetricsClient {
     tags: Record<string, string | number | boolean> = {},
   ): void {
     this.buffer.push({
-      type: "distribution",
+      type: 'distribution',
       metric: METRIC_PREFIX + metric,
       value,
       tags: this.formatTags(tags),
@@ -136,16 +133,16 @@ class MetricsClient {
 
     try {
       const res = await fetch(this.seriesUrl, {
-        method: "POST",
+        method: 'POST',
         headers: {
-          "Content-Type": "application/json",
-          "DD-API-KEY": this.opts.apiKey,
+          'Content-Type': 'application/json',
+          'DD-API-KEY': this.opts.apiKey,
         },
         body: JSON.stringify({ series }),
       });
       if (!res.ok) {
         this.dropped += points.length;
-        const body = await res.text().catch(() => "");
+        const body = await res.text().catch(() => '');
         process.stderr.write(
           `[dd-metrics] intake responded ${res.status}: ${body.slice(0, 200)} — dropped ${points.length} (total dropped: ${this.dropped})\n`,
         );
@@ -164,11 +161,11 @@ class MetricsClient {
 //   0 = unspecified, 1 = count, 2 = rate, 3 = gauge, 7 = distribution
 function typeForDatadog(t: MetricType): number {
   switch (t) {
-    case "count":
+    case 'count':
       return 1;
-    case "gauge":
+    case 'gauge':
       return 3;
-    case "distribution":
+    case 'distribution':
       return 7;
   }
 }
@@ -178,7 +175,11 @@ function typeForDatadog(t: MetricType): number {
 interface MetricsApi {
   count(metric: string, value?: number, tags?: Record<string, string | number | boolean>): void;
   gauge(metric: string, value: number, tags?: Record<string, string | number | boolean>): void;
-  distribution(metric: string, value: number, tags?: Record<string, string | number | boolean>): void;
+  distribution(
+    metric: string,
+    value: number,
+    tags?: Record<string, string | number | boolean>,
+  ): void;
 }
 
 const noopMetrics: MetricsApi = {
@@ -195,16 +196,16 @@ let instance: MetricsApi = noopMetrics;
  * need feature flags.
  */
 export function initMetrics(): MetricsApi {
-  const apiKey = process.env["DD_API_KEY"];
+  const apiKey = process.env['DD_API_KEY'];
   if (!apiKey) {
     return noopMetrics;
   }
   instance = new MetricsClient({
     apiKey,
-    site: process.env["DD_SITE"] ?? "datadoghq.com",
-    service: process.env["DD_SERVICE"] ?? "testa-agent",
-    env: process.env["DD_ENV"] ?? process.env["NODE_ENV"] ?? "development",
-    version: process.env["DD_VERSION"] ?? "0.0.0",
+    site: process.env['DD_SITE'] ?? 'datadoghq.com',
+    service: process.env['DD_SERVICE'] ?? 'testa-agent',
+    env: process.env['DD_ENV'] ?? process.env['NODE_ENV'] ?? 'development',
+    version: process.env['DD_VERSION'] ?? '0.0.0',
   });
   return instance;
 }

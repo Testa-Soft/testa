@@ -13,51 +13,87 @@
  *   Phase C (on demand): Decision tree + variations (after user selects tests)
  */
 
-import { chromium } from "playwright";
-import { acquireBrowserSlot } from "../ai/browser-gate.js";
-import type Anthropic from "@anthropic-ai/sdk";
-import type { GoogleGenAI } from "@google/genai";
-import { promises as fs } from "node:fs";
-import path from "node:path";
-import type { ClaudeClient } from "../ai/claude-client.js";
-import { CrawlSession, type CrawlSessionOptions } from "../workflows/funnel-crawl/crawler/crawl-session.js";
-import { ScreenshotStore, resolveRunId, SCREENSHOT_ROOT } from "../workflows/funnel-crawl/storage/screenshot-store.js";
-import { runHeuristicCrawl } from "../workflows/funnel-crawl/crawler/heuristic-crawl-loop.js";
-import { buildBrowserContextOptions } from "../workflows/funnel-crawl/browser/context-options.js";
-import { TranscriptCollector } from "../workflows/funnel-crawl/crawler/transcript.js";
-import { setTestEmail } from "../workflows/funnel-crawl/crawler/field-matcher.js";
-import { dedupePages } from "../workflows/funnel-crawl/dedup/dedupe-pages.js";
-import { classifyPage, isClassifyFallback } from "../workflows/funnel-crawl/classification/classify-page.js";
-import { applyClassification } from "../workflows/funnel-crawl/classification/apply-classification.js";
-import { SemanticSlugAllocator } from "../workflows/funnel-crawl/classification/semantic-slug.js";
-import { writeManifest } from "../workflows/funnel-crawl/storage/manifest-writer.js";
-import { FunnelCrawlOutputSchema, type RawPageRecord, type PageRecord, type SectionIndexEntry, type ClassificationStats, type FunnelCrawlOutput } from "../workflows/funnel-crawl/schemas.js";
-import type { CrawlerLogger } from "../workflows/funnel-crawl/types.js";
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import type Anthropic from '@anthropic-ai/sdk';
+import type { GoogleGenAI } from '@google/genai';
+import { chromium } from 'playwright';
+import { acquireBrowserSlot } from '../ai/browser-gate.js';
+import type { ClaudeClient } from '../ai/claude-client.js';
+import { buildBrowserContextOptions } from '../workflows/funnel-crawl/browser/context-options.js';
+import { applyClassification } from '../workflows/funnel-crawl/classification/apply-classification.js';
+import {
+  classifyPage,
+  isClassifyFallback,
+} from '../workflows/funnel-crawl/classification/classify-page.js';
+import { SemanticSlugAllocator } from '../workflows/funnel-crawl/classification/semantic-slug.js';
+import {
+  CrawlSession,
+  type CrawlSessionOptions,
+} from '../workflows/funnel-crawl/crawler/crawl-session.js';
+import { setTestEmail } from '../workflows/funnel-crawl/crawler/field-matcher.js';
+import { runHeuristicCrawl } from '../workflows/funnel-crawl/crawler/heuristic-crawl-loop.js';
+import { TranscriptCollector } from '../workflows/funnel-crawl/crawler/transcript.js';
+import { dedupePages } from '../workflows/funnel-crawl/dedup/dedupe-pages.js';
+import {
+  type ClassificationStats,
+  type FunnelCrawlOutput,
+  FunnelCrawlOutputSchema,
+  type PageRecord,
+  type RawPageRecord,
+  type SectionIndexEntry,
+} from '../workflows/funnel-crawl/schemas.js';
+import { writeManifest } from '../workflows/funnel-crawl/storage/manifest-writer.js';
+import {
+  SCREENSHOT_ROOT,
+  ScreenshotStore,
+  resolveRunId,
+} from '../workflows/funnel-crawl/storage/screenshot-store.js';
+import type { CrawlerLogger } from '../workflows/funnel-crawl/types.js';
 
-import { compressForAnalysisToTiles } from "./shared/image-compress.js";
-import { pLimit } from "../workflows/funnel-crawl/crawler/async-utils.js";
-import { VisualAnalyst, type VisualAnalystObservation } from "./agents/visual-analyst.js";
-import { TestSynthesizer } from "./agents/test-synthesizer.js";
-import { InsightsAggregator, type InsightsResult } from "./agents/insights-aggregator.js";
-import { CompetitiveResearcher, type CompetitiveResult } from "./agents/competitive-researcher.js";
-import { competitivePartialSchema } from "./roadmap/service.js";
-import { DecisionTreeBuilder, type DecisionTreeResult } from "./agents/decision-tree-builder.js";
-import { validateRoadmapCompleteness } from "./shared/roadmap-validator.js";
-import { matchTestsToSections, type SectionMatch } from "./shared/section-matcher.js";
-import { matchNodesToSectionsMultimodal, type SectionChoice } from "./shared/section-matcher-llm.js";
-import { generateVariationsForMatches, computeVariationUrls } from "./shared/variation-runner.js";
-import { addSlugsToTestIdeas, generateSlug, parseRangeToNumber } from "./shared/utils.js";
-import { computeCrawlAreaStats } from "./shared/crawl-area-stats.js";
-import { analysisRepo, roadmapRepo, jobRepo, taskRepo, type Db } from "./shared/db.js";
-import { BackgroundTaskManager } from "./shared/background-tasks.js";
-import type { AnalysisResult, CrawlAreaStat, CriticalFix, ImagePart, RoadmapVariation, TestIdea } from "./shared/types.js";
-import { TASK_NAMES } from "./shared/types.js";
-import { generateWithClaude } from "./shared/claude-cro.js";
-import { batchObservationSchema, OBSERVATION_SCHEMA_HINT, type BatchObservation } from "./shared/batch-analysis.js";
-import { buildObservationPrompt } from "./shared/prompts.js";
-import { loadImagePartsForSynthesis, loadImagePartsForRunId, loadSectionScreenshot, resolveSectionDiskPath } from "./shared/screenshot-loader.js";
-import { getPrompt } from "./console/prompt-registry.js";
-import { runWithLlmContext } from "../observability/llm-context.js";
+import { runWithLlmContext } from '../observability/llm-context.js';
+import { pLimit } from '../workflows/funnel-crawl/crawler/async-utils.js';
+import { CompetitiveResearcher, type CompetitiveResult } from './agents/competitive-researcher.js';
+import { DecisionTreeBuilder, type DecisionTreeResult } from './agents/decision-tree-builder.js';
+import { InsightsAggregator, type InsightsResult } from './agents/insights-aggregator.js';
+import { TestSynthesizer } from './agents/test-synthesizer.js';
+import { VisualAnalyst, type VisualAnalystObservation } from './agents/visual-analyst.js';
+import { getPrompt } from './console/prompt-registry.js';
+import { competitivePartialSchema } from './roadmap/service.js';
+import { BackgroundTaskManager } from './shared/background-tasks.js';
+import {
+  type BatchObservation,
+  OBSERVATION_SCHEMA_HINT,
+  batchObservationSchema,
+} from './shared/batch-analysis.js';
+import { generateWithClaude } from './shared/claude-cro.js';
+import { computeCrawlAreaStats } from './shared/crawl-area-stats.js';
+import { type Db, analysisRepo, jobRepo, roadmapRepo, taskRepo } from './shared/db.js';
+import { compressForAnalysisToTiles } from './shared/image-compress.js';
+import { buildObservationPrompt } from './shared/prompts.js';
+import { validateRoadmapCompleteness } from './shared/roadmap-validator.js';
+import {
+  loadImagePartsForRunId,
+  loadImagePartsForSynthesis,
+  loadSectionScreenshot,
+  resolveSectionDiskPath,
+} from './shared/screenshot-loader.js';
+import {
+  type SectionChoice,
+  matchNodesToSectionsMultimodal,
+} from './shared/section-matcher-llm.js';
+import { type SectionMatch, matchTestsToSections } from './shared/section-matcher.js';
+import type {
+  AnalysisResult,
+  CrawlAreaStat,
+  CriticalFix,
+  ImagePart,
+  RoadmapVariation,
+  TestIdea,
+} from './shared/types.js';
+import { TASK_NAMES } from './shared/types.js';
+import { addSlugsToTestIdeas, generateSlug, parseRangeToNumber } from './shared/utils.js';
+import { computeVariationUrls, generateVariationsForMatches } from './shared/variation-runner.js';
 
 // ── Types ──
 
@@ -272,9 +308,7 @@ export class AuditOrchestrator {
     auditId: string,
     analysisId: string,
   ): Promise<AuditAnalysisResult> {
-    this.logger.info(
-      `Starting audit ${auditId} for ${opts.startUrl}`,
-    );
+    this.logger.info(`Starting audit ${auditId} for ${opts.startUrl}`);
 
     // Configure test email
     if (opts.testEmail) {
@@ -328,8 +362,8 @@ export class AuditOrchestrator {
     // Compute honest baseline math up front. parseRangeToNumber returns
     // 0 when input is missing/unparseable; we map those back to
     // undefined so the prompt builder can omit the section cleanly.
-    const auditTrafficNum = parseRangeToNumber(opts.trafficVolume ?? "");
-    const auditTransNum = parseRangeToNumber(opts.monthlyTransactions ?? "");
+    const auditTrafficNum = parseRangeToNumber(opts.trafficVolume ?? '');
+    const auditTransNum = parseRangeToNumber(opts.monthlyTransactions ?? '');
     const auditBaselineCR =
       auditTrafficNum > 0 && auditTransNum > 0
         ? (auditTransNum / auditTrafficNum) * 100
@@ -351,9 +385,7 @@ export class AuditOrchestrator {
       baseline: {
         ...(auditTrafficNum > 0 ? { monthlyTraffic: auditTrafficNum } : {}),
         ...(auditTransNum > 0 ? { monthlyTransactions: auditTransNum } : {}),
-        ...(auditBaselineCR !== undefined
-          ? { baselineConversionRatePct: auditBaselineCR }
-          : {}),
+        ...(auditBaselineCR !== undefined ? { baselineConversionRatePct: auditBaselineCR } : {}),
       },
     };
 
@@ -388,19 +420,17 @@ export class AuditOrchestrator {
       // ── Skip-crawl path: load existing manifest from disk ────────────────
       // Re-run all AI steps on the screenshots already captured by the
       // original crawl. Skips browser launch entirely — saves 5–10 min.
-      const manifestPath = path.join(SCREENSHOT_ROOT, runId, "manifest.json");
+      const manifestPath = path.join(SCREENSHOT_ROOT, runId, 'manifest.json');
       let rawManifest: string;
       try {
-        rawManifest = await fs.readFile(manifestPath, "utf8");
+        rawManifest = await fs.readFile(manifestPath, 'utf8');
       } catch {
         throw new Error(
           `Re-analyse: no manifest found for runId="${runId}". ` +
             `The original crawl screenshots may have been cleaned up.`,
         );
       }
-      const existingManifest = FunnelCrawlOutputSchema.parse(
-        JSON.parse(rawManifest),
-      );
+      const existingManifest = FunnelCrawlOutputSchema.parse(JSON.parse(rawManifest));
 
       // Populate state from manifest — mirrors the normal crawl path.
       state.sectionIndex = Object.values(existingManifest.sectionIndex);
@@ -421,10 +451,7 @@ export class AuditOrchestrator {
 
       // Queue visual analysis for all pages (mirrors onPageCaptured callback).
       const skipAnalysisPromises = existingManifest.pages.map((p) =>
-        this.analyzePageVisually(
-          visualAnalyst,
-          p as unknown as RawPageRecord,
-        ).then((obs) => {
+        this.analyzePageVisually(visualAnalyst, p as unknown as RawPageRecord).then((obs) => {
           if (obs) {
             state.observations.push(obs);
             this.evaluateTriggers(triggers, state);
@@ -442,25 +469,25 @@ export class AuditOrchestrator {
           `${existingManifest.pageCount} pages, ${existingManifest.sectionCount} sections`,
       );
     } else {
-    // ── Normal path: launch browser and crawl ────────────────────────────
-    this.logger.info(`Launching browser for ${opts.startUrl}`);
-    // Hold a global browser slot for the whole crawl (launch → close) so
-    // concurrent audits can't spawn unbounded headless Chromium instances.
-    const releaseBrowserSlot = await acquireBrowserSlot();
-    const browser = await chromium.launch({ headless: true }).catch((err) => {
-      releaseBrowserSlot();
-      throw err;
-    });
+      // ── Normal path: launch browser and crawl ────────────────────────────
+      this.logger.info(`Launching browser for ${opts.startUrl}`);
+      // Hold a global browser slot for the whole crawl (launch → close) so
+      // concurrent audits can't spawn unbounded headless Chromium instances.
+      const releaseBrowserSlot = await acquireBrowserSlot();
+      const browser = await chromium.launch({ headless: true }).catch((err) => {
+        releaseBrowserSlot();
+        throw err;
+      });
 
-    let manifest: FunnelCrawlOutput;
-    try {
-      const browserContext = await browser.newContext(
-        buildBrowserContextOptions({ viewportWidth, viewportHeight }),
-      );
-      const page = await browserContext.newPage();
+      let manifest: FunnelCrawlOutput;
+      try {
+        const browserContext = await browser.newContext(
+          buildBrowserContextOptions({ viewportWidth, viewportHeight }),
+        );
+        const page = await browserContext.newPage();
 
-      // Polyfill esbuild helpers (see crawler-invariants.md R6)
-      await page.addInitScript(`
+        // Polyfill esbuild helpers (see crawler-invariants.md R6)
+        await page.addInitScript(`
         if (typeof globalThis.__defProp === 'undefined') {
           globalThis.__defProp = Object.defineProperty;
         }
@@ -471,132 +498,130 @@ export class AuditOrchestrator {
         }
       `);
 
-      const transcript = new TranscriptCollector();
+        const transcript = new TranscriptCollector();
 
-      await runHeuristicCrawl(opts.startUrl, {
-        page,
-        store,
-        session,
-        logger: this.logger,
-        config: {
-          waitAfterClick: 1000,
-          viewportWidth,
-          viewportHeight,
-        },
-        claude: this.claude,
-        maxIterations: 80,
-        maxDurationMs: 10 * 60 * 1000,
-        enoughPages: 12,
-        transcript,
-      });
+        await runHeuristicCrawl(opts.startUrl, {
+          page,
+          store,
+          session,
+          logger: this.logger,
+          config: {
+            waitAfterClick: 1000,
+            viewportWidth,
+            viewportHeight,
+          },
+          claude: this.claude,
+          maxIterations: 80,
+          maxDurationMs: 10 * 60 * 1000,
+          enoughPages: 12,
+          transcript,
+        });
 
-      // Save transcript
-      const transcriptEntries = transcript.toJSON();
-      if (transcriptEntries.length > 0) {
-        await store.writeTranscript(transcriptEntries);
-      }
-
-      // Phase B: Post-crawl pipeline
-      const rawPages = [...session.getPages()];
-      this.logger.info(`Crawl complete: ${rawPages.length} raw pages`);
-      this.completeTask(crawlTaskId);
-
-      // Dedup
-      const { kept: dedupedPages } = await dedupePages(rawPages);
-      this.logger.info(
-        `Dedup: ${rawPages.length} → ${dedupedPages.length} pages`,
-      );
-
-      // Classify
-      const classifyTaskId = this.createAndStartTask(opts.jobId, TASK_NAMES.CLASSIFICATION);
-      const classifyModel = "claude-haiku-4-5-20251001";
-      const allocator = new SemanticSlugAllocator();
-      const enrichedPages: PageRecord[] = [];
-      const sectionIndex: Record<string, SectionIndexEntry> = {};
-      let haikuOk = 0;
-      let haikuPartial = 0;
-      let fallbackCount = 0;
-      let collisionsResolved = 0;
-
-      for (const rawPage of dedupedPages) {
-        const llmResult = await classifyPage(rawPage, this.anthropic, classifyModel);
-        const isFallback = isClassifyFallback(llmResult);
-        const { page: enriched, indexEntries, fallbackSectionCount } = applyClassification(
-          rawPage,
-          isFallback ? null : llmResult,
-          allocator,
-        );
-        enrichedPages.push(enriched);
-        for (const entry of indexEntries) {
-          sectionIndex[entry.semanticSlug] = entry;
+        // Save transcript
+        const transcriptEntries = transcript.toJSON();
+        if (transcriptEntries.length > 0) {
+          await store.writeTranscript(transcriptEntries);
         }
-        if (isFallback) {
-          fallbackCount++;
-        } else if (fallbackSectionCount > 0) {
-          haikuPartial++;
-        } else {
-          haikuOk++;
+
+        // Phase B: Post-crawl pipeline
+        const rawPages = [...session.getPages()];
+        this.logger.info(`Crawl complete: ${rawPages.length} raw pages`);
+        this.completeTask(crawlTaskId);
+
+        // Dedup
+        const { kept: dedupedPages } = await dedupePages(rawPages);
+        this.logger.info(`Dedup: ${rawPages.length} → ${dedupedPages.length} pages`);
+
+        // Classify
+        const classifyTaskId = this.createAndStartTask(opts.jobId, TASK_NAMES.CLASSIFICATION);
+        const classifyModel = 'claude-haiku-4-5-20251001';
+        const allocator = new SemanticSlugAllocator();
+        const enrichedPages: PageRecord[] = [];
+        const sectionIndex: Record<string, SectionIndexEntry> = {};
+        let haikuOk = 0;
+        let haikuPartial = 0;
+        let fallbackCount = 0;
+        let collisionsResolved = 0;
+
+        for (const rawPage of dedupedPages) {
+          const llmResult = await classifyPage(rawPage, this.anthropic, classifyModel);
+          const isFallback = isClassifyFallback(llmResult);
+          const {
+            page: enriched,
+            indexEntries,
+            fallbackSectionCount,
+          } = applyClassification(rawPage, isFallback ? null : llmResult, allocator);
+          enrichedPages.push(enriched);
+          for (const entry of indexEntries) {
+            sectionIndex[entry.semanticSlug] = entry;
+          }
+          if (isFallback) {
+            fallbackCount++;
+          } else if (fallbackSectionCount > 0) {
+            haikuPartial++;
+          } else {
+            haikuOk++;
+          }
         }
-      }
-      collisionsResolved = allocator.collisionsResolved;
+        collisionsResolved = allocator.collisionsResolved;
 
-      const classificationStats: ClassificationStats = {
-        haikuOk,
-        haikuPartial,
-        fallback: fallbackCount,
-        collisionsResolved,
-      };
+        const classificationStats: ClassificationStats = {
+          haikuOk,
+          haikuPartial,
+          fallback: fallbackCount,
+          collisionsResolved,
+        };
 
-      this.logger.info(
-        `Classification: haiku=${haikuOk}, partial=${haikuPartial}, fallback=${fallbackCount}`,
-      );
-      this.completeTask(classifyTaskId);
-
-      // Write manifest
-      const manifestTaskId = this.createAndStartTask(opts.jobId, TASK_NAMES.MANIFEST);
-      manifest = await writeManifest({
-        runId,
-        startUrl: opts.startUrl,
-        pages: enrichedPages,
-        sectionIndex,
-        classificationStats,
-        cacheStats: { cacheHits: 0, cacheMisses: dedupedPages.length, cacheSize: 0 },
-        durationMs: Date.now() - pipelineStart,
-      });
-
-      this.logger.info(
-        `Manifest written: ${manifest.pageCount} pages, ${manifest.sectionCount} sections`,
-      );
-      this.completeTask(manifestTaskId);
-
-      // Fire Apify-shaped `crawler-complete` webhook so crobot's existing
-      // DownloadScreenshotsJob → UploadToGoogleDriveJob pipeline can pick
-      // up our screenshots unchanged. Best-effort; failure here doesn't
-      // break the audit. Runs in parallel with the rest of the pipeline.
-      if (opts.screenshotsWebhookUrl) {
-        void this.fireCrawlerCompleteWebhook(
-          opts.screenshotsWebhookUrl,
-          opts.webhookSecret,
-          enrichedPages,
+        this.logger.info(
+          `Classification: haiku=${haikuOk}, partial=${haikuPartial}, fallback=${fallbackCount}`,
         );
+        this.completeTask(classifyTaskId);
+
+        // Write manifest
+        const manifestTaskId = this.createAndStartTask(opts.jobId, TASK_NAMES.MANIFEST);
+        manifest = await writeManifest({
+          runId,
+          startUrl: opts.startUrl,
+          pages: enrichedPages,
+          sectionIndex,
+          classificationStats,
+          cacheStats: { cacheHits: 0, cacheMisses: dedupedPages.length, cacheSize: 0 },
+          durationMs: Date.now() - pipelineStart,
+        });
+
+        this.logger.info(
+          `Manifest written: ${manifest.pageCount} pages, ${manifest.sectionCount} sections`,
+        );
+        this.completeTask(manifestTaskId);
+
+        // Fire Apify-shaped `crawler-complete` webhook so crobot's existing
+        // DownloadScreenshotsJob → UploadToGoogleDriveJob pipeline can pick
+        // up our screenshots unchanged. Best-effort; failure here doesn't
+        // break the audit. Runs in parallel with the rest of the pipeline.
+        if (opts.screenshotsWebhookUrl) {
+          void this.fireCrawlerCompleteWebhook(
+            opts.screenshotsWebhookUrl,
+            opts.webhookSecret,
+            enrichedPages,
+          );
+        }
+
+        // Compute crawl area stats from classified pages + observations
+        state.crawlAreaStats = computeCrawlAreaStats(enrichedPages, state.observations);
+        this.logger.info(
+          `Crawl area stats: ${state.crawlAreaStats.length} categories ` +
+            `(${state.crawlAreaStats.map((s) => `${s.slug}:${s.sectionCount}s/${s.pageCount}p/${s.findingsCount}f`).join(', ')})`,
+        );
+
+        // Populate section index on state for triggers to reference
+        state.sectionIndex = Object.values(manifest.sectionIndex);
+        // Stash the manifest so post-crawl triggers can load screenshots
+        // for the multimodal synthesis call.
+        state.manifest = manifest;
+      } finally {
+        await browser.close().catch(() => {});
+        releaseBrowserSlot();
       }
-
-      // Compute crawl area stats from classified pages + observations
-      state.crawlAreaStats = computeCrawlAreaStats(enrichedPages, state.observations);
-      this.logger.info(
-        `Crawl area stats: ${state.crawlAreaStats.length} categories ` +
-          `(${state.crawlAreaStats.map((s) => `${s.slug}:${s.sectionCount}s/${s.pageCount}p/${s.findingsCount}f`).join(", ")})`,
-      );
-
-      // Populate section index on state for triggers to reference
-      state.sectionIndex = Object.values(manifest.sectionIndex);
-      // Stash the manifest so post-crawl triggers can load screenshots
-      // for the multimodal synthesis call.
-      state.manifest = manifest;
-    } finally {
-      await browser.close().catch(() => {});
-      releaseBrowserSlot();
-    }
     } // end normal crawl path
 
     // Wait for ALL in-flight visual analyses to complete before triggering
@@ -636,10 +661,7 @@ export class AuditOrchestrator {
     // (competitive/insights/test-synthesizer) gates on `crawlComplete`, so
     // none can read crawlAreaStats until after this line.
     if (state.manifest) {
-      state.crawlAreaStats = computeCrawlAreaStats(
-        state.manifest.pages,
-        state.observations,
-      );
+      state.crawlAreaStats = computeCrawlAreaStats(state.manifest.pages, state.observations);
     }
 
     state.crawlComplete = true;
@@ -653,7 +675,7 @@ export class AuditOrchestrator {
     this.evaluateTriggers(triggers, state);
 
     // Wait for test-synthesizer specifically — it gates the webhook
-    await this.taskManager.waitForAgent(analysisId, "test-synthesizer");
+    await this.taskManager.waitForAgent(analysisId, 'test-synthesizer');
 
     // Read test-synth result from DB
     const storedRaw = await analysisRepo.getById(this.db, analysisId);
@@ -661,9 +683,7 @@ export class AuditOrchestrator {
     const analysisResult: AnalysisResult | undefined = stored.result;
 
     if (!analysisResult) {
-      throw new Error(
-        `Test synthesizer completed but no result found in DB for ${analysisId}`,
-      );
+      throw new Error(`Test synthesizer completed but no result found in DB for ${analysisId}`);
     }
 
     const durationMs = Date.now() - pipelineStart;
@@ -675,7 +695,7 @@ export class AuditOrchestrator {
     if (opts.webhookUrl) {
       const webhookTaskId = this.createAndStartTask(opts.jobId, TASK_NAMES.WEBHOOK_DELIVERY);
       const outcome = await this.fireAuditWebhook(opts.webhookUrl, opts.webhookSecret, {
-        event: "audit.analysis.complete",
+        event: 'audit.analysis.complete',
         auditId,
         analysisId,
         runId,
@@ -686,7 +706,7 @@ export class AuditOrchestrator {
         pageCount: state.manifest?.pageCount ?? 0,
         durationMs,
       });
-      this.recordWebhookOutcome(webhookTaskId, "audit.analysis.complete", opts.webhookUrl, outcome);
+      this.recordWebhookOutcome(webhookTaskId, 'audit.analysis.complete', opts.webhookUrl, outcome);
     }
 
     return {
@@ -733,7 +753,7 @@ export class AuditOrchestrator {
     // Load stored analysis
     const raw = await analysisRepo.getById(this.db, opts.auditId);
     if (!raw) {
-      throw Object.assign(new Error("Audit not found"), { statusCode: 404 });
+      throw Object.assign(new Error('Audit not found'), { statusCode: 404 });
     }
 
     const stored = JSON.parse(raw);
@@ -748,9 +768,10 @@ export class AuditOrchestrator {
     // Filter tests by liked slugs or IDs (crobot sends IDs, not slugs)
     const allTests = addSlugsToTestIdeas(analysisResult.testIdeas as TestIdea[]);
     const likedSet = new Set(opts.likedSlugs);
-    const selectedTests = likedSet.size > 0
-      ? allTests.filter((t) => likedSet.has(t.slug!) || likedSet.has(t.id))
-      : allTests;
+    const selectedTests =
+      likedSet.size > 0
+        ? allTests.filter((t) => likedSet.has(t.slug!) || likedSet.has(t.id))
+        : allTests;
 
     // When the user explicitly liked some ideas (or autoRoadmap auto-picked
     // a subset), the unpicked ideas should be IGNORED — not used as a
@@ -772,7 +793,7 @@ export class AuditOrchestrator {
     if (dislikedTests.length > 0) {
       this.logger.info(
         `[roadmap] ${dislikedTests.length} disliked idea(s) passed as rejected constraint: ` +
-          dislikedTests.map((t) => t.slug ?? t.name).join(", "),
+          dislikedTests.map((t) => t.slug ?? t.name).join(', '),
       );
     }
 
@@ -780,7 +801,7 @@ export class AuditOrchestrator {
       `Selected ${selectedTests.length}/${allTests.length} tests for roadmap` +
         (likedSet.size > 0
           ? ` (treePool restricted to liked-only — ${allTests.length - selectedTests.length} unpicked ideas dropped)`
-          : ""),
+          : ''),
     );
 
     // Build observations text
@@ -800,16 +821,16 @@ export class AuditOrchestrator {
       observationsText = allObs
         .map(
           (o) =>
-            `PAGE: "${o.pageTitle}" (${o.pageUrl})\n  Issues: ${o.issues.join("; ")}\n  Opportunities: ${o.opportunities.join("; ")}`,
+            `PAGE: "${o.pageTitle}" (${o.pageUrl})\n  Issues: ${o.issues.join('; ')}\n  Opportunities: ${o.opportunities.join('; ')}`,
         )
-        .join("\n\n");
+        .join('\n\n');
     } else {
-      observationsText = analysisResult.overallAssessment ?? "";
+      observationsText = analysisResult.overallAssessment ?? '';
     }
 
     // Compute baseline CR
-    const trafficNum = parseRangeToNumber(opts.trafficVolume ?? "");
-    const transNum = parseRangeToNumber(opts.monthlyTransactions ?? "");
+    const trafficNum = parseRangeToNumber(opts.trafficVolume ?? '');
+    const transNum = parseRangeToNumber(opts.monthlyTransactions ?? '');
     const baselineCR = trafficNum > 0 && transNum > 0 ? (transNum / trafficNum) * 100 : 0;
 
     // Build progress callback for job tracking
@@ -817,7 +838,8 @@ export class AuditOrchestrator {
       ? (step: string, detail?: string) => {
           const fullStep = detail ? `${step} (${detail})` : step;
           // Fire-and-forget: status updates are best-effort UI feedback.
-          jobRepo.updateStatus(this.db, opts.roadmapJobId!, "running", fullStep)
+          jobRepo
+            .updateStatus(this.db, opts.roadmapJobId!, 'running', fullStep)
             .catch((err) =>
               this.logger.error(
                 `[job-status] update failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -829,7 +851,7 @@ export class AuditOrchestrator {
     // Build decision tree (await this — it's the critical path)
     const decisionTreeTaskId = this.createAndStartTask(opts.roadmapJobId, TASK_NAMES.DECISION_TREE);
     const decisionTreeBuilder = new DecisionTreeBuilder(this.anthropic);
-    updateJobStep?.("Building decision tree");
+    updateJobStep?.('Building decision tree');
 
     // Load the same curated screenshot set the synthesizer used, so the
     // decision-tree's structure + per-node branch calls (both of which
@@ -848,16 +870,16 @@ export class AuditOrchestrator {
       }
     }
     this.logger.info(
-      `[roadmap] decision-tree screenshots=${roadmapScreenshots.length}, runId=${storedRunId ?? "none"}`,
+      `[roadmap] decision-tree screenshots=${roadmapScreenshots.length}, runId=${storedRunId ?? 'none'}`,
     );
 
     const decisionTreeResult = await decisionTreeBuilder.build(
       selectedTests,
       observationsText,
       {
-        objective: opts.objective ?? "General conversion optimization",
-        trafficVolume: opts.trafficVolume ?? "Unknown",
-        monthlyTransactions: opts.monthlyTransactions ?? "Unknown",
+        objective: opts.objective ?? 'General conversion optimization',
+        trafficVolume: opts.trafficVolume ?? 'Unknown',
+        monthlyTransactions: opts.monthlyTransactions ?? 'Unknown',
         baselineCR,
       },
       treePool,
@@ -886,13 +908,20 @@ export class AuditOrchestrator {
       hypothesis: node.hypothesis,
       slug: generateSlug(node.name),
       ...(node.targetPage !== undefined ? { targetPage: node.targetPage } : {}),
-      ...(node.targetSectionRole !== undefined ? { targetSectionRole: node.targetSectionRole } : {}),
-      ...(node.targetSectionHook !== undefined ? { targetSectionHook: node.targetSectionHook } : {}),
+      ...(node.targetSectionRole !== undefined
+        ? { targetSectionRole: node.targetSectionRole }
+        : {}),
+      ...(node.targetSectionHook !== undefined
+        ? { targetSectionHook: node.targetSectionHook }
+        : {}),
     }));
     // Variation generation is a first-class, visible step: create its task
     // up-front (even if nothing matches) so the console always shows it, and
     // record the outcome (matched/skipped/generated) on it.
-    const variationTaskId = this.createAndStartTask(opts.roadmapJobId, TASK_NAMES.VARIATION_GENERATION);
+    const variationTaskId = this.createAndStartTask(
+      opts.roadmapJobId,
+      TASK_NAMES.VARIATION_GENERATION,
+    );
 
     // Match nodes to section screenshots. PRECISION-FIRST:
     //   1. Trust only DETERMINISTIC matches (exact page/role/hook, score 999).
@@ -919,7 +948,7 @@ export class AuditOrchestrator {
           generate: (a) =>
             generateWithClaude<SectionChoice>(this.anthropic, {
               system:
-                "You are a precise CRO analyst matching A/B test ideas to the exact page section they target, from section screenshots.",
+                'You are a precise CRO analyst matching A/B test ideas to the exact page section they target, from section screenshots.',
               prompt: a.prompt,
               imageParts: a.imageParts,
               maxTokens: 1024,
@@ -927,7 +956,7 @@ export class AuditOrchestrator {
               observability: {
                 auditId: opts.auditId,
                 jobId: opts.roadmapJobId,
-                taskName: "section-match",
+                taskName: 'section-match',
                 promptName: a.promptName,
               },
             }),
@@ -948,10 +977,9 @@ export class AuditOrchestrator {
     const variations = computeVariationUrls(matches, variationRunId, this.appUrl);
 
     // Build a short business context string for Gemini variation prompts
-    const geminiBusinessContext = [
-      opts.objective,
-      analysisResult.overallAssessment?.slice(0, 300),
-    ].filter(Boolean).join(". ");
+    const geminiBusinessContext = [opts.objective, analysisResult.overallAssessment?.slice(0, 300)]
+      .filter(Boolean)
+      .join('. ');
 
     const variationSummary = {
       matched: matches.length,
@@ -965,7 +993,13 @@ export class AuditOrchestrator {
     // on the (already-visible) variation task.
     if (matches.length > 0 && this.gemini) {
       const gemini = this.gemini;
-      generateVariationsForMatches(gemini, matches, variationRunId, this.appUrl, geminiBusinessContext || undefined)
+      generateVariationsForMatches(
+        gemini,
+        matches,
+        variationRunId,
+        this.appUrl,
+        geminiBusinessContext || undefined,
+      )
         .then((results) => {
           this.logger.info(
             `[roadmap:bg-variations] Complete: ${results.length}/${matches.length} generated`,
@@ -982,7 +1016,7 @@ export class AuditOrchestrator {
           );
         });
     } else {
-      const reason = !this.gemini ? "gemini not configured" : "no confident section matches";
+      const reason = !this.gemini ? 'gemini not configured' : 'no confident section matches';
       this.logger.info(`[roadmap:bg-variations] Skipped — ${reason}`);
       this.completeTask(variationTaskId, { ...variationSummary, generated: 0, reason });
     }
@@ -990,11 +1024,9 @@ export class AuditOrchestrator {
     // Merge variation URLs into decision tree nodes
     let enrichedTree = decisionTreeResult;
     if (variations.length > 0) {
-      const slugToUrl = new Map(
-        variations.map((v) => [v.testSlug, v.variationUrl]),
-      );
+      const slugToUrl = new Map(variations.map((v) => [v.testSlug, v.variationUrl]));
       this.logger.info(
-        `[roadmap:merge] ${variations.length} variations available: ${[...slugToUrl.keys()].join(", ")}`,
+        `[roadmap:merge] ${variations.length} variations available: ${[...slugToUrl.keys()].join(', ')}`,
       );
 
       const enrichedNodes = decisionTreeResult.decisionTree.nodes.map((node) => {
@@ -1005,14 +1037,12 @@ export class AuditOrchestrator {
             `[roadmap:merge] Matched node "${node.name}" (slug="${nodeSlug}") → ${variationUrl}`,
           );
         } else {
-          this.logger.info(
-            `[roadmap:merge] No match for node "${node.name}" (slug="${nodeSlug}")`,
-          );
+          this.logger.info(`[roadmap:merge] No match for node "${node.name}" (slug="${nodeSlug}")`);
         }
         return variationUrl ? { ...node, variationUrl } : node;
       });
 
-      const matchCount = enrichedNodes.filter((n) => "variationUrl" in n).length;
+      const matchCount = enrichedNodes.filter((n) => 'variationUrl' in n).length;
       this.logger.info(
         `[roadmap:merge] Matched ${matchCount}/${enrichedNodes.length} nodes with variation URLs`,
       );
@@ -1029,7 +1059,7 @@ export class AuditOrchestrator {
     let competitive = storedCompetitive;
 
     if (!insights || !competitive) {
-      updateJobStep?.("Waiting for insights/competitive data");
+      updateJobStep?.('Waiting for insights/competitive data');
       this.logger.info(
         `Roadmap waiting for precomputed data (insights=${!!insights}, competitive=${!!competitive})`,
       );
@@ -1038,9 +1068,9 @@ export class AuditOrchestrator {
       if (this.taskManager.hasFailed(opts.auditId)) {
         const failedTasks = this.taskManager
           .getByAnalysisId(opts.auditId)
-          .filter((t) => t.status === "failed");
+          .filter((t) => t.status === 'failed');
         this.logger.error(
-          `Background agents failed: ${failedTasks.map((t) => t.agentName).join(", ")}`,
+          `Background agents failed: ${failedTasks.map((t) => t.agentName).join(', ')}`,
         );
       }
 
@@ -1074,33 +1104,34 @@ export class AuditOrchestrator {
           const researcher = new CompetitiveResearcher(this.anthropic);
           const storedObs = stored.observations;
           const minimalObs: VisualAnalystObservation[] =
-            storedObs?.flatMap((b: any) =>
-              b.pageObservations?.map((o: any) => ({
-                pageUrl: o.pageUrl ?? "",
-                pageTitle: o.pageTitle ?? "",
-                issues: o.issues ?? [],
-                opportunities: o.opportunities ?? [],
-                heuristicNotes: o.heuristicNotes ?? {},
-                summary: "",
-              })) ?? [],
+            storedObs?.flatMap(
+              (b: any) =>
+                b.pageObservations?.map((o: any) => ({
+                  pageUrl: o.pageUrl ?? '',
+                  pageTitle: o.pageTitle ?? '',
+                  issues: o.issues ?? [],
+                  opportunities: o.opportunities ?? [],
+                  heuristicNotes: o.heuristicNotes ?? {},
+                  summary: '',
+                })) ?? [],
             ) ?? [];
 
           competitive = await Promise.race([
-            researcher.research(minimalObs, opts.objective ?? ""),
+            researcher.research(minimalObs, opts.objective ?? ''),
             new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error("timeout")), 120_000),
+              setTimeout(() => reject(new Error('timeout')), 120_000),
             ),
           ]);
-          await this.updateAnalysisField(opts.auditId, "competitive", competitive);
+          await this.updateAnalysisField(opts.auditId, 'competitive', competitive);
         } catch (err) {
           this.logger.warning(
             `[roadmap] Re-trigger competitive failed: ${err instanceof Error ? err.message : err} — using fallback`,
           );
           competitive = {
             competitivePositioning: {
-              description: "Competitive analysis unavailable.",
+              description: 'Competitive analysis unavailable.',
               competitors: [],
-              insight: "Unable to generate competitive insights.",
+              insight: 'Unable to generate competitive insights.',
             },
           };
         }
@@ -1112,39 +1143,45 @@ export class AuditOrchestrator {
           const aggregator = new InsightsAggregator(this.anthropic);
           const storedObs = stored.observations;
           const minimalObs: VisualAnalystObservation[] =
-            storedObs?.flatMap((b: any) =>
-              b.pageObservations?.map((o: any) => ({
-                pageUrl: o.pageUrl ?? "",
-                pageTitle: o.pageTitle ?? "",
-                issues: o.issues ?? [],
-                opportunities: o.opportunities ?? [],
-                heuristicNotes: o.heuristicNotes ?? {},
-                summary: "",
-              })) ?? [],
+            storedObs?.flatMap(
+              (b: any) =>
+                b.pageObservations?.map((o: any) => ({
+                  pageUrl: o.pageUrl ?? '',
+                  pageTitle: o.pageTitle ?? '',
+                  issues: o.issues ?? [],
+                  opportunities: o.opportunities ?? [],
+                  heuristicNotes: o.heuristicNotes ?? {},
+                  summary: '',
+                })) ?? [],
             ) ?? [];
 
           insights = await Promise.race([
-            aggregator.aggregate(minimalObs, opts.objective ?? ""),
+            aggregator.aggregate(minimalObs, opts.objective ?? ''),
             new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error("timeout")), 120_000),
+              setTimeout(() => reject(new Error('timeout')), 120_000),
             ),
           ]);
-          await this.updateAnalysisField(opts.auditId, "insights", insights);
+          await this.updateAnalysisField(opts.auditId, 'insights', insights);
         } catch (err) {
           this.logger.warning(
             `[roadmap] Re-trigger insights failed: ${err instanceof Error ? err.message : err} — using fallback`,
           );
           insights = {
             heuristicAnalysis: {
-              usability: "Assessment unavailable", usabilityScore: 5,
-              clarity: "Assessment unavailable", clarityScore: 5,
-              friction: "Assessment unavailable", frictionScore: 5,
-              trust: "Assessment unavailable", trustScore: 5,
-              style: "Assessment unavailable", styleScore: 5,
+              usability: 'Assessment unavailable',
+              usabilityScore: 5,
+              clarity: 'Assessment unavailable',
+              clarityScore: 5,
+              friction: 'Assessment unavailable',
+              frictionScore: 5,
+              trust: 'Assessment unavailable',
+              trustScore: 5,
+              style: 'Assessment unavailable',
+              styleScore: 5,
             },
-            designSystemInsights: "Design system insights unavailable.",
-            copywritingInsights: "Copywriting insights unavailable.",
-            businessModelAnalysis: "Business model analysis unavailable.",
+            designSystemInsights: 'Design system insights unavailable.',
+            copywritingInsights: 'Copywriting insights unavailable.',
+            businessModelAnalysis: 'Business model analysis unavailable.',
           };
         }
       }
@@ -1154,14 +1191,18 @@ export class AuditOrchestrator {
 
     // Save roadmap
     const roadmapId = generateId();
-    await roadmapRepo.save(this.db, roadmapId, JSON.stringify({
-      ...enrichedTree,
-      heuristicAnalysis: insights.heuristicAnalysis,
-      designSystemInsights: insights.designSystemInsights,
-      copywritingInsights: insights.copywritingInsights,
-      businessModelAnalysis: insights.businessModelAnalysis,
-      competitivePositioning: competitive.competitivePositioning,
-    }));
+    await roadmapRepo.save(
+      this.db,
+      roadmapId,
+      JSON.stringify({
+        ...enrichedTree,
+        heuristicAnalysis: insights.heuristicAnalysis,
+        designSystemInsights: insights.designSystemInsights,
+        copywritingInsights: insights.copywritingInsights,
+        businessModelAnalysis: insights.businessModelAnalysis,
+        competitivePositioning: competitive.competitivePositioning,
+      }),
+    );
 
     const durationMs = Date.now() - pipelineStart;
     this.logger.info(
@@ -1174,7 +1215,7 @@ export class AuditOrchestrator {
     if (!roadmapValidation.valid) {
       this.logger.warning(
         `[roadmap] Delivering roadmap with ${roadmapValidation.issues.length} validation issues: ` +
-          roadmapValidation.issues.map((i) => `${i.field}: ${i.problem}`).join("; "),
+          roadmapValidation.issues.map((i) => `${i.field}: ${i.problem}`).join('; '),
       );
     }
 
@@ -1182,7 +1223,7 @@ export class AuditOrchestrator {
     if (opts.webhookUrl) {
       const webhookTaskId = this.createAndStartTask(opts.roadmapJobId, TASK_NAMES.WEBHOOK_DELIVERY);
       const outcome = await this.fireAuditWebhook(opts.webhookUrl, opts.webhookSecret, {
-        event: "audit.roadmap.complete",
+        event: 'audit.roadmap.complete',
         auditId: opts.auditId,
         runId: storedRunId,
         roadmapId,
@@ -1198,7 +1239,7 @@ export class AuditOrchestrator {
         variations,
         durationMs,
       });
-      this.recordWebhookOutcome(webhookTaskId, "audit.roadmap.complete", opts.webhookUrl, outcome);
+      this.recordWebhookOutcome(webhookTaskId, 'audit.roadmap.complete', opts.webhookUrl, outcome);
     }
 
     return {
@@ -1223,11 +1264,13 @@ export class AuditOrchestrator {
     if (!jobId) return { stop: () => {} };
 
     const tick = () => {
-      jobRepo.heartbeat(this.db, jobId).catch((err) =>
-        this.logger.error(
-          `[heartbeat] update failed for ${jobId}: ${err instanceof Error ? err.message : String(err)}`,
-        ),
-      );
+      jobRepo
+        .heartbeat(this.db, jobId)
+        .catch((err) =>
+          this.logger.error(
+            `[heartbeat] update failed for ${jobId}: ${err instanceof Error ? err.message : String(err)}`,
+          ),
+        );
     };
 
     tick();
@@ -1293,7 +1336,7 @@ export class AuditOrchestrator {
       } catch (err) {
         const last = attempt === delays.length;
         this.logger.error(
-          `[task-tracking] ${op} write failed for ${taskId} (attempt ${attempt + 1}/${delays.length + 1})${last ? " — giving up (task may show as running)" : ""}: ${err instanceof Error ? err.message : String(err)}`,
+          `[task-tracking] ${op} write failed for ${taskId} (attempt ${attempt + 1}/${delays.length + 1})${last ? ' — giving up (task may show as running)' : ''}: ${err instanceof Error ? err.message : String(err)}`,
         );
         if (last) return;
         await new Promise((r) => setTimeout(r, delays[attempt] ?? 1000));
@@ -1305,7 +1348,7 @@ export class AuditOrchestrator {
     if (!taskId) return;
     const pending = this.pendingTaskCreates.get(taskId) ?? Promise.resolve();
     void pending.then(() =>
-      this.retryTaskWrite(() => taskRepo.complete(this.db, taskId, metadata), taskId, "complete"),
+      this.retryTaskWrite(() => taskRepo.complete(this.db, taskId, metadata), taskId, 'complete'),
     );
   }
 
@@ -1317,7 +1360,7 @@ export class AuditOrchestrator {
     if (!taskId) return;
     const pending = this.pendingTaskCreates.get(taskId) ?? Promise.resolve();
     void pending.then(() =>
-      this.retryTaskWrite(() => taskRepo.fail(this.db, taskId, error, metadata), taskId, "fail"),
+      this.retryTaskWrite(() => taskRepo.fail(this.db, taskId, error, metadata), taskId, 'fail'),
     );
   }
 
@@ -1339,7 +1382,7 @@ export class AuditOrchestrator {
     // target URL, latency) — not just a green/red pill. `delivered` is the
     // single field the UI keys on.
     const meta: Record<string, unknown> = {
-      kind: "webhook",
+      kind: 'webhook',
       event,
       url,
       delivered: outcome.ok,
@@ -1354,11 +1397,11 @@ export class AuditOrchestrator {
       this.completeTask(taskId, meta);
     } else {
       this.logger.error(
-        `[webhook] ✗ recorded ${event} as NOT DELIVERED${outcome.status ? ` (HTTP ${outcome.status})` : ""} → ${url}: ${outcome.error ?? "unknown error"}`,
+        `[webhook] ✗ recorded ${event} as NOT DELIVERED${outcome.status ? ` (HTTP ${outcome.status})` : ''} → ${url}: ${outcome.error ?? 'unknown error'}`,
       );
       this.failTask(
         taskId,
-        `${event} delivery failed${outcome.status ? ` (HTTP ${outcome.status})` : ""}: ${outcome.error ?? "unknown error"} → ${url}`,
+        `${event} delivery failed${outcome.status ? ` (HTTP ${outcome.status})` : ''}: ${outcome.error ?? 'unknown error'} → ${url}`,
         meta,
       );
     }
@@ -1387,16 +1430,13 @@ export class AuditOrchestrator {
         // POC's "wait for all screenshots before any analysis" pattern —
         // the user-facing wall-clock is unchanged because synthesis still
         // gates the webhook via the dependsOn chain.
-        name: "competitive-researcher",
+        name: 'competitive-researcher',
         canStart: (s) => s.crawlComplete && s.observations.length > 0,
         repeatable: false,
         fired: false,
-        run: (s) => competitiveResearcher.research(
-          [...s.observations],
-          s.businessContext,
-        ),
+        run: (s) => competitiveResearcher.research([...s.observations], s.businessContext),
         onComplete: async (result) => {
-          await this.updateAnalysisField(state.analysisId, "competitive", result);
+          await this.updateAnalysisField(state.analysisId, 'competitive', result);
 
           // Notify downstream (crobot -> Klaviyo) the moment competitors
           // are known. Deliberately fired AFTER the DB write so a webhook
@@ -1419,16 +1459,13 @@ export class AuditOrchestrator {
         // exhausted its budget by the time crawlComplete flips, so any
         // remaining failedPages are abandoned. Running with the partial
         // observation set is better than never firing at all.
-        name: "insights-aggregator",
+        name: 'insights-aggregator',
         canStart: (s) => s.crawlComplete && s.observations.length > 0,
         repeatable: false,
         fired: false,
-        run: (s) => insightsAggregator.aggregate(
-          [...s.observations],
-          s.businessContext,
-        ),
+        run: (s) => insightsAggregator.aggregate([...s.observations], s.businessContext),
         onComplete: async (result) => {
-          await this.updateAnalysisField(state.analysisId, "insights", result);
+          await this.updateAnalysisField(state.analysisId, 'insights', result);
         },
       },
       {
@@ -1443,7 +1480,7 @@ export class AuditOrchestrator {
         // heuristic gaps + competitor positioning when those finish first
         // (typical, since insights ~30s and competitive ~50s), while
         // bounding wall-clock when a sibling stalls.
-        name: "test-synthesizer",
+        name: 'test-synthesizer',
         canStart: (s) => s.crawlComplete && s.observations.length > 0,
         repeatable: false,
         fired: false,
@@ -1455,7 +1492,7 @@ export class AuditOrchestrator {
         run: async (s) => {
           this.logger.info(
             `[test-synthesizer] Launching with ${s.observations.length} observations, ` +
-            `${s.pages.length} pages, ${s.pendingAnalyses.length} tracked analyses`,
+              `${s.pages.length} pages, ${s.pendingAnalyses.length} tracked analyses`,
           );
           const synthCtx = {
             baseline: s.baseline,
@@ -1480,7 +1517,7 @@ export class AuditOrchestrator {
             `[test-synthesizer] context: baselineCR=${
               s.baseline.baselineConversionRatePct !== undefined
                 ? `${s.baseline.baselineConversionRatePct.toFixed(2)}%`
-                : "unknown"
+                : 'unknown'
             }, screenshots=${synthImages.length}`,
           );
           return testSynthesizer.synthesize(
@@ -1492,17 +1529,19 @@ export class AuditOrchestrator {
         },
         onComplete: async (result, s) => {
           // Build the core analysis payload
-          const observationsData = [{
-            pageObservations: s.observations.map((o) => ({
-              pageUrl: o.pageUrl,
-              pageTitle: o.pageTitle,
-              issues: o.issues,
-              opportunities: o.opportunities,
-              heuristicNotes: o.heuristicNotes,
-            })),
-            crossPagePatterns: [],
-            quickWins: [],
-          }];
+          const observationsData = [
+            {
+              pageObservations: s.observations.map((o) => ({
+                pageUrl: o.pageUrl,
+                pageTitle: o.pageTitle,
+                issues: o.issues,
+                opportunities: o.opportunities,
+                heuristicNotes: o.heuristicNotes,
+              })),
+              crossPagePatterns: [],
+              quickWins: [],
+            },
+          ];
 
           const coreData: Record<string, unknown> = {
             result,
@@ -1519,21 +1558,11 @@ export class AuditOrchestrator {
             // Preserve fields that background agents already wrote
             if (partial.competitive) coreData.competitive = partial.competitive;
             if (partial.insights) coreData.insights = partial.insights;
-            await analysisRepo.update(
-              this.db,
-              s.analysisId,
-              JSON.stringify(coreData),
-            );
+            await analysisRepo.update(this.db, s.analysisId, JSON.stringify(coreData));
           } else {
-            await analysisRepo.save(
-              this.db,
-              s.analysisId,
-              JSON.stringify(coreData),
-            );
+            await analysisRepo.save(this.db, s.analysisId, JSON.stringify(coreData));
           }
-          this.logger.info(
-            `[test-synthesizer] saved analysis ${s.analysisId} to DB`,
-          );
+          this.logger.info(`[test-synthesizer] saved analysis ${s.analysisId} to DB`);
         },
       },
     ];
@@ -1549,10 +1578,7 @@ export class AuditOrchestrator {
    * indefinitely block the audit). The trigger is still ENQUEUED
    * immediately — the wait happens inside the enqueued fn.
    */
-  private evaluateTriggers(
-    triggers: readonly AgentTrigger[],
-    state: AuditState,
-  ): void {
+  private evaluateTriggers(triggers: readonly AgentTrigger[], state: AuditState): void {
     for (const trigger of triggers) {
       if (trigger.fired && !trigger.repeatable) continue;
       if (!trigger.canStart(state)) continue;
@@ -1573,9 +1599,7 @@ export class AuditOrchestrator {
           if (deps.length > 0) {
             await this.waitForDeps(state.analysisId, trigger.name, deps);
           }
-          return runWithLlmContext({ taskName: trigger.name }, () =>
-            trigger.run(state),
-          );
+          return runWithLlmContext({ taskName: trigger.name }, () => trigger.run(state));
         },
         onComplete: (result) => trigger.onComplete(result, state),
         maxRetries: 2,
@@ -1601,26 +1625,24 @@ export class AuditOrchestrator {
         const result = await Promise.race([
           this.taskManager
             .waitForAgent(analysisId, dep)
-            .then(() => "ok" as const)
+            .then(() => 'ok' as const)
             .catch((err) => {
               this.logger.warning(
                 `[deps] ${triggerName}: dependency ${dep} threw — proceeding without it (${err instanceof Error ? err.message : String(err)})`,
               );
-              return "error" as const;
+              return 'error' as const;
             }),
-          new Promise<"timeout">((resolve) =>
-            setTimeout(() => resolve("timeout"), DEP_WAIT_DEADLINE_MS),
+          new Promise<'timeout'>((resolve) =>
+            setTimeout(() => resolve('timeout'), DEP_WAIT_DEADLINE_MS),
           ),
         ]);
         const elapsed = Date.now() - start;
-        if (result === "timeout") {
+        if (result === 'timeout') {
           this.logger.warning(
             `[deps] ${triggerName}: dep ${dep} not done after ${elapsed}ms (deadline ${DEP_WAIT_DEADLINE_MS}ms) — skipping`,
           );
-        } else if (result === "ok") {
-          this.logger.info(
-            `[deps] ${triggerName}: dep ${dep} ready (waited ${elapsed}ms)`,
-          );
+        } else if (result === 'ok') {
+          this.logger.info(`[deps] ${triggerName}: dep ${dep} ready (waited ${elapsed}ms)`);
         }
       }),
     );
@@ -1635,7 +1657,7 @@ export class AuditOrchestrator {
     // Tag every nested LLM call (Gemini Flash for the per-page analyst,
     // plus any retry call) with taskName so the console groups them under
     // the visual-analysis stage instead of dumping them into _unscoped.
-    return runWithLlmContext({ taskName: "visual-analysis" }, async () => {
+    return runWithLlmContext({ taskName: 'visual-analysis' }, async () => {
       try {
         const screenshotBuffer = await fs.readFile(page.fullPageScreenshotAbsolutePath);
         const tiles = await compressForAnalysisToTiles(screenshotBuffer);
@@ -1708,9 +1730,7 @@ export class AuditOrchestrator {
             `${state.failedPages.length} still failed`,
         );
       } else {
-        this.logger.info(
-          `[visual-retry] Round ${round}: no pages recovered`,
-        );
+        this.logger.info(`[visual-retry] Round ${round}: no pages recovered`);
       }
 
       // All done?
@@ -1737,10 +1757,7 @@ export class AuditOrchestrator {
    * the model sees the full content at native width. Returns true on
    * success (observation pushed to state.observations) and false otherwise.
    */
-  private async retryPageWithClaude(
-    page: RawPageRecord,
-    state: AuditState,
-  ): Promise<boolean> {
+  private async retryPageWithClaude(page: RawPageRecord, state: AuditState): Promise<boolean> {
     let tiles: Buffer[];
     try {
       const buf = await fs.readFile(page.fullPageScreenshotAbsolutePath);
@@ -1758,8 +1775,8 @@ export class AuditOrchestrator {
 
     const imageParts: ImagePart[] = tiles.map((t) => ({
       inlineData: {
-        mimeType: "image/jpeg",
-        data: t.toString("base64"),
+        mimeType: 'image/jpeg',
+        data: t.toString('base64'),
       },
     }));
 
@@ -1767,7 +1784,7 @@ export class AuditOrchestrator {
     const tileNote =
       tiles.length > 1
         ? `\n\nTILES: The ${tiles.length} images above are top-to-bottom slices of ONE page (each consecutive tile shares ~200 px of overlap with the previous one). Treat them as one continuous page.`
-        : "";
+        : '';
     const prompt = buildObservationPrompt(manifestSummary, 1) + tileNote;
 
     try {
@@ -1776,14 +1793,14 @@ export class AuditOrchestrator {
       );
 
       const batch = await generateWithClaude<BatchObservation>(this.anthropic, {
-        model: "claude-haiku-4-5-20251001",
-        system: getPrompt("observation.system"),
+        model: 'claude-haiku-4-5-20251001',
+        system: getPrompt('observation.system'),
         prompt,
         imageParts,
         maxTokens: 8192,
         schema: batchObservationSchema,
         schemaHint: OBSERVATION_SCHEMA_HINT,
-        observability: { promptName: "observation.system", taskName: "visual-analysis" },
+        observability: { promptName: 'observation.system', taskName: 'visual-analysis' },
       });
 
       // Schema returns BatchObservation; with one page it should produce
@@ -1795,7 +1812,7 @@ export class AuditOrchestrator {
           issues: obs.issues,
           opportunities: obs.opportunities,
           heuristicNotes: obs.heuristicNotes,
-          summary: obs.issues[0] ?? "Page analyzed via Claude fallback",
+          summary: obs.issues[0] ?? 'Page analyzed via Claude fallback',
         });
       }
 
@@ -1829,11 +1846,7 @@ export class AuditOrchestrator {
       this.logger.info(
         `[bg] ${field} ready before analysis saved — storing partial for ${analysisId}`,
       );
-      await analysisRepo.save(
-        this.db,
-        analysisId,
-        JSON.stringify({ [field]: value }),
-      );
+      await analysisRepo.save(this.db, analysisId, JSON.stringify({ [field]: value }));
       return;
     }
 
@@ -1860,7 +1873,7 @@ export class AuditOrchestrator {
       page_url: p.url,
     }));
     await this.fireAuditWebhook(webhookUrl, webhookSecret, {
-      event: "crawler-complete",
+      event: 'crawler-complete',
       screenshots,
       count: screenshots.length,
     });
@@ -1892,21 +1905,21 @@ export class AuditOrchestrator {
 
     if (!parsed.success) {
       this.logger.warning(
-        "[webhook] Competitive result failed validation — skipping competitors-identified",
+        '[webhook] Competitive result failed validation — skipping competitors-identified',
       );
       return;
     }
 
     const competitors = parsed.data.competitivePositioning.competitors
-      .filter((c) => c.name.trim() !== "")
+      .filter((c) => c.name.trim() !== '')
       .map((c) => ({
         id: c.id,
         name: c.name.trim(),
-        website: c.website.trim() !== "" ? c.website.trim() : null,
+        website: c.website.trim() !== '' ? c.website.trim() : null,
       }));
 
     if (competitors.length === 0) {
-      this.logger.info("[webhook] No named competitors — skipping competitors-identified");
+      this.logger.info('[webhook] No named competitors — skipping competitors-identified');
       return;
     }
 
@@ -1915,12 +1928,12 @@ export class AuditOrchestrator {
     // firing — skipped cases above leave no dangling task).
     const taskId = this.createAndStartTask(jobId, TASK_NAMES.WEBHOOK_DELIVERY);
     const outcome = await this.fireAuditWebhook(webhookUrl, webhookSecret, {
-      event: "audit.competitors.identified",
+      event: 'audit.competitors.identified',
       ...ids,
       competitors,
       count: competitors.length,
     });
-    this.recordWebhookOutcome(taskId, "audit.competitors.identified", webhookUrl, outcome);
+    this.recordWebhookOutcome(taskId, 'audit.competitors.identified', webhookUrl, outcome);
   }
 
   /**
@@ -1938,10 +1951,10 @@ export class AuditOrchestrator {
     payload: Record<string, unknown>,
   ): Promise<{ ok: boolean; status?: number; error?: string; durationMs: number }> {
     const headers: Record<string, string> = {
-      "Content-Type": "application/json",
+      'Content-Type': 'application/json',
     };
     if (webhookSecret) {
-      headers["X-Webhook-Secret"] = webhookSecret;
+      headers['X-Webhook-Secret'] = webhookSecret;
     }
 
     const started = Date.now();
@@ -1950,10 +1963,10 @@ export class AuditOrchestrator {
       // secret is the usual cause of a crobot 401 on the webhook endpoint.
       const secretInfo = webhookSecret
         ? `secret=present(len ${webhookSecret.length})`
-        : "secret=ABSENT";
+        : 'secret=ABSENT';
       this.logger.info(`[webhook] Firing ${payload.event} → ${webhookUrl} [${secretInfo}]`);
       const response = await fetch(webhookUrl, {
-        method: "POST",
+        method: 'POST',
         headers,
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(30_000),
@@ -1967,11 +1980,16 @@ export class AuditOrchestrator {
         return { ok: true, status: response.status, durationMs };
       }
 
-      const body = (await response.text().catch(() => "(no body)")).slice(0, 300);
+      const body = (await response.text().catch(() => '(no body)')).slice(0, 300);
       this.logger.error(
         `[webhook] ${payload.event} REJECTED → HTTP ${response.status} in ${durationMs}ms: ${body}`,
       );
-      return { ok: false, status: response.status, error: `HTTP ${response.status}: ${body}`, durationMs };
+      return {
+        ok: false,
+        status: response.status,
+        error: `HTTP ${response.status}: ${body}`,
+        durationMs,
+      };
     } catch (err) {
       const durationMs = Date.now() - started;
       const msg = err instanceof Error ? err.message : String(err);
@@ -1986,10 +2004,7 @@ export class AuditOrchestrator {
 // ── Helpers ──
 
 function generateId(): string {
-  return (
-    Math.random().toString(36).substring(2, 15) +
-    Math.random().toString(36).substring(2, 15)
-  );
+  return Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
 }
 
 function buildBusinessContext(opts: AuditOptions): string {
@@ -2008,7 +2023,5 @@ function buildBusinessContext(opts: AuditOptions): string {
     parts.push(`CONVERSION RATE: ${opts.conversionRate}`);
   }
 
-  return parts.length > 0
-    ? parts.join("\n")
-    : "General conversion optimization audit";
+  return parts.length > 0 ? parts.join('\n') : 'General conversion optimization audit';
 }

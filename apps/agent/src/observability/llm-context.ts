@@ -14,7 +14,7 @@
  * keep their precedence.
  */
 
-import { AsyncLocalStorage } from "node:async_hooks";
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 export interface AmbientLlmContext {
   readonly auditId?: string;
@@ -83,10 +83,10 @@ export function ambientLogFields(): Record<string, string> {
   const ctx = als.getStore();
   if (!ctx) return {};
   const fields: Record<string, string> = {};
-  if (ctx.analysisId) fields["analysis_id"] = ctx.analysisId;
-  if (ctx.roadmapId) fields["roadmap_id"] = ctx.roadmapId;
-  if (ctx.url) fields["url"] = ctx.url;
-  if (ctx.taskName) fields["task_name"] = ctx.taskName;
-  if (ctx.jobId) fields["job_id"] = ctx.jobId;
+  if (ctx.analysisId) fields['analysis_id'] = ctx.analysisId;
+  if (ctx.roadmapId) fields['roadmap_id'] = ctx.roadmapId;
+  if (ctx.url) fields['url'] = ctx.url;
+  if (ctx.taskName) fields['task_name'] = ctx.taskName;
+  if (ctx.jobId) fields['job_id'] = ctx.jobId;
   return fields;
 }

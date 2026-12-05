@@ -3,7 +3,7 @@
  * sending screenshots to vision models without burning excessive tokens.
  */
 
-import sharp from "sharp";
+import sharp from 'sharp';
 
 const MAX_WIDTH = 1024;
 // Anthropic rejects any image dimension over 8000 px with
@@ -36,7 +36,7 @@ export async function compressForAnalysis(buffer: Buffer): Promise<Buffer> {
     .resize({
       width: MAX_WIDTH,
       height: MAX_HEIGHT,
-      fit: "inside",
+      fit: 'inside',
       withoutEnlargement: true,
     })
     .jpeg({ quality: JPEG_QUALITY })
@@ -61,9 +61,7 @@ export async function compressForAnalysis(buffer: Buffer): Promise<Buffer> {
  * they're slices of one page (top-to-bottom) — e.g. "the next N images
  * are tiles 1..N of one page".
  */
-export async function compressForAnalysisToTiles(
-  buffer: Buffer,
-): Promise<Buffer[]> {
+export async function compressForAnalysisToTiles(buffer: Buffer): Promise<Buffer[]> {
   // Step 1: width-clamp to MAX_WIDTH while preserving aspect ratio. We do
   // NOT cap height here — that's what `extract` does below.
   const widthClamped = await sharp(buffer)
@@ -76,9 +74,7 @@ export async function compressForAnalysisToTiles(
 
   // Short page → one tile, encode and return.
   if (height <= MAX_HEIGHT) {
-    const single = await sharp(widthClamped)
-      .jpeg({ quality: JPEG_QUALITY })
-      .toBuffer();
+    const single = await sharp(widthClamped).jpeg({ quality: JPEG_QUALITY }).toBuffer();
     return [single];
   }
 

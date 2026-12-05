@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { Loader2, ExternalLink, Plus } from "lucide-react";
-import { api, type AuditSummary } from "../lib/api";
-import { StatusPill } from "../components/StatusPill";
-import { ErrorBanner } from "../components/ErrorBanner";
-import { cn } from "../lib/cn";
+import { ExternalLink, Loader2, Plus } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ErrorBanner } from '../components/ErrorBanner';
+import { StatusPill } from '../components/StatusPill';
+import { type AuditSummary, api } from '../lib/api';
+import { cn } from '../lib/cn';
 
 export default function AuditsListPage() {
   const navigate = useNavigate();
@@ -29,9 +29,7 @@ export default function AuditsListPage() {
   // one move through stages without having to click refresh.
   useEffect(() => {
     if (!audits) return;
-    const hasRunning = audits.some(
-      (a) => a.status === "running" || a.status === "pending",
-    );
+    const hasRunning = audits.some((a) => a.status === 'running' || a.status === 'pending');
     if (!hasRunning) return;
     const handle = setInterval(reload, 5000);
     return () => clearInterval(handle);
@@ -45,14 +43,14 @@ export default function AuditsListPage() {
           type="button"
           onClick={() => setShowNew((v) => !v)}
           className={cn(
-            "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm",
+            'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm',
             showNew
-              ? "bg-slate-200 text-slate-700"
-              : "bg-indigo-600 text-white hover:bg-indigo-700",
+              ? 'bg-slate-200 text-slate-700'
+              : 'bg-indigo-600 text-white hover:bg-indigo-700',
           )}
         >
           <Plus className="w-4 h-4" />
-          {showNew ? "Cancel" : "New audit"}
+          {showNew ? 'Cancel' : 'New audit'}
         </button>
       </div>
 
@@ -110,9 +108,7 @@ export default function AuditsListPage() {
                   <td className="px-4 py-2.5">
                     <StatusPill status={a.status} />
                   </td>
-                  <td className="px-4 py-2.5 text-slate-600">
-                    {a.step ?? "—"}
-                  </td>
+                  <td className="px-4 py-2.5 text-slate-600">{a.step ?? '—'}</td>
                   <td className="px-4 py-2.5 text-slate-600 whitespace-nowrap">
                     {new Date(a.createdAt).toLocaleString()}
                   </td>
@@ -135,12 +131,12 @@ export default function AuditsListPage() {
 }
 
 function NewAuditForm({ onStarted }: { onStarted: (id: string) => void }) {
-  const [startUrl, setStartUrl] = useState("");
-  const [name, setName] = useState("");
-  const [objective, setObjective] = useState("");
-  const [trafficVolume, setTrafficVolume] = useState("");
-  const [monthlyTransactions, setMonthlyTransactions] = useState("");
-  const [maxPages, setMaxPages] = useState("10");
+  const [startUrl, setStartUrl] = useState('');
+  const [name, setName] = useState('');
+  const [objective, setObjective] = useState('');
+  const [trafficVolume, setTrafficVolume] = useState('');
+  const [monthlyTransactions, setMonthlyTransactions] = useState('');
+  const [maxPages, setMaxPages] = useState('10');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<unknown>(null);
 
@@ -155,9 +151,7 @@ function NewAuditForm({ onStarted }: { onStarted: (id: string) => void }) {
         objective: objective.trim() || undefined,
         trafficVolume: trafficVolume.trim() || undefined,
         monthlyTransactions: monthlyTransactions.trim() || undefined,
-        maxPages: Number.isFinite(Number(maxPages))
-          ? Number(maxPages)
-          : undefined,
+        maxPages: Number.isFinite(Number(maxPages)) ? Number(maxPages) : undefined,
         // Console-initiated audits chain straight through to a roadmap
         // (no manual "pick test ideas" step). Crobot-initiated audits
         // still gate roadmap on a follow-up POST.
@@ -172,15 +166,11 @@ function NewAuditForm({ onStarted }: { onStarted: (id: string) => void }) {
   };
 
   return (
-    <form
-      onSubmit={onSubmit}
-      className="rounded-md border border-slate-200 bg-white p-4 space-y-3"
-    >
+    <form onSubmit={onSubmit} className="rounded-md border border-slate-200 bg-white p-4 space-y-3">
       <h2 className="font-semibold text-slate-700">Start a new audit</h2>
       <p className="text-xs text-slate-500">
-        Audits run in the background. You'll be redirected to the inspector
-        page where you can watch each stage and the LLM calls behind it as
-        they land.
+        Audits run in the background. You'll be redirected to the inspector page where you can watch
+        each stage and the LLM calls behind it as they land.
       </p>
 
       <ErrorBanner err={err} />
@@ -208,12 +198,7 @@ function NewAuditForm({ onStarted }: { onStarted: (id: string) => void }) {
           onChange={setObjective}
           placeholder="What's the conversion goal?"
         />
-        <Field
-          label="Max pages"
-          value={maxPages}
-          onChange={setMaxPages}
-          type="number"
-        />
+        <Field label="Max pages" value={maxPages} onChange={setMaxPages} type="number" />
         <Field
           label="Traffic volume (optional)"
           value={trafficVolume}
@@ -233,20 +218,20 @@ function NewAuditForm({ onStarted }: { onStarted: (id: string) => void }) {
           type="submit"
           disabled={busy || !startUrl.trim()}
           className={cn(
-            "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm",
+            'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm',
             busy || !startUrl.trim()
-              ? "bg-slate-200 text-slate-400 cursor-not-allowed"
-              : "bg-indigo-600 text-white hover:bg-indigo-700",
+              ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+              : 'bg-indigo-600 text-white hover:bg-indigo-700',
           )}
         >
           {busy && <Loader2 className="w-4 h-4 animate-spin" />}
           Start audit
         </button>
         <span className="text-xs text-slate-500">
-          Tip: any prompt overrides on{" "}
+          Tip: any prompt overrides on{' '}
           <Link to="/prompts" className="text-indigo-600 hover:underline">
             /prompts
-          </Link>{" "}
+          </Link>{' '}
           apply to this run.
         </span>
       </div>
@@ -260,7 +245,7 @@ function Field({
   onChange,
   placeholder,
   required,
-  type = "text",
+  type = 'text',
 }: {
   label: string;
   value: string;

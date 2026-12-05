@@ -24,13 +24,13 @@
  *   (default 4, via config `GATES`).
  */
 
-import pLimit from "p-limit";
-import { GATES } from "../config.js";
+import pLimit from 'p-limit';
+import { GATES } from '../config.js';
 
 const DEFAULT_ANTHROPIC_CONCURRENCY = 5;
 
 const anthropicConcurrency = (() => {
-  const raw = process.env["ANTHROPIC_GLOBAL_CONCURRENCY"];
+  const raw = process.env['ANTHROPIC_GLOBAL_CONCURRENCY'];
   const n = raw ? Number(raw) : NaN;
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_ANTHROPIC_CONCURRENCY;
 })();

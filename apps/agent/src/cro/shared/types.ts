@@ -2,8 +2,8 @@
  * CRO domain types — ported verbatim from testa-cro-agent server.ts
  */
 
-import { z } from "zod";
-import { WebsiteUrlSchema } from "../../shared/url.js";
+import { z } from 'zod';
+import { WebsiteUrlSchema } from '../../shared/url.js';
 
 // ── Crawl area stats ──
 
@@ -21,7 +21,7 @@ export interface CriticalFix {
   readonly id: string;
   readonly name: string;
   readonly description: string;
-  readonly impact: "High" | "Medium" | "Low";
+  readonly impact: 'High' | 'Medium' | 'Low';
   readonly affectedArea: string;
 }
 
@@ -49,8 +49,8 @@ export interface TestIdea {
   readonly name: string;
   readonly slug?: string;
   readonly hypothesis: string;
-  readonly impact: "High" | "Medium" | "Low";
-  readonly effort: "High" | "Medium" | "Low";
+  readonly impact: 'High' | 'Medium' | 'Low';
+  readonly effort: 'High' | 'Medium' | 'Low';
   readonly rationale: string;
   readonly estimatedConversionUplift: string;
   readonly estimatedRevenueImpact: string;
@@ -279,11 +279,11 @@ export interface RoadmapVariation {
 
 // ── CRO provider ──
 
-export type CroProvider = "claude" | "gemini";
+export type CroProvider = 'claude' | 'gemini';
 
 // ── Task tracking ──
 
-export type TaskStatus = "pending" | "running" | "complete" | "failed";
+export type TaskStatus = 'pending' | 'running' | 'complete' | 'failed';
 
 export interface TaskRow {
   readonly id: string;
@@ -299,16 +299,16 @@ export interface TaskRow {
 }
 
 export const TASK_NAMES = {
-  CRAWL: "crawl",
-  VISUAL_ANALYSIS: "visual-analysis",
-  CLASSIFICATION: "classification",
-  MANIFEST: "manifest",
-  COMPETITIVE_RESEARCHER: "competitive-researcher",
-  INSIGHTS_AGGREGATOR: "insights-aggregator",
-  TEST_SYNTHESIZER: "test-synthesizer",
-  WEBHOOK_DELIVERY: "webhook-delivery",
-  DECISION_TREE: "decision-tree",
-  VARIATION_GENERATION: "variation-generation",
+  CRAWL: 'crawl',
+  VISUAL_ANALYSIS: 'visual-analysis',
+  CLASSIFICATION: 'classification',
+  MANIFEST: 'manifest',
+  COMPETITIVE_RESEARCHER: 'competitive-researcher',
+  INSIGHTS_AGGREGATOR: 'insights-aggregator',
+  TEST_SYNTHESIZER: 'test-synthesizer',
+  WEBHOOK_DELIVERY: 'webhook-delivery',
+  DECISION_TREE: 'decision-tree',
+  VARIATION_GENERATION: 'variation-generation',
 } as const;
 
 export type TaskName = (typeof TASK_NAMES)[keyof typeof TASK_NAMES];

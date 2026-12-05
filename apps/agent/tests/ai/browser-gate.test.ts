@@ -6,14 +6,11 @@
  * assert a specific numeric cap, so they hold regardless of env overrides.
  */
 
-import { describe, expect, it } from "vitest";
-import {
-  acquireBrowserSlot,
-  getBrowserGateConcurrency,
-} from "../../src/ai/browser-gate.js";
+import { describe, expect, it } from 'vitest';
+import { acquireBrowserSlot, getBrowserGateConcurrency } from '../../src/ai/browser-gate.js';
 
-describe("browser gate", () => {
-  it("hands out up to `cap` slots immediately, then queues", async () => {
+describe('browser gate', () => {
+  it('hands out up to `cap` slots immediately, then queues', async () => {
     const cap = getBrowserGateConcurrency();
     expect(cap).toBeGreaterThan(0);
 
@@ -43,7 +40,7 @@ describe("browser gate", () => {
     for (let i = 1; i < releases.length; i++) releases[i]!();
   });
 
-  it("release is idempotent — a double call frees only one slot", async () => {
+  it('release is idempotent — a double call frees only one slot', async () => {
     const cap = getBrowserGateConcurrency();
     const first = await acquireBrowserSlot();
 

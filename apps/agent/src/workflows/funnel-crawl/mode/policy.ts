@@ -7,7 +7,7 @@
  * behavior so the existing regression sites (perfectbody, bioma) never
  * regress when the mode detector picks Funnel.
  */
-import type { Mode } from "./types.js";
+import type { Mode } from './types.js';
 
 export interface ModePolicy {
   readonly mode: Mode;
@@ -29,7 +29,7 @@ export interface ModePolicy {
   /** Max branches pushed per page in collectBranches. */
   readonly branchCap: number;
   /** Which prompt template the Tier-2/3 LLM uses. */
-  readonly promptKind: "funnel" | "ecommerce" | "landing";
+  readonly promptKind: 'funnel' | 'ecommerce' | 'landing';
 }
 
 // Existing universal exclusion regex (kept here for funnel parity).
@@ -68,27 +68,27 @@ const LANDING_CTA_BOOSTS: ReadonlyArray<readonly [RegExp, number]> = [
 ];
 
 const FUNNEL_POLICY: ModePolicy = {
-  mode: "funnel",
+  mode: 'funnel',
   excludeLinkTextRe: FUNNEL_EXCLUDE_RE,
   extraCtaPriority: [],
-  branchCap: 5,           // matches today's collectBranches cap
-  promptKind: "funnel",
+  branchCap: 5, // matches today's collectBranches cap
+  promptKind: 'funnel',
 };
 
 const ECOMMERCE_POLICY: ModePolicy = {
-  mode: "ecommerce",
+  mode: 'ecommerce',
   excludeLinkTextRe: STOREFRONT_EXCLUDE_RE,
   extraCtaPriority: ECOMMERCE_CTA_BOOSTS,
-  branchCap: 7,           // breadth — explore product/collection/cart/account
-  promptKind: "ecommerce",
+  branchCap: 7, // breadth — explore product/collection/cart/account
+  promptKind: 'ecommerce',
 };
 
 const LANDING_POLICY: ModePolicy = {
-  mode: "landing",
+  mode: 'landing',
   excludeLinkTextRe: STOREFRONT_EXCLUDE_RE,
   extraCtaPriority: LANDING_CTA_BOOSTS,
   branchCap: 5,
-  promptKind: "landing",
+  promptKind: 'landing',
 };
 
 /**
@@ -98,11 +98,11 @@ const LANDING_POLICY: ModePolicy = {
  */
 export function getPolicyForMode(mode: Mode): ModePolicy {
   switch (mode) {
-    case "funnel":
+    case 'funnel':
       return FUNNEL_POLICY;
-    case "ecommerce":
+    case 'ecommerce':
       return ECOMMERCE_POLICY;
-    case "landing":
+    case 'landing':
       return LANDING_POLICY;
     default:
       return FUNNEL_POLICY;

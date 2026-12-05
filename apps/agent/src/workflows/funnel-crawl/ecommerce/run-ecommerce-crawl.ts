@@ -1,3 +1,4 @@
+import type { Page } from 'playwright';
 /**
  * Ecommerce structure-mapping subagent.
  *
@@ -25,19 +26,18 @@
  * do). On a dead Anthropic-direct key the caller MUST supply a Bedrock-routed
  * ClaudeClient, or this loop cannot run.
  */
-import { z } from "zod";
-import type { Page } from "playwright";
-import type { ClaudeClient } from "../../../ai/claude-client.js";
-import { ToolRegistry } from "../../../tools/tool-registry.js";
-import { createPluginTool } from "../../../tools/plugin-adapter.js";
-import { normalizeWebsiteUrl } from "../../../shared/url.js";
-import { dismissPopups } from "../browser/page-utils.js";
-import { capturePage } from "../crawler/capture-page.js";
-import type { CrawlSession } from "../crawler/crawl-session.js";
-import type { ScreenshotStore } from "../storage/screenshot-store.js";
-import type { CrawlerLogger } from "../types.js";
-import { selectCandidateLinks, type RawAnchor } from "./link-collection.js";
-import { ECOMMERCE_MAP_SYSTEM_PROMPT } from "./prompt.js";
+import { z } from 'zod';
+import type { ClaudeClient } from '../../../ai/claude-client.js';
+import { normalizeWebsiteUrl } from '../../../shared/url.js';
+import { createPluginTool } from '../../../tools/plugin-adapter.js';
+import { ToolRegistry } from '../../../tools/tool-registry.js';
+import { dismissPopups } from '../browser/page-utils.js';
+import { capturePage } from '../crawler/capture-page.js';
+import type { CrawlSession } from '../crawler/crawl-session.js';
+import type { ScreenshotStore } from '../storage/screenshot-store.js';
+import type { CrawlerLogger } from '../types.js';
+import { type RawAnchor, selectCandidateLinks } from './link-collection.js';
+import { ECOMMERCE_MAP_SYSTEM_PROMPT } from './prompt.js';
 
 /** Per-navigation hard timeout. A slower wall reads as unreachable/protected. */
 const GOTO_TIMEOUT_MS = 20_000;
@@ -60,8 +60,8 @@ const CAPTURE_BUDGET = {
 
 /** Classify a capture as a budgeted repeating type, or null (uncapped). */
 function budgetedCaptureType(url: string, reason: string): keyof typeof CAPTURE_BUDGET | null {
-  if (/\/products?\//i.test(url) || /\bproduct\b/i.test(reason)) return "product";
-  if (/\/collections?\//i.test(url) || /\b(categor|collection)/i.test(reason)) return "category";
+  if (/\/products?\//i.test(url) || /\bproduct\b/i.test(reason)) return 'product';
+  if (/\/collections?\//i.test(url) || /\b(categor|collection)/i.test(reason)) return 'category';
   return null;
 }
 
@@ -95,12 +95,12 @@ export interface RunEcommerceCrawlOptions {
 /** Env kill-switch. OFF by default — the funnel loop path is unchanged
  * unless this is explicitly enabled. */
 export function isEcommerceSubagentEnabled(): boolean {
-  return process.env["CRAWLER_ECOMMERCE_SUBAGENT"] === "true";
+  return process.env['CRAWLER_ECOMMERCE_SUBAGENT'] === 'true';
 }
 
 /** Trim a model-supplied label into a compact, stable page-type string. */
 const cleanPageType = (reason: string): string =>
-  (reason || "page").replace(/\s+/g, " ").trim().slice(0, 40) || "page";
+  (reason || 'page').replace(/\s+/g, ' ').trim().slice(0, 40) || 'page';
 
 export interface MapProgress {
   readonly visitedCount: number;
@@ -166,17 +166,17 @@ export async function runEcommerceCrawl(
   opts: RunEcommerceCrawlOptions,
 ): Promise<void> {
   const { page, store, session, logger, config, claude } = opts;
-  const startUrl = normalizeWebsiteUrl(rawStartUrl, "startUrl");
+  const startUrl = normalizeWebsiteUrl(rawStartUrl, 'startUrl');
   const maxRounds = opts.maxRounds ?? DEFAULT_MAX_ROUNDS;
   const startedAt = Date.now();
 
   const overBudget = (): string | null => {
     if (opts.maxDurationMs !== undefined && Date.now() - startedAt > opts.maxDurationMs) {
-      return "time budget reached";
+      return 'time budget reached';
     }
-    if (session.hasReachedPageCap()) return "page budget reached";
+    if (session.hasReachedPageCap()) return 'page budget reached';
     if (opts.enoughPages !== undefined && session.getPages().length >= opts.enoughPages) {
-      return "enough pages captured";
+      return 'enough pages captured';
     }
     return null;
   };
@@ -200,18 +200,16 @@ export async function runEcommerceCrawl(
   const looksProtected = async (): Promise<boolean> =>
     page
       .evaluate(() => ({
-        t: document.title || "",
-        b: (document.body?.innerText || "").slice(0, 800),
-        interactive: document.querySelectorAll("a[href], button, input, select").length,
+        t: document.title || '',
+        b: (document.body?.innerText || '').slice(0, 800),
+        interactive: document.querySelectorAll('a[href], button, input, select').length,
         // A real auth/register page carries email/password inputs; a pure
         // bot-challenge page does not (its checkbox lives in a CF iframe).
         hasAuthInput: !!document.querySelector(
           'input[type="password"], input[type="email"], input[name*="email" i]',
         ),
       }))
-      .then(
-        (d) => CHALLENGE_RE.test(d.t + " " + d.b) && d.interactive < 6 && !d.hasAuthInput,
-      )
+      .then((d) => CHALLENGE_RE.test(d.t + ' ' + d.b) && d.interactive < 6 && !d.hasAuthInput)
       .catch(() => false);
 
   // Same-origin anchor candidates (URLs the model can `goto`).
@@ -224,16 +222,18 @@ export async function runEcommerceCrawl(
         // with just an SVG) becomes reachable (invariant #2: nav isn't just
         // text anchors). formematter.com's cart is exactly this.
         const label = (el: Element): string =>
-          ((el as HTMLElement).innerText ||
-            el.getAttribute("aria-label") ||
-            el.getAttribute("title") ||
-            "").trim();
+          (
+            (el as HTMLElement).innerText ||
+            el.getAttribute('aria-label') ||
+            el.getAttribute('title') ||
+            ''
+          ).trim();
         const out: { text: string; href: string }[] = [];
-        document.querySelectorAll("a[href]").forEach((a) => {
+        document.querySelectorAll('a[href]').forEach((a) => {
           out.push({ text: label(a), href: (a as HTMLAnchorElement).href });
         });
         document.querySelectorAll('button,[role="button"]').forEach((b) => {
-          const h = b.getAttribute("data-href") || b.getAttribute("formaction");
+          const h = b.getAttribute('data-href') || b.getAttribute('formaction');
           if (h) out.push({ text: label(b), href: h });
         });
         return out;
@@ -256,11 +256,11 @@ export async function runEcommerceCrawl(
         );
         els.forEach((el) => {
           const style = window.getComputedStyle(el);
-          if (style.display === "none" || style.visibility === "hidden") return;
+          if (style.display === 'none' || style.visibility === 'hidden') return;
           const r = el.getBoundingClientRect();
           if (r.width < 1 || r.height < 1) return;
-          const t = ((el as HTMLElement).innerText || el.getAttribute("aria-label") || "")
-            .replace(/\s+/g, " ")
+          const t = ((el as HTMLElement).innerText || el.getAttribute('aria-label') || '')
+            .replace(/\s+/g, ' ')
             .trim();
           if (!t || t.length > 40 || seen.has(t)) return;
           seen.add(t);
@@ -274,19 +274,19 @@ export async function runEcommerceCrawl(
 
   tools.register(
     createPluginTool({
-      name: "goto",
+      name: 'goto',
       description:
-        "Navigate to a URL on the shop. Returns the page title and a list of same-origin links to choose from next.",
+        'Navigate to a URL on the shop. Returns the page title and a list of same-origin links to choose from next.',
       inputSchema: z.object({ url: z.string() }),
       async execute({ url }) {
         const budget = overBudget();
         if (budget) return { ok: false, reason: `${budget} — call finish now` };
         try {
-          await page.goto(url, { waitUntil: "domcontentloaded", timeout: GOTO_TIMEOUT_MS });
+          await page.goto(url, { waitUntil: 'domcontentloaded', timeout: GOTO_TIMEOUT_MS });
           await page.waitForTimeout(config.waitAfterClick);
           await dismissPopups(page).catch(() => {});
         } catch (e) {
-          const reason = e instanceof Error ? e.message.split("\n")[0] : String(e);
+          const reason = e instanceof Error ? e.message.split('\n')[0] : String(e);
           logger.warning(`[ecommerce] goto unreachable: ${url} — ${reason}`);
           return { ok: false, reason: `unreachable/protected: ${reason}` };
         }
@@ -298,7 +298,7 @@ export async function runEcommerceCrawl(
               "protected: bot-wall / 'verify you are human' challenge — do NOT screenshot or retry this; pick another link or finish",
           };
         }
-        const title = await page.title().catch(() => "");
+        const title = await page.title().catch(() => '');
         const links = await collectLinks();
         const clickables = await collectClickables();
         visited.add(page.url());
@@ -319,11 +319,13 @@ export async function runEcommerceCrawl(
 
   tools.register(
     createPluginTool({
-      name: "click",
+      name: 'click',
       description:
         "Click a nav control by its visible text (a mega-menu toggle, tab, or button that has no direct URL). Use this when the page you need isn't in `links` but appears in `clickables` — e.g. a JS category menu. Returns the resulting page's links/clickables.",
       inputSchema: z.object({
-        text: z.string().describe("exact-ish visible label of the control to click, from `clickables`"),
+        text: z
+          .string()
+          .describe('exact-ish visible label of the control to click, from `clickables`'),
       }),
       async execute({ text }) {
         const budget = overBudget();
@@ -332,15 +334,15 @@ export async function runEcommerceCrawl(
         try {
           // Prefer role-based matches, fall back to any element with the text.
           const target = page
-            .getByRole("button", { name: text, exact: false })
-            .or(page.getByRole("link", { name: text, exact: false }))
+            .getByRole('button', { name: text, exact: false })
+            .or(page.getByRole('link', { name: text, exact: false }))
             .or(page.getByText(text, { exact: false }))
             .first();
           await target.click({ timeout: 5000 });
           await page.waitForTimeout(config.waitAfterClick);
           await dismissPopups(page).catch(() => {});
         } catch (e) {
-          const reason = e instanceof Error ? e.message.split("\n")[0] : String(e);
+          const reason = e instanceof Error ? e.message.split('\n')[0] : String(e);
           logger.warning(`[ecommerce] click failed "${text}" — ${reason}`);
           return { ok: false, reason: `click failed: ${reason}` };
         }
@@ -357,18 +359,18 @@ export async function runEcommerceCrawl(
         const links = await collectLinks();
         const clickables = await collectClickables();
         logger.info(
-          `[ecommerce] click "${text}" — ${navigated ? "navigated to " + page.url() : "in-place (menu/overlay)"} (${links.length} links)`,
+          `[ecommerce] click "${text}" — ${navigated ? 'navigated to ' + page.url() : 'in-place (menu/overlay)'} (${links.length} links)`,
         );
         return {
           ok: true,
           navigated,
           url: page.url(),
-          title: await page.title().catch(() => ""),
+          title: await page.title().catch(() => ''),
           links,
           clickables,
           note: navigated
-            ? "Navigated to a new URL."
-            : "Stayed on the same URL — a menu/overlay likely opened; new links may now be available above.",
+            ? 'Navigated to a new URL.'
+            : 'Stayed on the same URL — a menu/overlay likely opened; new links may now be available above.',
           progress: computeProgress(visited, capturedLabels, opts.expectedPageTypes),
         };
       },
@@ -377,9 +379,9 @@ export async function runEcommerceCrawl(
 
   tools.register(
     createPluginTool({
-      name: "add_to_cart",
+      name: 'add_to_cart',
       description:
-        "On a product page, deterministically select a first variant (size/colour/scent) if required and click the add-to-cart button. Use this before viewing the cart so the cart shows a real product. Returns whether an item was added.",
+        'On a product page, deterministically select a first variant (size/colour/scent) if required and click the add-to-cart button. Use this before viewing the cart so the cart shows a real product. Returns whether an item was added.',
       inputSchema: z.object({}),
       async execute() {
         const budget = overBudget();
@@ -389,13 +391,11 @@ export async function runEcommerceCrawl(
         //    unchecked radio option groups (Shopify/most themes).
         await page
           .evaluate(() => {
-            for (const sel of Array.from(
-              document.querySelectorAll<HTMLSelectElement>("select"),
-            )) {
+            for (const sel of Array.from(document.querySelectorAll<HTMLSelectElement>('select'))) {
               const opts = Array.from(sel.options).filter((o) => !o.disabled && o.value);
               if (opts.length && sel.selectedIndex <= 0 && opts[0]) {
                 sel.value = opts[0].value;
-                sel.dispatchEvent(new Event("change", { bubbles: true }));
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
               }
             }
             const groups = new Map<string, HTMLInputElement[]>();
@@ -424,8 +424,18 @@ export async function runEcommerceCrawl(
         let clicked = false;
         for (const sel of candidates) {
           const el = page.locator(sel).first();
-          if (await el.count().then((n) => n > 0).catch(() => false)) {
-            if (await el.click({ timeout: 4000 }).then(() => true).catch(() => false)) {
+          if (
+            await el
+              .count()
+              .then((n) => n > 0)
+              .catch(() => false)
+          ) {
+            if (
+              await el
+                .click({ timeout: 4000 })
+                .then(() => true)
+                .catch(() => false)
+            ) {
               clicked = true;
               break;
             }
@@ -433,28 +443,36 @@ export async function runEcommerceCrawl(
         }
         if (!clicked) {
           const byText = page
-            .getByRole("button", { name: /add to (cart|bag|basket)/i })
-            .or(page.getByRole("button", { name: /^\s*add\s*$/i }))
+            .getByRole('button', { name: /add to (cart|bag|basket)/i })
+            .or(page.getByRole('button', { name: /^\s*add\s*$/i }))
             .first();
-          clicked = await byText.click({ timeout: 4000 }).then(() => true).catch(() => false);
+          clicked = await byText
+            .click({ timeout: 4000 })
+            .then(() => true)
+            .catch(() => false);
         }
-        if (!clicked) return { added: false, reason: "no add-to-cart control found/clickable" };
+        if (!clicked) return { added: false, reason: 'no add-to-cart control found/clickable' };
         await page.waitForTimeout(config.waitAfterClick);
         logger.info(`[ecommerce] add_to_cart clicked @ ${page.url()}`);
-        return { added: true, note: "Item added. Now goto the cart page to screenshot it populated." };
+        return {
+          added: true,
+          note: 'Item added. Now goto the cart page to screenshot it populated.',
+        };
       },
     }),
   );
 
   tools.register(
     createPluginTool({
-      name: "screenshot",
+      name: 'screenshot',
       description:
-        "Capture a full-page screenshot of the current page as a distinct shop page type. Near-duplicate page states are de-duplicated automatically.",
+        'Capture a full-page screenshot of the current page as a distinct shop page type. Near-duplicate page states are de-duplicated automatically.',
       inputSchema: z.object({
         reason: z
           .string()
-          .describe("short page-type label, e.g. 'home', 'category: shoes', 'product page', 'cart'"),
+          .describe(
+            "short page-type label, e.g. 'home', 'category: shoes', 'product page', 'cart'",
+          ),
       }),
       async execute({ reason }) {
         const budget = overBudget();
@@ -475,12 +493,13 @@ export async function runEcommerceCrawl(
         // page on shops where add-to-cart can't complete. So: detect an empty
         // cart, capture it anyway, and nudge the model to populate it if it
         // can. Dedup keeps both an empty and a later populated capture.
-        const looksLikeCart = /\/cart\b/i.test(page.url()) || /\bcart\b|\bbasket\b|\bbag\b/i.test(reason);
+        const looksLikeCart =
+          /\/cart\b/i.test(page.url()) || /\bcart\b|\bbasket\b|\bbag\b/i.test(reason);
         const emptyCart = looksLikeCart
           ? await page
               .evaluate(() =>
                 /your (cart|bag|basket) is (currently )?empty|cart is empty/i.test(
-                  document.body?.innerText || "",
+                  document.body?.innerText || '',
                 ),
               )
               .catch(() => false)
@@ -495,26 +514,27 @@ export async function runEcommerceCrawl(
           isTerminal: false,
           reasoning: `ecommerce-map: ${reason}`,
         });
-        if (res.capReached) return { saved: false, reason: "page budget reached — call finish now" };
+        if (res.capReached)
+          return { saved: false, reason: 'page budget reached — call finish now' };
         if (res.alreadyCaptured) {
           return {
             saved: false,
             duplicate: true,
-            note: "Already captured — this page state is a duplicate.",
+            note: 'Already captured — this page state is a duplicate.',
             progress: computeProgress(visited, capturedLabels, opts.expectedPageTypes),
           };
         }
         capturedLabels.push(reason);
         if (capType) captureCounts[capType] = (captureCounts[capType] ?? 0) + 1;
         logger.info(
-          `[ecommerce] captured #${res.pageSeq} "${reason}"${emptyCart ? " (EMPTY cart)" : ""} @ ${res.url}`,
+          `[ecommerce] captured #${res.pageSeq} "${reason}"${emptyCart ? ' (EMPTY cart)' : ''} @ ${res.url}`,
         );
         return {
           saved: true,
           pageSeq: res.pageSeq,
           note: emptyCart
-            ? "Captured the cart page (currently EMPTY). For a richer capture, goto a product, call add_to_cart, then revisit the cart — but the cart page is now recorded either way, so do not get stuck retrying."
-            : "New distinct page captured.",
+            ? 'Captured the cart page (currently EMPTY). For a richer capture, goto a product, call add_to_cart, then revisit the cart — but the cart page is now recorded either way, so do not get stuck retrying.'
+            : 'New distinct page captured.',
           progress: computeProgress(visited, capturedLabels, opts.expectedPageTypes),
         };
       },
@@ -527,8 +547,9 @@ export async function runEcommerceCrawl(
   const state: { summary: string | null } = { summary: null };
   tools.register(
     createPluginTool({
-      name: "finish",
-      description: "End the mapping. Provide a one-paragraph summary of the shop's structure/essence.",
+      name: 'finish',
+      description:
+        "End the mapping. Provide a one-paragraph summary of the shop's structure/essence.",
       inputSchema: z.object({ summary: z.string() }),
       async execute({ summary: s }) {
         state.summary = s;
@@ -544,7 +565,7 @@ export async function runEcommerceCrawl(
     );
   } catch (e) {
     // Degrade gracefully — the caller reads whatever pages were captured.
-    const reason = e instanceof Error ? e.message.split("\n")[0] : String(e);
+    const reason = e instanceof Error ? e.message.split('\n')[0] : String(e);
     logger.error(`[ecommerce] agent loop ended with error: ${reason}`);
   }
 
@@ -553,6 +574,6 @@ export async function runEcommerceCrawl(
   // it covers every crawl mode uniformly — not here.
   const captured = session.getPages().length;
   logger.info(
-    `[ecommerce] structure map complete: ${captured} pages${state.summary ? ` — ${state.summary.slice(0, 160)}` : " (no summary)"}`,
+    `[ecommerce] structure map complete: ${captured} pages${state.summary ? ` — ${state.summary.slice(0, 160)}` : ' (no summary)'}`,
   );
 }

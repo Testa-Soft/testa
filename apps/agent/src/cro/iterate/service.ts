@@ -5,14 +5,14 @@
  * Same input/output shape; consumers (iterate routes) are unaffected.
  */
 
-import type Anthropic from "@anthropic-ai/sdk";
-import { z } from "zod";
-import { generateWithClaude } from "../shared/claude-cro.js";
-import { getPrompt } from "../console/prompt-registry.js";
-import { MODELS } from "../../config.js";
-import type { ImagePart } from "../shared/types.js";
+import type Anthropic from '@anthropic-ai/sdk';
+import { z } from 'zod';
+import { MODELS } from '../../config.js';
+import { getPrompt } from '../console/prompt-registry.js';
+import { generateWithClaude } from '../shared/claude-cro.js';
+import type { ImagePart } from '../shared/types.js';
 
-const PROMPT_NAME = "iterate.system";
+const PROMPT_NAME = 'iterate.system';
 
 const iterateSchema = z.object({
   name: z.string(),
@@ -46,9 +46,7 @@ export interface IterateService {
 export function createIterateService(anthropic: Anthropic): IterateService {
   return {
     async iterate(originalIdea, images = []) {
-      console.log(
-        `>>> STARTING AI ITERATION with model: ${MODELS.claudeHaiku}`,
-      );
+      console.log(`>>> STARTING AI ITERATION with model: ${MODELS.claudeHaiku}`);
       const startTime = Date.now();
 
       const userPrompt = `I have this A/B test idea: "${originalIdea.name}".
@@ -66,12 +64,10 @@ It should be different but equally high-impact.`;
         maxTokens: 2048,
         schema: iterateSchema,
         schemaHint: ITERATE_SCHEMA_HINT,
-        observability: { promptName: PROMPT_NAME, taskName: "iterate" },
+        observability: { promptName: PROMPT_NAME, taskName: 'iterate' },
       });
 
-      console.log(
-        `>>> AI ITERATION COMPLETED in ${Date.now() - startTime}ms`,
-      );
+      console.log(`>>> AI ITERATION COMPLETED in ${Date.now() - startTime}ms`);
       return result;
     },
   };

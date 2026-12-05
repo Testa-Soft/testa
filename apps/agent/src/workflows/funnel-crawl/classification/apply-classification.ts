@@ -34,62 +34,55 @@
  * fails. That keeps the workflow fully deterministic on the unhappy
  * path and makes the fallback trivially testable.
  */
-import {
-  type PageRecord,
-  type RawPageRecord,
-  type RawSectionRecord,
-  type SectionIndexEntry,
-  type SectionRecord,
-} from "../schemas.js";
-import {
-  SemanticSlugAllocator,
-  toSemanticSegment,
-} from "./semantic-slug.js";
-import {
-  PAGE_ROLE_MAX_LEN,
-  SECTION_ROLE_MAX_LEN,
-  HOOK_MAX_LEN,
-} from "../schemas.js";
-import type { ClassifyLlmPage } from "./llm-schemas.js";
+import type {
+  PageRecord,
+  RawPageRecord,
+  RawSectionRecord,
+  SectionIndexEntry,
+  SectionRecord,
+} from '../schemas.js';
+import { HOOK_MAX_LEN, PAGE_ROLE_MAX_LEN, SECTION_ROLE_MAX_LEN } from '../schemas.js';
+import type { ClassifyLlmPage } from './llm-schemas.js';
+import { type SemanticSlugAllocator, toSemanticSegment } from './semantic-slug.js';
 
 /** Fallback page role derived from the URL's last path segment. */
 export function derivePageRoleFromUrl(url: string): string {
   try {
     const parsed = new URL(url);
-    const segments = parsed.pathname.split("/").filter(Boolean);
-    const last = segments[segments.length - 1] ?? "home";
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    const last = segments[segments.length - 1] ?? 'home';
     // Go straight through `toSemanticSegment` — it preserves hyphens
     // and underscores, so `Pricing-Plans` stays `pricing-plans` rather
     // than being collapsed to `pricing_plans` by `safeSlug`.
-    return toSemanticSegment(last, PAGE_ROLE_MAX_LEN) ?? "home";
+    return toSemanticSegment(last, PAGE_ROLE_MAX_LEN) ?? 'home';
   } catch {
-    return "home";
+    return 'home';
   }
 }
 
 /** Fallback section role — heading-derived heuristic, then tag/role. */
 export function deriveSectionRoleFromLabel(section: RawSectionRecord): string {
-  const label = section.label?.toLowerCase() ?? "";
-  const heading = section.headingText?.toLowerCase() ?? "";
+  const label = section.label?.toLowerCase() ?? '';
+  const heading = section.headingText?.toLowerCase() ?? '';
   const haystack = `${label} ${heading}`;
 
   // Ordered list of (pattern, role) tuples. First match wins. Kept
   // small + readable — the LLM does the heavy lifting on the happy path.
   const heuristics: ReadonlyArray<readonly [RegExp, string]> = [
-    [/\bhero\b|\bmain\b|\bbanner\b/, "hero"],
-    [/\bhow.?it.?works\b|\bprocess\b|\bsteps?\b/, "how_it_works"],
-    [/\bfeatures?\b|\bbenefits?\b|\bwhy\b/, "features"],
-    [/\btestimonial|\breview|\bquote|\bratings?\b/, "testimonials"],
-    [/\bpricing\b|\bplans?\b|\bcost\b/, "pricing"],
-    [/\bfaq\b|\bfrequently/, "faq"],
-    [/\bcta\b|\bcall.?to.?action\b|\bget.?started\b/, "cta_banner"],
-    [/\bfooter\b|\bcopyright\b/, "footer"],
-    [/\bnav(igation)?\b|\bmenu\b|\bheader\b/, "nav"],
-    [/\bstats?\b|\bnumbers?\b|\bmetrics?\b/, "stats"],
-    [/\blogos?\b|\bpartners?\b|\bclients?\b|\bfeatured.?in\b/, "logos"],
-    [/\bcompare|\bvs\b/, "comparison"],
-    [/\bform\b|\bsign.?up\b|\bsubscribe\b|\bcontact\b/, "form"],
-    [/\bgallery\b|\bphotos?\b|\bimages?\b/, "gallery"],
+    [/\bhero\b|\bmain\b|\bbanner\b/, 'hero'],
+    [/\bhow.?it.?works\b|\bprocess\b|\bsteps?\b/, 'how_it_works'],
+    [/\bfeatures?\b|\bbenefits?\b|\bwhy\b/, 'features'],
+    [/\btestimonial|\breview|\bquote|\bratings?\b/, 'testimonials'],
+    [/\bpricing\b|\bplans?\b|\bcost\b/, 'pricing'],
+    [/\bfaq\b|\bfrequently/, 'faq'],
+    [/\bcta\b|\bcall.?to.?action\b|\bget.?started\b/, 'cta_banner'],
+    [/\bfooter\b|\bcopyright\b/, 'footer'],
+    [/\bnav(igation)?\b|\bmenu\b|\bheader\b/, 'nav'],
+    [/\bstats?\b|\bnumbers?\b|\bmetrics?\b/, 'stats'],
+    [/\blogos?\b|\bpartners?\b|\bclients?\b|\bfeatured.?in\b/, 'logos'],
+    [/\bcompare|\bvs\b/, 'comparison'],
+    [/\bform\b|\bsign.?up\b|\bsubscribe\b|\bcontact\b/, 'form'],
+    [/\bgallery\b|\bphotos?\b|\bimages?\b/, 'gallery'],
   ];
 
   for (const [pattern, role] of heuristics) {
@@ -99,17 +92,16 @@ export function deriveSectionRoleFromLabel(section: RawSectionRecord): string {
   // Generic HTML section/div tags carry no useful signal — collapse to
   // "content" rather than surfacing tag names that aren't part of the
   // canonical vocabulary.
-  return "content";
+  return 'content';
 }
 
 /** Fallback hook — heading text, then label, then seq. */
 export function deriveHookFromLabel(section: RawSectionRecord): string {
-  const source =
-    section.headingText ?? section.label ?? `seq-${section.seq}`;
+  const source = section.headingText ?? section.label ?? `seq-${section.seq}`;
   return (
     toSemanticSegment(source, HOOK_MAX_LEN) ??
     toSemanticSegment(`seq-${section.seq}`, HOOK_MAX_LEN) ??
-    "seq"
+    'seq'
   );
 }
 
@@ -138,7 +130,7 @@ export function applyClassification(
   llmPage: ClassifyLlmPage | null,
   allocator: SemanticSlugAllocator,
 ): ApplyClassificationResult {
-  const llmSectionBySeq = new Map<number, ClassifyLlmPage["sections"][number]>();
+  const llmSectionBySeq = new Map<number, ClassifyLlmPage['sections'][number]>();
   if (llmPage) {
     for (const s of llmPage.sections) {
       llmSectionBySeq.set(s.sectionSeq, s);
@@ -148,9 +140,7 @@ export function applyClassification(
   // Decide the page role. We sanitize LLM output defensively — the
   // Zod schema already restricted it to the fixed vocab, so this is
   // belt-and-braces for reserved-name edge cases.
-  const llmPageRole = llmPage
-    ? toSemanticSegment(llmPage.pageRole, PAGE_ROLE_MAX_LEN)
-    : null;
+  const llmPageRole = llmPage ? toSemanticSegment(llmPage.pageRole, PAGE_ROLE_MAX_LEN) : null;
   const pageRole = llmPageRole ?? derivePageRoleFromUrl(rawPage.url);
 
   const enrichedSections: SectionRecord[] = [];
@@ -163,18 +153,15 @@ export function applyClassification(
     // Primary: take LLM output if present and both fields sanitize OK.
     let sectionRole: string | null = null;
     let hook: string | null = null;
-    let source: "haiku" | "fallback" = "fallback";
+    let source: 'haiku' | 'fallback' = 'fallback';
 
     if (llmSection) {
-      const sRole = toSemanticSegment(
-        llmSection.sectionRole,
-        SECTION_ROLE_MAX_LEN,
-      );
+      const sRole = toSemanticSegment(llmSection.sectionRole, SECTION_ROLE_MAX_LEN);
       const sHook = toSemanticSegment(llmSection.hook, HOOK_MAX_LEN);
       if (sRole !== null && sHook !== null) {
         sectionRole = sRole;
         hook = sHook;
-        source = "haiku";
+        source = 'haiku';
       }
     }
 
@@ -182,7 +169,7 @@ export function applyClassification(
     if (sectionRole === null || hook === null) {
       sectionRole = deriveSectionRoleFromLabel(section);
       hook = deriveHookFromLabel(section);
-      source = "fallback";
+      source = 'fallback';
     }
 
     // Allocator may still reject the combo (e.g. segments with zero
@@ -190,7 +177,7 @@ export function applyClassification(
     // final-fall-back to seq-based segments which are guaranteed valid.
     let semanticSlug = allocator.allocate({ pageRole, sectionRole, hook });
     if (semanticSlug === null) {
-      const fallbackRole = "content";
+      const fallbackRole = 'content';
       const fallbackHook = `seq-${section.seq}`;
       semanticSlug = allocator.allocate({
         pageRole,
@@ -199,7 +186,7 @@ export function applyClassification(
       });
       sectionRole = fallbackRole;
       hook = fallbackHook;
-      source = "fallback";
+      source = 'fallback';
     }
 
     // `allocator.allocate` can still return null if even the seq-based
@@ -207,10 +194,10 @@ export function applyClassification(
     // a real run, but we don't want an unchecked null here.
     if (semanticSlug === null) {
       semanticSlug = `${pageRole}/content__seq-${section.seq}`;
-      source = "fallback";
+      source = 'fallback';
     }
 
-    if (source === "fallback") fallbackSectionCount++;
+    if (source === 'fallback') fallbackSectionCount++;
 
     const enriched: SectionRecord = {
       ...section,
@@ -223,7 +210,7 @@ export function applyClassification(
 
     const entry: SectionIndexEntry = {
       semanticSlug,
-      runId: "",
+      runId: '',
       pageSeq: rawPage.seq,
       pageRole,
       pageUrl: rawPage.url,
@@ -231,9 +218,7 @@ export function applyClassification(
       sectionRole,
       hook,
       label: section.label,
-      ...(section.headingText !== undefined
-        ? { headingText: section.headingText }
-        : {}),
+      ...(section.headingText !== undefined ? { headingText: section.headingText } : {}),
       bounds: section.bounds,
       screenshotPath: section.screenshotPath,
       screenshotAbsolutePath: section.screenshotAbsolutePath,
@@ -257,17 +242,17 @@ export function applyClassification(
     const titleHook =
       toSemanticSegment(rawPage.title, HOOK_MAX_LEN) ??
       toSemanticSegment(`seq-${rawPage.seq}`, HOOK_MAX_LEN) ??
-      "full-page";
+      'full-page';
 
     let syntheticSlug = allocator.allocate({
       pageRole,
-      sectionRole: "content",
+      sectionRole: 'content',
       hook: titleHook,
     });
     if (syntheticSlug === null) {
       syntheticSlug = allocator.allocate({
         pageRole,
-        sectionRole: "content",
+        sectionRole: 'content',
         hook: `seq-${rawPage.seq}`,
       });
     }
@@ -278,12 +263,12 @@ export function applyClassification(
 
     const syntheticEntry: SectionIndexEntry = {
       semanticSlug: syntheticSlug,
-      runId: "",
+      runId: '',
       pageSeq: rawPage.seq,
       pageRole,
       pageUrl: rawPage.url,
       sectionSeq: 1,
-      sectionRole: "content",
+      sectionRole: 'content',
       hook: titleHook,
       label: rawPage.title,
       ...(rawPage.title ? { headingText: rawPage.title } : {}),
@@ -294,7 +279,7 @@ export function applyClassification(
       screenshotPath: rawPage.fullPageScreenshot,
       screenshotAbsolutePath: rawPage.fullPageScreenshotAbsolutePath,
       sizeBytes: rawPage.fullPageSizeBytes,
-      classifiedBy: "fallback",
+      classifiedBy: 'fallback',
     };
 
     indexEntries.push(syntheticEntry);
@@ -309,13 +294,13 @@ export function applyClassification(
   //   - llmPage + every section from LLM         → "haiku"
   //   - llmPage + at least 1 section fallback    → "haiku-partial"
   //   - llmPage + 0 sections                     → "haiku" (vacuously)
-  let pageClassifiedBy: PageRecord["classifiedBy"];
+  let pageClassifiedBy: PageRecord['classifiedBy'];
   if (llmPage === null) {
-    pageClassifiedBy = "fallback";
+    pageClassifiedBy = 'fallback';
   } else if (fallbackSectionCount === 0) {
-    pageClassifiedBy = "haiku";
+    pageClassifiedBy = 'haiku';
   } else {
-    pageClassifiedBy = "haiku-partial";
+    pageClassifiedBy = 'haiku-partial';
   }
 
   const page: PageRecord = {

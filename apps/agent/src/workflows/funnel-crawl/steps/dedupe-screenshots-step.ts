@@ -14,37 +14,30 @@
  * DOM structure but identical appearance (e.g. React re-renders, different
  * template versions) produce different structural hashes but look the same.
  */
-import { z } from "zod";
-import type { WorkflowStep } from "../../../core/types.js";
-import { StepError } from "../../../core/errors.js";
-import { CrawlStepOutputSchema, type CrawlStepOutput } from "../schemas.js";
-import { dedupePages } from "../dedup/dedupe-pages.js";
+import { z } from 'zod';
+import { StepError } from '../../../core/errors.js';
+import type { WorkflowStep } from '../../../core/types.js';
+import { dedupePages } from '../dedup/dedupe-pages.js';
+import { type CrawlStepOutput, CrawlStepOutputSchema } from '../schemas.js';
 
-export const dedupeScreenshotsStep: WorkflowStep<
-  Record<string, unknown>,
-  CrawlStepOutput
-> = {
-  id: "dedupe-screenshots",
-  name: "Dedupe Screenshots",
-  description:
-    "Removes visually duplicate full-page screenshots via perceptual hashing (dHash)",
-  dependencies: ["crawl-funnel"],
+export const dedupeScreenshotsStep: WorkflowStep<Record<string, unknown>, CrawlStepOutput> = {
+  id: 'dedupe-screenshots',
+  name: 'Dedupe Screenshots',
+  description: 'Removes visually duplicate full-page screenshots via perceptual hashing (dHash)',
+  dependencies: ['crawl-funnel'],
   inputSchema: z.record(z.string(), z.unknown()),
   outputSchema: CrawlStepOutputSchema,
 
   async execute(_input, context) {
-    const crawl = context.getStepOutput<CrawlStepOutput>("crawl-funnel");
+    const crawl = context.getStepOutput<CrawlStepOutput>('crawl-funnel');
     if (!crawl) {
-      throw new StepError(
-        "dedupe-screenshots",
-        "crawl-funnel step produced no output",
-      );
+      throw new StepError('dedupe-screenshots', 'crawl-funnel step produced no output');
     }
 
     const parsed = CrawlStepOutputSchema.safeParse(crawl);
     if (!parsed.success) {
       throw new StepError(
-        "dedupe-screenshots",
+        'dedupe-screenshots',
         `crawl-funnel output did not match schema: ${parsed.error.message}`,
       );
     }
@@ -52,7 +45,7 @@ export const dedupeScreenshotsStep: WorkflowStep<
     const raw = parsed.data;
 
     // Check env var — skip dedup when explicitly disabled
-    const enabled = (process.env["DEDUPE_SCREENSHOTS"] ?? "true") !== "false";
+    const enabled = (process.env['DEDUPE_SCREENSHOTS'] ?? 'true') !== 'false';
     if (!enabled) {
       console.log(
         `[dedupe-screenshots] Disabled via DEDUPE_SCREENSHOTS=false, passing through all ${raw.pages.length} pages`,
@@ -68,9 +61,7 @@ export const dedupeScreenshotsStep: WorkflowStep<
         `[dedupe-screenshots] Removed ${removed.length} visual duplicate(s) from ${raw.pages.length} pages:`,
       );
       for (const r of removed) {
-        console.log(
-          `  - seq ${r.page.seq} "${r.page.title}" (duplicate of seq ${r.duplicateOf})`,
-        );
+        console.log(`  - seq ${r.page.seq} "${r.page.title}" (duplicate of seq ${r.duplicateOf})`);
       }
     } else {
       console.log(
@@ -81,7 +72,7 @@ export const dedupeScreenshotsStep: WorkflowStep<
     return {
       runId: raw.runId,
       startUrl: raw.startUrl,
-      pages: kept as CrawlStepOutput["pages"],
+      pages: kept as CrawlStepOutput['pages'],
       cacheStats: raw.cacheStats,
       durationMs: raw.durationMs + (Date.now() - startedAt),
     };

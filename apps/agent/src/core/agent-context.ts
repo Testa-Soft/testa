@@ -1,4 +1,4 @@
-import type { AgentContext, StepResult } from "./types.js";
+import type { AgentContext, StepResult } from './types.js';
 
 /**
  * Immutable implementation of AgentContext.
@@ -9,12 +9,7 @@ export function createAgentContext(init: {
   readonly workflowName: string;
   readonly params?: Readonly<Record<string, unknown>>;
 }): AgentContext {
-  return buildContext(
-    init.runId,
-    init.workflowName,
-    new Map(),
-    init.params ?? {},
-  );
+  return buildContext(init.runId, init.workflowName, new Map(), init.params ?? {});
 }
 
 function buildContext(
@@ -37,7 +32,7 @@ function buildContext(
 
     getStepOutput<T = unknown>(stepId: string): T | undefined {
       const result = results.get(stepId);
-      if (!result || result.status !== "completed") return undefined;
+      if (!result || result.status !== 'completed') return undefined;
       return result.output as T | undefined;
     },
   };

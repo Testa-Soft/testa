@@ -19,7 +19,7 @@
  *   specific link-starvation fix that ships in this refactor.
  * - Populates `linkStats` counters for diagnostic logging
  */
-import type { PageSnapshotLink, PageSnapshotLinkStats } from "../types.js";
+import type { PageSnapshotLink, PageSnapshotLinkStats } from '../types.js';
 
 export interface ExtractLinksResult {
   readonly links: readonly PageSnapshotLink[];
@@ -40,24 +40,19 @@ const TEXT_SLICE_LENGTH = 80;
 
 function defaultGetVisibleText(el: Element): string {
   const e = el as HTMLElement;
-  return (e.innerText || e.textContent || "").trim();
+  return (e.innerText || e.textContent || '').trim();
 }
 
 function defaultBuildSelector(el: Element): string {
   const htmlEl = el as HTMLElement;
   // getAttribute, not .id — a control named "id" can clobber the property.
-  const idAttr = htmlEl.getAttribute("id");
+  const idAttr = htmlEl.getAttribute('id');
   if (idAttr) {
     return `#${escapeCssIdent(idAttr)}`;
   }
-  if (htmlEl.tagName === "A") {
-    const href = htmlEl.getAttribute("href");
-    if (
-      href &&
-      !href.startsWith("mailto:") &&
-      !href.startsWith("tel:") &&
-      href !== "#"
-    ) {
+  if (htmlEl.tagName === 'A') {
+    const href = htmlEl.getAttribute('href');
+    if (href && !href.startsWith('mailto:') && !href.startsWith('tel:') && href !== '#') {
       return `a[href="${escapeCssIdent(href)}"]`;
     }
   }
@@ -68,7 +63,7 @@ function escapeCssIdent(value: string): string {
   // Minimal escape for double quotes / backslashes in attribute selectors.
   // Browser `CSS.escape` handles more edge cases; jsdom doesn't always
   // expose it, so we fall back to a conservative manual escape.
-  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
 function defaultIsAboveFold(el: Element): boolean {
@@ -99,7 +94,7 @@ export function extractLinksFromDocument(
 
   const links: PageSnapshotLink[] = [];
   const seenHrefs = new Set<string>();
-  const allAnchors = doc.querySelectorAll("a[href]");
+  const allAnchors = doc.querySelectorAll('a[href]');
 
   let totalAnchors = 0;
   let sameOriginCount = 0;
@@ -109,11 +104,11 @@ export function extractLinksFromDocument(
   for (const a of Array.from(allAnchors)) {
     totalAnchors++;
 
-    const rawHref = (a as HTMLAnchorElement).getAttribute("href") || "";
+    const rawHref = (a as HTMLAnchorElement).getAttribute('href') || '';
     if (
-      rawHref.startsWith("mailto:") ||
-      rawHref.startsWith("tel:") ||
-      rawHref.startsWith("javascript:")
+      rawHref.startsWith('mailto:') ||
+      rawHref.startsWith('tel:') ||
+      rawHref.startsWith('javascript:')
     ) {
       continue;
     }
@@ -134,7 +129,7 @@ export function extractLinksFromDocument(
     } catch {
       continue;
     }
-    if (pathname === "/" && currentPath === "/") continue;
+    if (pathname === '/' && currentPath === '/') continue;
 
     sameOriginCount++;
     // Diagnostic-only: count how many same-origin anchors would have

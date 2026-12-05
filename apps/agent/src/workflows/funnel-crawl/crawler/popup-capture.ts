@@ -17,12 +17,12 @@
  *   - Payment iframes / payment modals (the existing terminal-detection
  *     logic in heuristic-crawl-loop handles these).
  */
-import type { Page } from "playwright";
-import type { CrawlSession } from "./crawl-session.js";
-import type { ScreenshotStore } from "../storage/screenshot-store.js";
-import type { CrawlerLogger } from "../types.js";
-import { capturePage } from "./capture-page.js";
-import { detectOverlay, type OverlayInfo } from "./detect-overlay.js";
+import type { Page } from 'playwright';
+import type { ScreenshotStore } from '../storage/screenshot-store.js';
+import type { CrawlerLogger } from '../types.js';
+import { capturePage } from './capture-page.js';
+import type { CrawlSession } from './crawl-session.js';
+import { type OverlayInfo, detectOverlay } from './detect-overlay.js';
 
 /**
  * Per-crawl bookkeeping. Mutated; lives for the whole crawl.
@@ -38,7 +38,7 @@ export interface PopupCaptureContext {
 }
 
 export function createPopupCaptureContext(): PopupCaptureContext {
-  return { capturedSignatures: new Set(), lastCheckUrl: "" };
+  return { capturedSignatures: new Set(), lastCheckUrl: '' };
 }
 
 /** Text patterns that mark an overlay as cookie/privacy — skip capture. */
@@ -60,9 +60,9 @@ const PAYMENT_OVERLAY_RE = /\b(cvv|cvc|card\s*number|billing|expiration)\b/i;
  * Exported for testability; internal to the popup-capture module otherwise.
  */
 export function signatureOf(overlay: OverlayInfo): string {
-  const text = overlay.text.toLowerCase().replace(/\s+/g, " ").trim();
+  const text = overlay.text.toLowerCase().replace(/\s+/g, ' ').trim();
   // Drop trailing digits / decimals — common in countdown timers.
-  const stripped = text.replace(/\d+[\d:.\s]*/g, "");
+  const stripped = text.replace(/\d+[\d:.\s]*/g, '');
   return `${overlay.type}::${stripped.slice(0, 120)}`;
 }
 
@@ -107,13 +107,13 @@ export async function maybeCapturePromoOverlay(
   if (!overlay) return false;
 
   // Skip surfaces that other parts of the pipeline already handle.
-  if (overlay.type === "payment_iframe") return false;
+  if (overlay.type === 'payment_iframe') return false;
   // Plain iframes (Vimeo / YouTube / embedded content) are NOT popups —
   // they're page content. detectOverlay returns "iframe" for any large
   // visible iframe; capturing those as promo overlays would burn page
   // slots on every embedded video. Only capture dialog/modal types
   // which are real popup surfaces.
-  if (overlay.type === "iframe") return false;
+  if (overlay.type === 'iframe') return false;
   if (COOKIE_OVERLAY_RE.test(overlay.text)) return false;
   if (PAYMENT_OVERLAY_RE.test(overlay.text)) return false;
   // Empty/near-empty overlays usually mean detectOverlay matched a
@@ -133,14 +133,12 @@ export async function maybeCapturePromoOverlay(
       session,
       logger,
       config,
-      pageType: "promo_overlay",
+      pageType: 'promo_overlay',
       isTerminal: false,
       reasoning: `Promo overlay (${overlay.type}): ${overlay.text.slice(0, 100)}`,
     });
     if (result.captured) {
-      logger.info(
-        `Captured promo overlay (${overlay.type}): "${overlay.text.slice(0, 60)}..."`,
-      );
+      logger.info(`Captured promo overlay (${overlay.type}): "${overlay.text.slice(0, 60)}..."`);
       return true;
     }
     return false;

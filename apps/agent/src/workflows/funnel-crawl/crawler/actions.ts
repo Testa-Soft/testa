@@ -1,8 +1,8 @@
 /// <reference lib="dom" />
-import type { Page } from "playwright";
-import type { LlmAction } from "../schemas.js";
-import type { CrawlerLogger } from "../types.js";
-import { waitForSettle } from "../browser/page-utils.js";
+import type { Page } from 'playwright';
+import { waitForSettle } from '../browser/page-utils.js';
+import type { LlmAction } from '../schemas.js';
+import type { CrawlerLogger } from '../types.js';
 
 /**
  * Sanitize a CSS selector that may contain special characters Playwright
@@ -17,16 +17,16 @@ import { waitForSettle } from "../browser/page-utils.js";
  */
 const sanitizeSelector = (selector: string): string => {
   // Handle jQuery :contains() — not valid CSS.
-  if (selector.includes(":contains(")) {
-    return "[data-sanitized-invalid]";
+  if (selector.includes(':contains(')) {
+    return '[data-sanitized-invalid]';
   }
 
-  if (!selector.startsWith("#")) return selector;
+  if (!selector.startsWith('#')) return selector;
 
   // Walk the CSS ident after # (respecting backslash escape sequences)
   let i = 1; // skip #
   while (i < selector.length) {
-    if (selector[i] === "\\" && i + 1 < selector.length) {
+    if (selector[i] === '\\' && i + 1 < selector.length) {
       i += 2; // escaped char is part of the ident
     } else if (/[a-zA-Z0-9_-]/.test(selector[i]!)) {
       i++;
@@ -43,8 +43,8 @@ const sanitizeSelector = (selector: string): string => {
 
   // Un-escape CSS sequences (\X → X) to recover the raw ID value,
   // then rewrite as an attribute selector where only " and \ need escaping
-  const rawId = cssIdent.replace(/\\(.)/g, "$1");
-  const escaped = rawId.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  const rawId = cssIdent.replace(/\\(.)/g, '$1');
+  const escaped = rawId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   return `[id="${escaped}"]${rest}`;
 };
 
@@ -58,19 +58,15 @@ export async function executeFillAction(
   action: LlmAction,
   log: CrawlerLogger,
 ): Promise<boolean> {
-  const fillType = (action.fillType || "text").toLowerCase();
+  const fillType = (action.fillType || 'text').toLowerCase();
   try {
     const safeSelector = sanitizeSelector(action.selector);
     let el = page.locator(safeSelector).first();
     let visible = await el.isVisible({ timeout: 2000 }).catch(() => false);
 
     if (!visible && action.label) {
-      const byPlaceholder = page
-        .getByPlaceholder(action.label, { exact: false })
-        .first();
-      if (
-        await byPlaceholder.isVisible({ timeout: 1000 }).catch(() => false)
-      ) {
+      const byPlaceholder = page.getByPlaceholder(action.label, { exact: false }).first();
+      if (await byPlaceholder.isVisible({ timeout: 1000 }).catch(() => false)) {
         el = byPlaceholder;
         visible = true;
       } else {
@@ -83,16 +79,14 @@ export async function executeFillAction(
     }
 
     if (!visible) {
-      log.warning(
-        `Fill target not visible: "${action.label}" selector="${action.selector}"`,
-      );
+      log.warning(`Fill target not visible: "${action.label}" selector="${action.selector}"`);
       return false;
     }
 
-    if (fillType === "click" || fillType === "checkbox" || fillType === "radio") {
+    if (fillType === 'click' || fillType === 'checkbox' || fillType === 'radio') {
       log.info(`    fill: clicking "${action.label}"`);
       try {
-        if (fillType === "checkbox" || fillType === "radio") {
+        if (fillType === 'checkbox' || fillType === 'radio') {
           await el.check({ timeout: 3000 });
         } else {
           await el.click({ timeout: 3000 });
@@ -113,10 +107,8 @@ export async function executeFillAction(
           // Try clicking a nearby button (button-styled checkboxes
           // sometimes wrap the visual in a sibling button element)
           try {
-            const siblingBtn = el.locator("..").locator("button").first();
-            if (
-              await siblingBtn.isVisible({ timeout: 1000 }).catch(() => false)
-            ) {
+            const siblingBtn = el.locator('..').locator('button').first();
+            if (await siblingBtn.isVisible({ timeout: 1000 }).catch(() => false)) {
               await siblingBtn.click({ timeout: 3000 });
               fallbackClicked = true;
             }
@@ -128,7 +120,7 @@ export async function executeFillAction(
         if (!fallbackClicked) {
           // Try clicking the parent element (label wrapping a checkbox)
           try {
-            const parent = el.locator("..");
+            const parent = el.locator('..');
             await parent.click({ timeout: 3000 });
             fallbackClicked = true;
           } catch {
@@ -141,21 +133,19 @@ export async function executeFillAction(
           await el.click({ force: true, timeout: 3000 }).catch(() => {});
           await page
             .evaluate((sel: string) => {
-              const input = document.querySelector(sel) as
-                | HTMLInputElement
-                | null;
-              if (input && input.type === "checkbox") {
+              const input = document.querySelector(sel) as HTMLInputElement | null;
+              if (input && input.type === 'checkbox') {
                 input.checked = !input.checked;
-                input.dispatchEvent(new Event("change", { bubbles: true }));
-                input.dispatchEvent(new Event("input", { bubbles: true }));
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+                input.dispatchEvent(new Event('input', { bubbles: true }));
               }
             }, safeSelector)
             .catch(() => {});
         }
       }
-    } else if (fillType === "select") {
+    } else if (fillType === 'select') {
       log.info(`    fill: selecting "${action.value}" in "${action.label}"`);
-      await el.selectOption(action.value || "", { timeout: 3000 });
+      await el.selectOption(action.value || '', { timeout: 3000 });
     } else {
       log.info(`    fill: typing "${action.value}" in "${action.label}"`);
 
@@ -165,12 +155,12 @@ export async function executeFillAction(
       let filled = false;
       try {
         await el.click({ timeout: 2000 }); // Focus
-        await el.fill("", { timeout: 2000 }); // Clear
-        await el.pressSequentially(action.value || "", { delay: 20 });
+        await el.fill('', { timeout: 2000 }); // Clear
+        await el.pressSequentially(action.value || '', { delay: 20 });
         filled = true;
       } catch {
         // Fallback: Playwright fill() for non-interactive inputs
-        await el.fill(action.value || "", { timeout: 3000 });
+        await el.fill(action.value || '', { timeout: 3000 });
       }
 
       // Belt-and-suspenders: dispatch native events for React controlled inputs
@@ -181,14 +171,14 @@ export async function executeFillAction(
             const input = node as HTMLInputElement;
             const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
               window.HTMLInputElement.prototype,
-              "value",
+              'value',
             )?.set;
             if (nativeInputValueSetter) {
               nativeInputValueSetter.call(input, val);
             }
-            input.dispatchEvent(new Event("input", { bubbles: true }));
-            input.dispatchEvent(new Event("change", { bubbles: true }));
-          }, action.value || "")
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+          }, action.value || '')
           .catch(() => {});
       }
     }
@@ -219,21 +209,15 @@ export async function executeAdvanceAction(
 
     if (!visible && action.label) {
       // Strip common suffixes LLMs append (e.g. "Female button" → "Female")
-      const cleanLabel = action.label
-        .replace(/\s*(button|link|element|btn|cta)$/i, "")
-        .trim();
-      const labelsToTry = cleanLabel !== action.label
-        ? [action.label, cleanLabel]
-        : [action.label];
+      const cleanLabel = action.label.replace(/\s*(button|link|element|btn|cta)$/i, '').trim();
+      const labelsToTry = cleanLabel !== action.label ? [action.label, cleanLabel] : [action.label];
 
       for (const label of labelsToTry) {
         if (visible) break;
-        log.info(
-          `    advance: selector hidden, trying text lookup for "${label}"`,
-        );
+        log.info(`    advance: selector hidden, trying text lookup for "${label}"`);
         const byRole = page
-          .getByRole("button", { name: label, exact: false })
-          .or(page.getByRole("link", { name: label, exact: false }))
+          .getByRole('button', { name: label, exact: false })
+          .or(page.getByRole('link', { name: label, exact: false }))
           .first();
         if (await byRole.isVisible({ timeout: 2000 }).catch(() => false)) {
           el = byRole;
@@ -260,10 +244,12 @@ export async function executeAdvanceAction(
 
     // Check if button is disabled — wait for it to become enabled instead
     // of force-clicking (force-clicking disabled buttons never works)
-    const isDisabled = await el.evaluate((node: Element) => {
-      const btn = node as HTMLButtonElement;
-      return btn.disabled === true || node.getAttribute("aria-disabled") === "true";
-    }).catch(() => false);
+    const isDisabled = await el
+      .evaluate((node: Element) => {
+        const btn = node as HTMLButtonElement;
+        return btn.disabled === true || node.getAttribute('aria-disabled') === 'true';
+      })
+      .catch(() => false);
 
     if (isDisabled) {
       log.info(`    advance: "${action.label}" is disabled, waiting up to 5s`);
@@ -271,20 +257,23 @@ export async function executeAdvanceAction(
         await el.evaluate((node: Element) => {
           return new Promise<void>((resolve, reject) => {
             const btn = node as HTMLButtonElement;
-            if (!btn.disabled && node.getAttribute("aria-disabled") !== "true") {
+            if (!btn.disabled && node.getAttribute('aria-disabled') !== 'true') {
               resolve();
               return;
             }
             const observer = new MutationObserver(() => {
-              if (!btn.disabled && node.getAttribute("aria-disabled") !== "true") {
+              if (!btn.disabled && node.getAttribute('aria-disabled') !== 'true') {
                 observer.disconnect();
                 resolve();
               }
             });
-            observer.observe(node, { attributes: true, attributeFilter: ["disabled", "aria-disabled"] });
+            observer.observe(node, {
+              attributes: true,
+              attributeFilter: ['disabled', 'aria-disabled'],
+            });
             setTimeout(() => {
               observer.disconnect();
-              reject(new Error("timeout"));
+              reject(new Error('timeout'));
             }, 5000);
           });
         });
@@ -300,14 +289,12 @@ export async function executeAdvanceAction(
     } catch {
       const href = (await el
         .evaluate((node: Element) => {
-          if (node.tagName === "A" && (node as HTMLAnchorElement).href) {
+          if (node.tagName === 'A' && (node as HTMLAnchorElement).href) {
             return (node as HTMLAnchorElement).href;
           }
-          const parentLink = node.closest("a[href]") as HTMLAnchorElement | null;
+          const parentLink = node.closest('a[href]') as HTMLAnchorElement | null;
           if (parentLink) return parentLink.href;
-          const childLink = node.querySelector(
-            "a[href]",
-          ) as HTMLAnchorElement | null;
+          const childLink = node.querySelector('a[href]') as HTMLAnchorElement | null;
           if (childLink) return childLink.href;
           return null;
         })
@@ -315,7 +302,7 @@ export async function executeAdvanceAction(
 
       if (href) {
         log.info(`    advance: navigating directly to ${href}`);
-        await page.goto(href, { waitUntil: "domcontentloaded", timeout: 30_000 });
+        await page.goto(href, { waitUntil: 'domcontentloaded', timeout: 30_000 });
       } else {
         log.info(`    advance: retrying with force=true "${action.label}"`);
         await el.click({ force: true, timeout: 5000 });
@@ -339,16 +326,12 @@ export async function executeAdvanceAction(
 export async function preparePageForCrawling(page: Page): Promise<void> {
   await page
     .evaluate(() => {
-      (window as unknown as { open: (url?: string) => void }).open = (
-        url?: string,
-      ) => {
-        if (url && url !== "about:blank") window.location.href = url;
+      (window as unknown as { open: (url?: string) => void }).open = (url?: string) => {
+        if (url && url !== 'about:blank') window.location.href = url;
       };
-      document.querySelectorAll<HTMLAnchorElement>('a[target="_blank"]').forEach(
-        (a) => {
-          a.target = "_self";
-        },
-      );
+      document.querySelectorAll<HTMLAnchorElement>('a[target="_blank"]').forEach((a) => {
+        a.target = '_self';
+      });
     })
     .catch(() => {});
 }

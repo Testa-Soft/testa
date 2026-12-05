@@ -1,7 +1,7 @@
-import { promises as fs } from "node:fs";
-import path from "node:path";
-import { Hono } from "hono";
-import { SCREENSHOT_ROOT } from "../../workflows/funnel-crawl/storage/screenshot-store.js";
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { Hono } from 'hono';
+import { SCREENSHOT_ROOT } from '../../workflows/funnel-crawl/storage/screenshot-store.js';
 
 /**
  * Static-file route for crawl screenshots and manifests.
@@ -19,17 +19,17 @@ import { SCREENSHOT_ROOT } from "../../workflows/funnel-crawl/storage/screenshot
 export const screenshotRoutes = new Hono();
 
 const CONTENT_TYPES: Record<string, string> = {
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".png": "image/png",
-  ".webp": "image/webp",
-  ".json": "application/json; charset=utf-8",
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.json': 'application/json; charset=utf-8',
 };
 
-screenshotRoutes.get("/screenshots/*", async (c) => {
-  const rawPath = c.req.path.replace(/^\/screenshots\/?/, "");
+screenshotRoutes.get('/screenshots/*', async (c) => {
+  const rawPath = c.req.path.replace(/^\/screenshots\/?/, '');
   if (!rawPath) {
-    return c.json({ error: "Not found" }, 404);
+    return c.json({ error: 'Not found' }, 404);
   }
 
   // Normalize + resolve under SCREENSHOT_ROOT
@@ -41,27 +41,27 @@ screenshotRoutes.get("/screenshots/*", async (c) => {
     ? SCREENSHOT_ROOT
     : SCREENSHOT_ROOT + path.sep;
   if (absolute !== SCREENSHOT_ROOT && !absolute.startsWith(rootWithSep)) {
-    return c.json({ error: "Not found" }, 404);
+    return c.json({ error: 'Not found' }, 404);
   }
 
   try {
     const stat = await fs.stat(absolute);
     if (!stat.isFile()) {
-      return c.json({ error: "Not found" }, 404);
+      return c.json({ error: 'Not found' }, 404);
     }
   } catch {
-    return c.json({ error: "Not found" }, 404);
+    return c.json({ error: 'Not found' }, 404);
   }
 
   let body: Buffer;
   try {
     body = await fs.readFile(absolute);
   } catch {
-    return c.json({ error: "Not found" }, 404);
+    return c.json({ error: 'Not found' }, 404);
   }
 
   const ext = path.extname(absolute).toLowerCase();
-  const contentType = CONTENT_TYPES[ext] ?? "application/octet-stream";
+  const contentType = CONTENT_TYPES[ext] ?? 'application/octet-stream';
 
   // Copy the Buffer contents into a fresh ArrayBuffer so the type
   // matches Hono's expected `BodyInit` (which is not a Node Buffer).
@@ -70,8 +70,8 @@ screenshotRoutes.get("/screenshots/*", async (c) => {
     body.byteOffset + body.byteLength,
   ) as ArrayBuffer;
 
-  c.header("Content-Type", contentType);
-  c.header("Content-Length", String(body.byteLength));
-  c.header("Cache-Control", "public, max-age=3600");
+  c.header('Content-Type', contentType);
+  c.header('Content-Length', String(body.byteLength));
+  c.header('Cache-Control', 'public, max-age=3600');
   return c.body(arrayBuffer);
 });

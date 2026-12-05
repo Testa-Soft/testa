@@ -1,5 +1,5 @@
-import type { ClassifyStepOutput, FunnelCrawlOutput } from "../schemas.js";
-import { ScreenshotStore } from "./screenshot-store.js";
+import type { ClassifyStepOutput, FunnelCrawlOutput } from '../schemas.js';
+import { ScreenshotStore } from './screenshot-store.js';
 
 /**
  * Write the crawl manifest to disk and produce the final workflow output.
@@ -10,9 +10,7 @@ import { ScreenshotStore } from "./screenshot-store.js";
  * semantic `sectionIndex`, and classification stats) at a single stable
  * URL.
  */
-export async function writeManifest(
-  input: ClassifyStepOutput,
-): Promise<FunnelCrawlOutput> {
+export async function writeManifest(input: ClassifyStepOutput): Promise<FunnelCrawlOutput> {
   const store = new ScreenshotStore(input.runId);
   await store.init();
 
@@ -21,8 +19,8 @@ export async function writeManifest(
   const manifest: FunnelCrawlOutput = {
     runId: input.runId,
     startUrl: input.startUrl,
-    manifestUrl: "",
-    manifestAbsolutePath: "",
+    manifestUrl: '',
+    manifestAbsolutePath: '',
     pageCount: input.pages.length,
     sectionCount,
     pages: input.pages,

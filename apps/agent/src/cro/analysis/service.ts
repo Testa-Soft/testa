@@ -6,22 +6,22 @@
  * (>30 images) — go through generateWithClaude / runBatchedAnalysis.
  */
 
-import type Anthropic from "@anthropic-ai/sdk";
-import { z } from "zod";
-import { ANALYSIS_SYSTEM_INSTRUCTION } from "../shared/prompts.js";
-import { addSlugsToTestIdeas, parseRangeToNumber } from "../shared/utils.js";
-import { feedbackRepo, analysisRepo, type Db } from "../shared/db.js";
-import { fetchImageAsBase64 } from "../shared/image-utils.js";
-import { loadCrawlScreenshots } from "../shared/screenshot-loader.js";
-import { generateWithClaude } from "../shared/claude-cro.js";
+import type Anthropic from '@anthropic-ai/sdk';
+import { z } from 'zod';
+import { MODELS } from '../../config.js';
 import {
-  runBatchedAnalysis,
+  type BatchObservation,
   DEFAULT_BATCH_SIZE,
   type ManifestPageSummary,
-  type BatchObservation,
-} from "../shared/batch-analysis.js";
-import { MODELS } from "../../config.js";
-import type { AnalysisOptions, AnalysisResult, ImagePart } from "../shared/types.js";
+  runBatchedAnalysis,
+} from '../shared/batch-analysis.js';
+import { generateWithClaude } from '../shared/claude-cro.js';
+import { type Db, analysisRepo, feedbackRepo } from '../shared/db.js';
+import { fetchImageAsBase64 } from '../shared/image-utils.js';
+import { ANALYSIS_SYSTEM_INSTRUCTION } from '../shared/prompts.js';
+import { loadCrawlScreenshots } from '../shared/screenshot-loader.js';
+import type { AnalysisOptions, AnalysisResult, ImagePart } from '../shared/types.js';
+import { addSlugsToTestIdeas, parseRangeToNumber } from '../shared/utils.js';
 
 /** Internal result that may carry observations from batched analysis. */
 interface InternalAnalysisResult {
@@ -32,34 +32,41 @@ interface InternalAnalysisResult {
 /** Coerce "high" → "High", "LOW" → "Low", etc. Falls back to "Medium" if unrecognised. */
 const impactEnum = z.string().transform((v) => {
   const cap = v.charAt(0).toUpperCase() + v.slice(1).toLowerCase();
-  return (["High", "Medium", "Low"].includes(cap) ? cap : "Medium") as "High" | "Medium" | "Low";
+  return (['High', 'Medium', 'Low'].includes(cap) ? cap : 'Medium') as 'High' | 'Medium' | 'Low';
 });
 
-export const analysisZodSchema = z.object({
-  id: z.string(),
-  overallAssessment: z.string(),
-  testIdeas: z.array(
-    z.object({
-      id: z.string(),
-      name: z.string(),
-      hypothesis: z.string(),
-      impact: impactEnum,
-      effort: impactEnum,
-      rationale: z.string(),
-      estimatedConversionUplift: z.string().optional().default(""),
-      estimatedRevenueImpact: z.string().optional().default(""),
-    }).passthrough(),
-  ),
-  criticalFixes: z.array(
-    z.object({
-      id: z.string(),
-      name: z.string(),
-      description: z.string(),
-      impact: impactEnum,
-      affectedArea: z.string(),
-    }),
-  ).optional().default([]),
-}).passthrough();
+export const analysisZodSchema = z
+  .object({
+    id: z.string(),
+    overallAssessment: z.string(),
+    testIdeas: z.array(
+      z
+        .object({
+          id: z.string(),
+          name: z.string(),
+          hypothesis: z.string(),
+          impact: impactEnum,
+          effort: impactEnum,
+          rationale: z.string(),
+          estimatedConversionUplift: z.string().optional().default(''),
+          estimatedRevenueImpact: z.string().optional().default(''),
+        })
+        .passthrough(),
+    ),
+    criticalFixes: z
+      .array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          description: z.string(),
+          impact: impactEnum,
+          affectedArea: z.string(),
+        }),
+      )
+      .optional()
+      .default([]),
+  })
+  .passthrough();
 
 /**
  * Normalize common Claude response shape mismatches for analysis results.
@@ -71,72 +78,73 @@ export const analysisZodSchema = z.object({
  *  - Missing `name` field (derived from id)
  *  - headline/summary → overallAssessment
  */
-export function normalizeAnalysisResponse(parsed: Record<string, unknown>): Record<string, unknown> {
+export function normalizeAnalysisResponse(
+  parsed: Record<string, unknown>,
+): Record<string, unknown> {
   // Unwrap { analysis: {...}, test_ideas: [...] } or { analysis: {...}, testIdeas: [...] }
   const inner = (
-    typeof parsed.analysis === "object" && parsed.analysis !== null
-      ? parsed.analysis
-      : parsed
+    typeof parsed.analysis === 'object' && parsed.analysis !== null ? parsed.analysis : parsed
   ) as Record<string, unknown>;
 
-  const rawTests = (
-    parsed.test_ideas ?? parsed.testIdeas ??
-    inner.test_ideas ?? inner.testIdeas ??
-    []
-  ) as Record<string, unknown>[];
+  const rawTests = (parsed.test_ideas ??
+    parsed.testIdeas ??
+    inner.test_ideas ??
+    inner.testIdeas ??
+    []) as Record<string, unknown>[];
 
   // Map overallAssessment from known aliases
-  const overallAssessment = (
-    inner.overallAssessment ??
+  const overallAssessment = (inner.overallAssessment ??
     inner.overall_assessment ??
     (inner.headline && inner.summary ? `${inner.headline}\n\n${inner.summary}` : null) ??
     inner.summary ??
     inner.headline ??
-    ""
-  ) as string;
+    '') as string;
 
   // Normalize individual test ideas
   const testIdeas = rawTests.map((t) => {
-    const id = (t.id ?? "") as string;
-    const name = (
-      t.name ??
+    const id = (t.id ?? '') as string;
+    const name = (t.name ??
       // Derive name from id: "test-hero-outcome-001" → "Hero Outcome"
-      (id.replace(/^test-/, "").replace(/-\d+$/, "").split("-").map(
-        (w) => w.charAt(0).toUpperCase() + w.slice(1),
-      ).join(" ") || "Unnamed Test")
-    ) as string;
+      (id
+        .replace(/^test-/, '')
+        .replace(/-\d+$/, '')
+        .split('-')
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(' ') ||
+        'Unnamed Test')) as string;
     return {
       ...t,
       id,
       name,
-      hypothesis: t.hypothesis ?? "",
-      impact: t.impact ?? t.expected_impact ?? "Medium",
-      effort: t.effort ?? t.ease_of_implementation ?? "Medium",
-      rationale: t.rationale ?? t.expected_impact_rationale ?? t.ease_of_implementation_rationale ?? "",
-      estimatedConversionUplift: t.estimatedConversionUplift ?? t.estimated_conversion_uplift ?? "",
-      estimatedRevenueImpact: t.estimatedRevenueImpact ?? t.estimated_revenue_impact ?? "",
+      hypothesis: t.hypothesis ?? '',
+      impact: t.impact ?? t.expected_impact ?? 'Medium',
+      effort: t.effort ?? t.ease_of_implementation ?? 'Medium',
+      rationale:
+        t.rationale ?? t.expected_impact_rationale ?? t.ease_of_implementation_rationale ?? '',
+      estimatedConversionUplift: t.estimatedConversionUplift ?? t.estimated_conversion_uplift ?? '',
+      estimatedRevenueImpact: t.estimatedRevenueImpact ?? t.estimated_revenue_impact ?? '',
     };
   });
 
   // Normalize critical fixes
-  const rawFixes = (
-    parsed.critical_fixes ?? parsed.criticalFixes ??
-    inner.critical_fixes ?? inner.criticalFixes ??
-    []
-  ) as Record<string, unknown>[];
+  const rawFixes = (parsed.critical_fixes ??
+    parsed.criticalFixes ??
+    inner.critical_fixes ??
+    inner.criticalFixes ??
+    []) as Record<string, unknown>[];
 
   const criticalFixes = rawFixes.map((f) => ({
     ...f,
-    id: (f.id ?? "") as string,
-    name: (f.name ?? "") as string,
-    description: (f.description ?? "") as string,
-    impact: f.impact ?? "Medium",
-    affectedArea: (f.affectedArea ?? f.affected_area ?? "") as string,
+    id: (f.id ?? '') as string,
+    name: (f.name ?? '') as string,
+    description: (f.description ?? '') as string,
+    impact: f.impact ?? 'Medium',
+    affectedArea: (f.affectedArea ?? f.affected_area ?? '') as string,
   }));
 
   return {
     ...inner,
-    id: inner.id ?? parsed.id ?? "",
+    id: inner.id ?? parsed.id ?? '',
     overallAssessment,
     testIdeas,
     criticalFixes,
@@ -198,19 +206,19 @@ export function createAnalysisService(
   function buildPromptText(options: AnalysisOptions, likedContext: string): string {
     const objectiveContext = options.objective
       ? `\n\nUSER'S PRIMARY OBJECTIVE: ${options.objective}. Prioritize recommendations that align with this goal.`
-      : "";
+      : '';
     const trafficContext = options.trafficVolume
       ? `\n\nMONTHLY TRAFFIC VOLUME: ${options.trafficVolume} sessions. Adjust the complexity, quantity, and statistical significance requirements of your test ideas accordingly (e.g., suggest more radical changes for low traffic, or more frequent/granular refinements for high traffic).`
-      : "";
+      : '';
     const transactionContext = options.monthlyTransactions
       ? `\n\nMONTHLY TRANSACTIONS: ${options.monthlyTransactions}. This provides context on the current scale of conversions.`
-      : "";
+      : '';
     const crContext = options.conversionRate
       ? `\n\nCURRENT BASELINE CONVERSION RATE: ${options.conversionRate}. Use this as context when estimating potential uplift and prioritizing tests.`
-      : "";
+      : '';
 
-    const trafficNum = parseRangeToNumber(options.trafficVolume ?? "");
-    const transNum = parseRangeToNumber(options.monthlyTransactions ?? "");
+    const trafficNum = parseRangeToNumber(options.trafficVolume ?? '');
+    const transNum = parseRangeToNumber(options.monthlyTransactions ?? '');
     let baselineCR = 0;
     if (trafficNum > 0 && transNum > 0) {
       baselineCR = (transNum / trafficNum) * 100;
@@ -227,11 +235,11 @@ Use these metrics to calculate the 'estimatedConversionUplift' and 'estimatedRev
 For 'estimatedRevenueImpact', assume an average order value (AOV) if not provided, or simply describe the relative scale of the impact.
 Example: If a test provides a +10% relative uplift on a 2% CR, the new CR is 2.2%. Revenue impact = (0.2% * Traffic) * AOV.
 Provide these as strings in the 'estimatedConversionUplift' and 'estimatedRevenueImpact' fields.`
-        : "";
+        : '';
 
     return (
       (options.prompt ??
-        "Analyze these screenshots. Give me a quick assessment and exactly 5 high-impact A/B tests. Keep it Slack-concise.") +
+        'Analyze these screenshots. Give me a quick assessment and exactly 5 high-impact A/B tests. Keep it Slack-concise.') +
       likedContext +
       objectiveContext +
       trafficContext +
@@ -254,17 +262,17 @@ Provide these as strings in the 'estimatedConversionUplift' and 'estimatedRevenu
     );
 
     // Fetch "liked" ideas from the database to "learn" from them.
-    let likedContext = "";
+    let likedContext = '';
     try {
       const likedRows = await feedbackRepo.getLikedRecent(db);
       console.log(`[CRO:analysis] Loaded ${likedRows.length} liked ideas from DB for context`);
       if (likedRows.length > 0) {
         likedContext =
-          "\n\nCONTEXT: Here are some A/B test ideas the user previously LIKED. Use these to understand the style and depth of recommendations they prefer:\n" +
-          likedRows.map((r) => `- ${r.test_name}: ${r.hypothesis}`).join("\n");
+          '\n\nCONTEXT: Here are some A/B test ideas the user previously LIKED. Use these to understand the style and depth of recommendations they prefer:\n' +
+          likedRows.map((r) => `- ${r.test_name}: ${r.hypothesis}`).join('\n');
       }
     } catch (dbErr) {
-      console.error("[CRO:analysis] Failed to fetch liked context:", dbErr);
+      console.error('[CRO:analysis] Failed to fetch liked context:', dbErr);
     }
 
     const promptText = buildPromptText(options, likedContext);
@@ -357,10 +365,9 @@ Provide these as strings in the 'estimatedConversionUplift' and 'estimatedRevenu
       const loadStart = Date.now();
       const crawlData = await loadCrawlScreenshots(opts.runId);
       if (!crawlData) {
-        throw Object.assign(
-          new Error(`Crawl data not found for runId: ${opts.runId}`),
-          { statusCode: 404 },
-        );
+        throw Object.assign(new Error(`Crawl data not found for runId: ${opts.runId}`), {
+          statusCode: 404,
+        });
       }
       console.log(
         `[CRO:analysis:crawl] Loaded ${crawlData.fullPageImageParts.length} full-page screenshots, ` +

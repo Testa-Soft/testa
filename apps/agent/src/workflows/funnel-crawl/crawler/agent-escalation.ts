@@ -1,15 +1,12 @@
-import type { Page } from "playwright";
-import type { ClaudeClient, RoundCompleteEvent } from "../../../ai/claude-client.js";
-import type { CrawlerLogger } from "../types.js";
-import type { CrawlSession } from "./crawl-session.js";
-import type { ScreenshotStore } from "../storage/screenshot-store.js";
-import { createBrowserTools, type BrowserToolContext } from "../tools/index.js";
-import {
-  buildCrawlerSystemPrompt,
-  buildCrawlerSystemPromptForMode,
-} from "../agent-prompt.js";
-import { getPrompt, hasOverride } from "../../../cro/console/prompt-registry.js";
-import type { Mode } from "../mode/types.js";
+import type { Page } from 'playwright';
+import type { ClaudeClient, RoundCompleteEvent } from '../../../ai/claude-client.js';
+import { getPrompt, hasOverride } from '../../../cro/console/prompt-registry.js';
+import { buildCrawlerSystemPrompt, buildCrawlerSystemPromptForMode } from '../agent-prompt.js';
+import type { Mode } from '../mode/types.js';
+import type { ScreenshotStore } from '../storage/screenshot-store.js';
+import { type BrowserToolContext, createBrowserTools } from '../tools/index.js';
+import type { CrawlerLogger } from '../types.js';
+import type { CrawlSession } from './crawl-session.js';
 
 const AGENT_MAX_ROUNDS = 3;
 
@@ -63,7 +60,8 @@ export interface AgentEscalationOptions {
 export async function escalateToAgent(
   options: AgentEscalationOptions,
 ): Promise<{ madeProgress: boolean }> {
-  const { claude, page, store, session, logger, config, url, failedActions, tier2Attempts, mode } = options;
+  const { claude, page, store, session, logger, config, url, failedActions, tier2Attempts, mode } =
+    options;
 
   const urlBefore = page.url();
   const pageCountBefore = session.getPages().length;
@@ -83,8 +81,8 @@ export async function escalateToAgent(
         //   1. Console registry override (operator-tuned `crawler.system`)
         //   2. Per-mode prompt when a mode is known (Phase 3F)
         //   3. Legacy consolidated prompt
-        system: hasOverride("crawler.system")
-          ? getPrompt("crawler.system")
+        system: hasOverride('crawler.system')
+          ? getPrompt('crawler.system')
           : mode !== undefined
             ? buildCrawlerSystemPromptForMode(mode)
             : buildCrawlerSystemPrompt(),
@@ -94,7 +92,7 @@ export async function escalateToAgent(
         onRound: options.onRound,
       }),
       new Promise<never>((_resolve, reject) => {
-        timeoutId = setTimeout(() => reject(new Error("Agent timeout")), AGENT_TIMEOUT_MS);
+        timeoutId = setTimeout(() => reject(new Error('Agent timeout')), AGENT_TIMEOUT_MS);
       }),
     ]);
   } catch (err) {
@@ -126,32 +124,34 @@ function buildAgentPrompt(
 ): string {
   const parts: string[] = [
     `You are on this page: ${url}`,
-    "",
-    "The heuristic crawler and single-shot LLM both failed to make progress on this page. You need to figure out what to do.",
-    "",
+    '',
+    'The heuristic crawler and single-shot LLM both failed to make progress on this page. You need to figure out what to do.',
+    '',
     "IMPORTANT: When filling text inputs, the submit/continue button may be disabled until React processes the input. After filling, wait a moment, then try clicking the submit/continue button. If it's still disabled, try clearing the field and typing the value again character by character.",
-    "",
+    '',
     "Use your browser tools to navigate toward checkout/signup from this page. Take a screenshot before finishing to capture the final state. Call report_findings when you're done exploring this path.",
   ];
 
   if (failedActions.length > 0) {
-    parts.push("");
-    parts.push(`Actions that already failed (do NOT repeat these): ${failedActions.join(", ")}`);
+    parts.push('');
+    parts.push(`Actions that already failed (do NOT repeat these): ${failedActions.join(', ')}`);
   }
 
   if (visitedUrls.length > 0) {
-    parts.push("");
-    parts.push(`Recently visited URLs (avoid backtracking): ${visitedUrls.join(", ")}`);
+    parts.push('');
+    parts.push(`Recently visited URLs (avoid backtracking): ${visitedUrls.join(', ')}`);
   }
 
   if (tier2Attempts && tier2Attempts.length > 0) {
-    parts.push("");
+    parts.push('');
     parts.push(`The LLM tried ${tier2Attempts.length} different approaches, all failed:`);
     for (const [i, attempt] of tier2Attempts.entries()) {
       parts.push(`  Attempt ${i + 1}: [${attempt.actionSummary}] — ${attempt.reasoning}`);
     }
-    parts.push("Try a completely different approach. Consider scrolling, using different selectors, or interacting with elements the LLM couldn't reach.");
+    parts.push(
+      "Try a completely different approach. Consider scrolling, using different selectors, or interacting with elements the LLM couldn't reach.",
+    );
   }
 
-  return parts.join("\n");
+  return parts.join('\n');
 }

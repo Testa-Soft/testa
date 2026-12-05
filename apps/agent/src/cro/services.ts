@@ -10,24 +10,30 @@
  * capturePage, etc.). No shared mutable state between calls.
  */
 
-import { chromium } from "playwright";
-import { acquireBrowserSlot } from "../ai/browser-gate.js";
-import type Anthropic from "@anthropic-ai/sdk";
-import type { GoogleGenAI } from "@google/genai";
+import type Anthropic from '@anthropic-ai/sdk';
+import type { GoogleGenAI } from '@google/genai';
+import { chromium } from 'playwright';
+import { acquireBrowserSlot } from '../ai/browser-gate.js';
 
-import { ScreenshotStore, resolveRunId } from "../workflows/funnel-crawl/storage/screenshot-store.js";
-import { detectSections } from "../workflows/funnel-crawl/browser/sections.js";
-import { captureSectionScreenshots } from "../workflows/funnel-crawl/browser/capture-sections.js";
-import { captureFullPage } from "../workflows/funnel-crawl/browser/page-capture.js";
-import { prepareForScreenshot } from "../workflows/funnel-crawl/browser/page-utils.js";
-import { urlToSlug, labelToSlug } from "../workflows/funnel-crawl/storage/slug.js";
+import { captureSectionScreenshots } from '../workflows/funnel-crawl/browser/capture-sections.js';
+import { captureFullPage } from '../workflows/funnel-crawl/browser/page-capture.js';
+import { prepareForScreenshot } from '../workflows/funnel-crawl/browser/page-utils.js';
+import { detectSections } from '../workflows/funnel-crawl/browser/sections.js';
+import {
+  ScreenshotStore,
+  resolveRunId,
+} from '../workflows/funnel-crawl/storage/screenshot-store.js';
+import { labelToSlug, urlToSlug } from '../workflows/funnel-crawl/storage/slug.js';
 
-import { compressForAnalysisToTiles } from "./shared/image-compress.js";
-import { VisualAnalyst, type VisualAnalystObservation } from "./agents/visual-analyst.js";
-import { TestSynthesizer } from "./agents/test-synthesizer.js";
-import { generateVariation as generateVariationImage, DEFAULT_VARIATION_MODEL } from "../workflows/variation-generator/gemini.js";
+import {
+  DEFAULT_VARIATION_MODEL,
+  generateVariation as generateVariationImage,
+} from '../workflows/variation-generator/gemini.js';
+import { TestSynthesizer } from './agents/test-synthesizer.js';
+import { VisualAnalyst, type VisualAnalystObservation } from './agents/visual-analyst.js';
+import { compressForAnalysisToTiles } from './shared/image-compress.js';
 
-import type { AnalysisResult } from "./shared/types.js";
+import type { AnalysisResult } from './shared/types.js';
 
 // ── Result types ──
 
@@ -131,18 +137,18 @@ export class CroServices {
         }
       `);
 
-      await page.goto(opts.url, { waitUntil: "networkidle", timeout: 30_000 });
+      await page.goto(opts.url, { waitUntil: 'networkidle', timeout: 30_000 });
       await prepareForScreenshot(page);
 
       // Wait for visible content
       await page
-        .waitForSelector("h1, h2, h3, h4, p, img, form, button", { timeout: 3000 })
+        .waitForSelector('h1, h2, h3, h4, p, img, form, button', { timeout: 3000 })
         .catch(() => {});
 
       // Full-page screenshot — see `captureFullPage` for why fixed chrome
       // has to be relocated before Chromium paints the full document.
       const fullBuffer = await captureFullPage(page, {
-        type: "jpeg",
+        type: 'jpeg',
         quality: 80,
       });
 
@@ -215,15 +221,13 @@ export class CroServices {
     readonly screenshotBase64: string;
   }): Promise<AnalyzeScreenshotResult> {
     const analyst = new VisualAnalyst(this.anthropic);
-    const tiles = await compressForAnalysisToTiles(
-      Buffer.from(opts.screenshotBase64, "base64"),
-    );
+    const tiles = await compressForAnalysisToTiles(Buffer.from(opts.screenshotBase64, 'base64'));
 
     const observation = await analyst.analyze(
       {
         url: opts.url,
         title: opts.title,
-        pageType: opts.pageType ?? "landing",
+        pageType: opts.pageType ?? 'landing',
         seq: 1,
       },
       tiles,
@@ -251,15 +255,13 @@ export class CroServices {
 
     for (let i = 0; i < opts.pages.length; i++) {
       const page = opts.pages[i]!;
-      const tiles = await compressForAnalysisToTiles(
-        Buffer.from(page.screenshotBase64, "base64"),
-      );
+      const tiles = await compressForAnalysisToTiles(Buffer.from(page.screenshotBase64, 'base64'));
 
       const observation = await analyst.analyze(
         {
           url: page.url,
           title: page.title,
-          pageType: page.pageType ?? "landing",
+          pageType: page.pageType ?? 'landing',
           seq: i + 1,
         },
         tiles,
@@ -285,7 +287,7 @@ export class CroServices {
       this.gemini,
       DEFAULT_VARIATION_MODEL,
       opts.screenshotBase64,
-      "image/jpeg",
+      'image/jpeg',
       opts.hypothesis,
       opts.businessContext,
     );
@@ -307,10 +309,7 @@ export class CroServices {
     readonly businessContext: string;
   }): Promise<SynthesizeTestsResult> {
     const synthesizer = new TestSynthesizer(this.anthropic);
-    const analysis = await synthesizer.synthesize(
-      opts.observations,
-      opts.businessContext,
-    );
+    const analysis = await synthesizer.synthesize(opts.observations, opts.businessContext);
 
     return { analysis };
   }

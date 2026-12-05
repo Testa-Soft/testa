@@ -1,28 +1,26 @@
-import { z } from "zod";
-import type { Tool } from "../../../tools/tool-types.js";
-import { createPluginTool } from "../../../tools/plugin-adapter.js";
-import {
-  extractPageSnapshot,
-  snapshotDiff,
-  waitForSettle,
-} from "../browser/page-utils.js";
-import { executeAdvanceAction } from "../crawler/actions.js";
-import { detectOverlay } from "../crawler/detect-overlay.js";
-import type { LlmAction } from "../schemas.js";
-import type { BrowserToolContext } from "./index.js";
+import { z } from 'zod';
+import { createPluginTool } from '../../../tools/plugin-adapter.js';
+import type { Tool } from '../../../tools/tool-types.js';
+import { extractPageSnapshot, snapshotDiff, waitForSettle } from '../browser/page-utils.js';
+import { executeAdvanceAction } from '../crawler/actions.js';
+import { detectOverlay } from '../crawler/detect-overlay.js';
+import type { LlmAction } from '../schemas.js';
+import type { BrowserToolContext } from './index.js';
 
 export function createClickElementTool(ctx: BrowserToolContext): Tool {
   return createPluginTool({
-    name: "click_element",
+    name: 'click_element',
     description:
-      "Click a button, link, or interactive element by CSS selector or visible text. Returns whether the URL changed and whether page content changed after clicking.",
+      'Click a button, link, or interactive element by CSS selector or visible text. Returns whether the URL changed and whether page content changed after clicking.',
     inputSchema: z.object({
-      selector: z.string().describe("CSS selector for the element"),
-      label: z.string().describe("Visible text of the element (used as fallback if selector fails)"),
+      selector: z.string().describe('CSS selector for the element'),
+      label: z
+        .string()
+        .describe('Visible text of the element (used as fallback if selector fails)'),
     }),
     async execute(input) {
       // Spin guard: if this exact selector has failed 2+ times, refuse early
-      const priorFailures = ctx.session.getFailureCount("click", input.selector);
+      const priorFailures = ctx.session.getFailureCount('click', input.selector);
       if (priorFailures >= 2) {
         return {
           success: false,
@@ -36,10 +34,10 @@ export function createClickElementTool(ctx: BrowserToolContext): Tool {
 
       // Strategy 1: use executeAdvanceAction (selector → role lookup → force click)
       const action: LlmAction = {
-        kind: "advance",
+        kind: 'advance',
         selector: input.selector,
         label: input.label,
-        fillType: "click",
+        fillType: 'click',
       };
 
       let success = await executeAdvanceAction(
@@ -51,12 +49,8 @@ export function createClickElementTool(ctx: BrowserToolContext): Tool {
 
       // Strategy 2: if that failed, try clicking by exact/partial text content
       // Strip common suffixes like "button", "link" that LLMs append
-      const cleanLabel = input.label
-        .replace(/\s*(button|link|element|btn|cta)$/i, "")
-        .trim();
-      const labelsToTry = cleanLabel !== input.label
-        ? [input.label, cleanLabel]
-        : [input.label];
+      const cleanLabel = input.label.replace(/\s*(button|link|element|btn|cta)$/i, '').trim();
+      const labelsToTry = cleanLabel !== input.label ? [input.label, cleanLabel] : [input.label];
 
       if (!success) {
         for (const label of labelsToTry) {
@@ -88,7 +82,7 @@ export function createClickElementTool(ctx: BrowserToolContext): Tool {
             );
             const needle = labelText.toLowerCase();
             for (const el of allElements) {
-              const text = (el as HTMLElement).innerText?.trim() || "";
+              const text = (el as HTMLElement).innerText?.trim() || '';
               if (!text) continue;
               const hay = text.toLowerCase();
               // Match if either contains the other
@@ -121,9 +115,9 @@ export function createClickElementTool(ctx: BrowserToolContext): Tool {
 
       // Track spin: record failure or clear on success
       if (!success) {
-        ctx.session.recordFailure("click", input.selector);
+        ctx.session.recordFailure('click', input.selector);
       } else {
-        ctx.session.clearFailure("click", input.selector);
+        ctx.session.clearFailure('click', input.selector);
       }
 
       return {
@@ -133,11 +127,13 @@ export function createClickElementTool(ctx: BrowserToolContext): Tool {
         urlChanged: urlBefore !== urlAfter,
         pageChanged: diff.structureChanged || overlay !== null,
         changeSummary: diff.summary,
-        ...(overlay ? {
-          overlayDetected: true,
-          overlayType: overlay.type,
-          overlayPreview: overlay.text,
-        } : {}),
+        ...(overlay
+          ? {
+              overlayDetected: true,
+              overlayType: overlay.type,
+              overlayPreview: overlay.text,
+            }
+          : {}),
       };
     },
   });

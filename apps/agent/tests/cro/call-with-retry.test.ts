@@ -1,9 +1,9 @@
-import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  RetryExhaustedError,
   callWithRetry,
   defaultIsRetryable,
-  RetryExhaustedError,
-} from "../../src/cro/shared/call-with-retry.js";
+} from '../../src/cro/shared/call-with-retry.js';
 
 const noopLogger = {
   info: () => {},
@@ -11,7 +11,7 @@ const noopLogger = {
   error: () => {},
 };
 
-describe("callWithRetry", () => {
+describe('callWithRetry', () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -20,28 +20,28 @@ describe("callWithRetry", () => {
     vi.useRealTimers();
   });
 
-  it("returns the result on first-attempt success without sleeping", async () => {
-    const fn = vi.fn().mockResolvedValue("ok");
+  it('returns the result on first-attempt success without sleeping', async () => {
+    const fn = vi.fn().mockResolvedValue('ok');
     const promise = callWithRetry(fn, {
-      label: "test",
+      label: 'test',
       timeoutMs: 1_000,
       maxAttempts: 3,
       backoffMs: [10, 20],
       logger: noopLogger,
     });
-    await expect(promise).resolves.toBe("ok");
+    await expect(promise).resolves.toBe('ok');
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
-  it("retries with backoff and eventually succeeds", async () => {
+  it('retries with backoff and eventually succeeds', async () => {
     const fn = vi
       .fn()
-      .mockRejectedValueOnce(new Error("boom 1"))
-      .mockRejectedValueOnce(new Error("boom 2"))
-      .mockResolvedValue("ok");
+      .mockRejectedValueOnce(new Error('boom 1'))
+      .mockRejectedValueOnce(new Error('boom 2'))
+      .mockResolvedValue('ok');
 
     const promise = callWithRetry(fn, {
-      label: "test",
+      label: 'test',
       timeoutMs: 1_000,
       maxAttempts: 3,
       backoffMs: [100, 200],
@@ -53,15 +53,15 @@ describe("callWithRetry", () => {
     await vi.advanceTimersByTimeAsync(100);
     await vi.advanceTimersByTimeAsync(200);
 
-    await expect(promise).resolves.toBe("ok");
+    await expect(promise).resolves.toBe('ok');
     expect(fn).toHaveBeenCalledTimes(3);
   });
 
-  it("throws RetryExhaustedError with full attempt history when all attempts fail", async () => {
-    const fn = vi.fn().mockRejectedValue(new Error("always fails"));
+  it('throws RetryExhaustedError with full attempt history when all attempts fail', async () => {
+    const fn = vi.fn().mockRejectedValue(new Error('always fails'));
 
     const promise = callWithRetry(fn, {
-      label: "doomed",
+      label: 'doomed',
       timeoutMs: 1_000,
       maxAttempts: 3,
       backoffMs: [50, 75],
@@ -77,17 +77,17 @@ describe("callWithRetry", () => {
 
     const err = await caught;
     expect(err).toBeInstanceOf(RetryExhaustedError);
-    expect((err as RetryExhaustedError).label).toBe("doomed");
+    expect((err as RetryExhaustedError).label).toBe('doomed');
     expect((err as RetryExhaustedError).attempts).toHaveLength(3);
-    expect((err as RetryExhaustedError).attempts[0]?.error).toBe("always fails");
+    expect((err as RetryExhaustedError).attempts[0]?.error).toBe('always fails');
     expect(fn).toHaveBeenCalledTimes(3);
   });
 
-  it("does not retry when isRetryable returns false", async () => {
-    const fn = vi.fn().mockRejectedValue(new Error("400 invalid_request_error"));
+  it('does not retry when isRetryable returns false', async () => {
+    const fn = vi.fn().mockRejectedValue(new Error('400 invalid_request_error'));
 
     const promise = callWithRetry(fn, {
-      label: "bad-input",
+      label: 'bad-input',
       timeoutMs: 1_000,
       maxAttempts: 5,
       backoffMs: [10, 20],
@@ -100,16 +100,16 @@ describe("callWithRetry", () => {
     expect(fn).toHaveBeenCalledTimes(1); // bailed after first failure
   });
 
-  it("times out a hung attempt and retries", async () => {
+  it('times out a hung attempt and retries', async () => {
     const fn = vi
       .fn()
       // First attempt hangs forever
       .mockImplementationOnce(() => new Promise(() => {}))
       // Second attempt resolves immediately
-      .mockResolvedValueOnce("recovered");
+      .mockResolvedValueOnce('recovered');
 
     const promise = callWithRetry(fn, {
-      label: "hung",
+      label: 'hung',
       timeoutMs: 500,
       maxAttempts: 2,
       backoffMs: [100],
@@ -120,27 +120,27 @@ describe("callWithRetry", () => {
     await vi.advanceTimersByTimeAsync(500);
     await vi.advanceTimersByTimeAsync(100);
 
-    await expect(promise).resolves.toBe("recovered");
+    await expect(promise).resolves.toBe('recovered');
     expect(fn).toHaveBeenCalledTimes(2);
   });
 });
 
-describe("defaultIsRetryable", () => {
-  it("retries 5xx-like and network errors", () => {
-    expect(defaultIsRetryable(new Error("fetch failed"))).toBe(true);
-    expect(defaultIsRetryable(new Error("503 service unavailable"))).toBe(true);
-    expect(defaultIsRetryable(new Error("ECONNRESET"))).toBe(true);
+describe('defaultIsRetryable', () => {
+  it('retries 5xx-like and network errors', () => {
+    expect(defaultIsRetryable(new Error('fetch failed'))).toBe(true);
+    expect(defaultIsRetryable(new Error('503 service unavailable'))).toBe(true);
+    expect(defaultIsRetryable(new Error('ECONNRESET'))).toBe(true);
   });
 
-  it("does not retry 4xx-shaped errors except 408", () => {
-    expect(defaultIsRetryable(new Error("400 bad request"))).toBe(false);
-    expect(defaultIsRetryable(new Error("invalid_request_error"))).toBe(false);
-    expect(defaultIsRetryable(new Error("status: 404"))).toBe(false);
-    expect(defaultIsRetryable(new Error("408 request timeout"))).toBe(true);
+  it('does not retry 4xx-shaped errors except 408', () => {
+    expect(defaultIsRetryable(new Error('400 bad request'))).toBe(false);
+    expect(defaultIsRetryable(new Error('invalid_request_error'))).toBe(false);
+    expect(defaultIsRetryable(new Error('status: 404'))).toBe(false);
+    expect(defaultIsRetryable(new Error('408 request timeout'))).toBe(true);
   });
 
-  it("does not re-retry an already-exhausted call", () => {
-    const exhausted = new RetryExhaustedError("x", []);
+  it('does not re-retry an already-exhausted call', () => {
+    const exhausted = new RetryExhaustedError('x', []);
     expect(defaultIsRetryable(exhausted)).toBe(false);
   });
 });
