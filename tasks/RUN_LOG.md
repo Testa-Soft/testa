@@ -4,6 +4,30 @@ Routine / agent session log. Most recent at top. Each entry: what was picked up,
 
 ---
 
+## 2026-12-06 (Sun, overnight) — PRD 008: testa-agent move + collector site model / data quality
+
+### Context
+
+Owner asked to start everything without waiting; free hand on staging, production untouched.
+Orchestrated from one session using dev-harness agents (implementer → reviewer), each track in its own worktree.
+
+### Calls made without the owner (revisit in review)
+
+- **Decision 11 accepted** (rollups beyond PRD 002), see PRD 008 §10.
+- **testa-agent WIP** (orchestrator, crawl loop, URL/mode policy, schemas, a test, 2 scripts, docs/redesign) goes to branch `wip/pre-monorepo` in `bagdaddy/testa-ai`, not imported. `main` is tagged `pre-monorepo` and imported.
+- **90-day page-view TTL** is written but kept out of `db/migrations/` (in `db/pending/`) so no production deploy can apply it before the DPA update. Applied to staging only.
+- Contracts written first: `docs/prds/008-contracts.md`.
+
+### Staging facts
+
+`testa-staging-clickhouse` db `testa`: 9.87M events, 1.06 GiB compressed, ~116 bytes/row; 4.45M page_views, all `in_experiment = 1`, 3 projects, only 152 distinct URLs (seeded), 2026-02-26 → 2026-11-30.
+
+### Progress
+
+(updated after each wave)
+
+---
+
 ## 2026-10-16 (Fri) — PRD-006 P6 part B: validation run + report
 
 ### Context

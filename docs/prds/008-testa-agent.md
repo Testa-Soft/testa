@@ -1,6 +1,6 @@
 # PRD 008 — Testa Agent: experiment memory, data QA, funnel insight, recommendations
 
-> Status: **high-level, decisions recorded** (2026-12-06). Product decisions are in §10; the next step is the P0 move.
+> Status: **in build** (2026-12-06). Contracts: [008-contracts.md](./008-contracts.md). Product decisions are in §10; the next step is the P0 move.
 > Author: Claude (from 2026-12-05 session with Mantas)
 > Depends on: PRD 006 (v2 events + metric modeler), collector read API, crobot Audit/Workflow domain
 > Source to port: `~/projects/testa-agent` (CRO audit pipeline, funnel crawler, variation generator, prompt console)
@@ -496,8 +496,7 @@ day of whole-site traffic that can't be recovered.
 10. ~~**Non-experiment page-view retention**~~ decided: 90 days raw, 13-month
     rollups, nightly transitions job (§5a). Needs a prod cost check and a
     privacy policy/DPA update before it ships.
-11. **Rollups vs. PRD 002** (open, smaller now): with 90-day raw retention,
-    PRD 002's "query raw events" approach covers the last quarter. The only
-    departure left is two rollups (`mv_page_daily`, `page_transitions_daily`)
-    for history beyond 90 days, plus keeping `page_keys` in the collector
-    rather than crobot. Recommendation: accept.
+11. ~~**Rollups vs. PRD 002**~~ accepted by Claude on the owner's instruction
+    to proceed without waiting (2026-12-06); revisit in review. The two
+    long-term rollups and a collector-side `page_keys` mapping are built;
+    everything inside 90 days uses raw events as PRD 002 intended.
