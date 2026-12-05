@@ -161,6 +161,22 @@ Making the split_url middleware + config API prod-ready and deployable. Envable 
 
 ---
 
+## Phase A — Testa agent move (PRD 008, P0)
+
+Moves `~/projects/testa-agent` (lead CRO audit, funnel crawler, prompt console) into `apps/agent` without changing lead-audit behaviour. See [PRD 008](../docs/prds/008-testa-agent.md) §3 and §9.
+
+| ID | Task | Status | Blocked by |
+|---|---|---|---|
+| [A.0](./phase-A/A.0-freeze-and-baseline.md) | Freeze testa-agent, record a baseline — **human: decide on WIP** | pending | — |
+| [A.1](./phase-A/A.1-import-with-history.md) | `git subtree` import into `apps/agent` with history | blocked | A.0 |
+| [A.2](./phase-A/A.2-workspace-integration.md) | Workspace package, one lockfile, pnpm version | blocked | A.1 |
+| [A.3](./phase-A/A.3-standards-gate.md) | Biome + 400-line exemption list and check | blocked | A.2 |
+| [A.4](./phase-A/A.4-ci.md) | CI job for `apps/agent` | blocked | A.3 |
+| [A.5](./phase-A/A.5-docker-and-fly.md) | Dockerfile + Fly config for the monorepo (no deploy) | blocked | A.2 |
+| [A.6](./phase-A/A.6-staging-and-audit-e2e.md) | `testa-agent-staging` + live lead-audit e2e vs baseline | blocked | A.0, A.4, A.5 |
+| [A.7](./phase-A/A.7-production-cutover.md) | Production cutover — **PAUSE for human** | blocked | A.6 |
+| [A.8](./phase-A/A.8-docs.md) | CLAUDE.md / AGENTS.md updates | blocked | A.3 |
+
 ## Authoring future-phase tasks (meta-task)
 
 If the routine runs out of pending unblocked tasks, the next-best work is **authoring the next phase's task files** itself, against the architecture + reference docs already in the repo. Conventions for that meta-task:
