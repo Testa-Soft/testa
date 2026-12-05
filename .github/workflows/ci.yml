@@ -158,10 +158,9 @@ jobs:
           cache: 'pnpm'
       - run: pnpm install --frozen-lockfile
       # No provider keys, no Postgres, no Chromium: every agent test mocks its
-      # LLM and browser. observation-repo.test.ts is a stale sqlite-era test
-      # (calls the now-async Postgres repo synchronously) that already failed
-      # before the monorepo move (6 failures); excluded until it is rewritten.
-      - run: pnpm --filter @testa-platform/agent test --exclude tests/cro/shared/observation-repo.test.ts
+      # LLM and browser. The stale observation-repo test is excluded in
+      # apps/agent/vitest.config.ts (see the comment there).
+      - run: pnpm --filter @testa-platform/agent test
       - run: pnpm --filter @testa-platform/agent build
       - run: pnpm --filter testa-cro-frontend build
       - run: pnpm --filter testa-console-frontend build
