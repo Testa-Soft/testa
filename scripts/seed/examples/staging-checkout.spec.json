@@ -1,0 +1,72 @@
+{
+  "project_id": 1,
+  "origin": "https://shop.example",
+  "seed": 11,
+  "currency": "USD",
+  "experiments": [
+    {
+      "key": "checkout-trust-badges",
+      "name": "[seed] Checkout trust badges",
+      "start": "2026-11-10",
+      "end": "2026-11-30",
+      "goals": [
+        { "type": "purchase", "rank": "primary" },
+        { "type": "begin_checkout", "rank": "secondary" },
+        { "type": "add_to_cart", "rank": "secondary" },
+        { "type": "custom", "action": "generate_lead", "rank": "secondary", "title": "Lead" },
+        {
+          "type": "page_view",
+          "action": "/thank-you",
+          "match_type": "contains",
+          "rank": "secondary",
+          "title": "Thank you page"
+        }
+      ],
+      "steps": [
+        { "name": "landing", "url": "/products/starter-kit", "page_type": "product" },
+        { "name": "lead", "event": "generate_lead", "optional": true },
+        { "name": "cart", "url": "/cart", "event": "add_to_cart", "page_type": "cart" },
+        {
+          "name": "checkout",
+          "url": "/checkout",
+          "event": "begin_checkout",
+          "page_type": "checkout"
+        },
+        { "name": "payment", "event": "add_payment_info" },
+        { "name": "purchase", "url": "/thank-you", "event": "purchase", "page_type": "thank_you" }
+      ],
+      "items": [
+        { "item_id": "starter", "item_name": "Starter kit", "price": 49, "share": 0.6 },
+        { "item_id": "pro", "item_name": "Pro kit", "price": 89, "share": 0.4 }
+      ],
+      "variations": [
+        {
+          "identifier": 0,
+          "name": "Control",
+          "visitors": 6000,
+          "rates": {
+            "lead": 0.08,
+            "cart": 0.22,
+            "checkout": 0.12,
+            "payment": 0.07,
+            "purchase": 0.045
+          },
+          "aov": 64
+        },
+        {
+          "identifier": 1,
+          "name": "Trust badges",
+          "visitors": 6000,
+          "rates": {
+            "lead": 0.08,
+            "cart": 0.23,
+            "checkout": 0.14,
+            "payment": 0.085,
+            "purchase": 0.054
+          },
+          "aov": 66.5
+        }
+      ]
+    }
+  ]
+}

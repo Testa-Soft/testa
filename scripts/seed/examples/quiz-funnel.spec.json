@@ -1,0 +1,118 @@
+{
+  "project_id": 9001,
+  "origin": "https://shop.example",
+  "seed": 7,
+  "currency": "USD",
+  "experiments": [
+    {
+      "experiment_id": 501,
+      "identifier": 348,
+      "name": "LP headline A/B/C",
+      "start": "2026-10-01",
+      "end": "2026-10-14",
+      "steps": [
+        { "name": "landing", "url": "/lp/weight-loss", "page_type": "home" },
+        { "name": "quiz_start", "url": "/quiz/1" },
+        { "name": "quiz_finish", "url": "/quiz/result" },
+        { "name": "lead", "url": "/email", "event": "generate_lead" },
+        {
+          "name": "checkout",
+          "url": "/checkout",
+          "event": "begin_checkout",
+          "page_type": "checkout"
+        },
+        { "name": "shipping", "event": "add_shipping_info" },
+        { "name": "payment", "event": "add_payment_info" },
+        { "name": "purchase", "url": "/thank-you", "event": "purchase", "page_type": "thank_you" }
+      ],
+      "items": [
+        {
+          "item_id": "1m_sub",
+          "item_name": "1-month supply",
+          "item_category": "subscription",
+          "price": 47.99,
+          "share": 0.22
+        },
+        {
+          "item_id": "3m_sub",
+          "item_name": "3-month supply",
+          "item_category": "subscription",
+          "price": 105.92,
+          "share": 0.47
+        },
+        {
+          "item_id": "6m_sub",
+          "item_name": "6-month supply",
+          "item_category": "subscription",
+          "price": 156.82,
+          "share": 0.3
+        },
+        {
+          "item_id": "1m_otp",
+          "item_name": "1-month supply",
+          "item_category": "one_time",
+          "price": 65.99,
+          "share": 0.01
+        }
+      ],
+      "variations": [
+        {
+          "identifier": 0,
+          "name": "Control",
+          "visitors": 14000,
+          "rates": {
+            "quiz_start": 0.19,
+            "quiz_finish": 0.134,
+            "lead": 0.116,
+            "checkout": 0.099,
+            "shipping": 0.04,
+            "payment": 0.016,
+            "purchase": 0.0082
+          },
+          "aov": 108.75,
+          "upsell": { "rate": 0.28, "aov": 52, "orders_per_buyer": 1.2, "url": "/upsell/1" },
+          "events": [
+            { "name": "refund", "rate": 0.035, "of": "purchasers", "delay_days": [3, 20] },
+            {
+              "name": "subscription_cancel",
+              "rate": 0.11,
+              "of": "purchasers",
+              "delay_days": [5, 40]
+            }
+          ]
+        },
+        {
+          "identifier": 1,
+          "name": "Food Noise",
+          "visitors": 14100,
+          "rates": {
+            "quiz_start": 0.185,
+            "quiz_finish": 0.13,
+            "lead": 0.112,
+            "checkout": 0.095,
+            "shipping": 0.038,
+            "payment": 0.0155,
+            "purchase": 0.0078
+          },
+          "aov": 111.82,
+          "upsell": { "rate": 0.27, "aov": 52, "url": "/upsell/1" }
+        },
+        {
+          "identifier": 2,
+          "name": "The Wrong Target",
+          "visitors": 13900,
+          "rates": {
+            "quiz_start": 0.19,
+            "quiz_finish": 0.133,
+            "lead": 0.114,
+            "checkout": 0.097,
+            "shipping": 0.039,
+            "payment": 0.0158,
+            "purchase": 0.008
+          },
+          "aov": 107.88
+        }
+      ]
+    }
+  ]
+}
