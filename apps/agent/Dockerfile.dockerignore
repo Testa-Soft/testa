@@ -1,0 +1,18 @@
+# Used by BuildKit for `docker build -f apps/agent/Dockerfile .` (repo-root context).
+**/node_modules
+**/dist
+**/.turbo
+**/.wrangler
+.git
+**/.worktrees
+**/.claude
+**/.idea
+apps/agent/storage
+apps/agent/secrets
+apps/agent/logs
+**/.env
+**/.env.*
+**/*.sa.json
+**/gen-lang-client-*.json
+**/*.log
+**/*.db

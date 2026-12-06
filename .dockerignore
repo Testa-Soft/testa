@@ -8,3 +8,16 @@ node_modules
 .data
 **/coverage
 **/*.tsbuildinfo
+
+# Local secrets and runtime data must never reach a build context
+# (flyctl reads only this root file unless --ignorefile is passed).
+**/.env
+**/.env.*
+!**/.env.example
+**/secrets/
+**/*.sa.json
+**/gen-lang-client-*.json
+apps/agent/storage/
+**/*.log
+**/*.db
+.claude/

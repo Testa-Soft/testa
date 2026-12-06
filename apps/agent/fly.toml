@@ -1,0 +1,51 @@
+# fly.toml app configuration file generated for testa-agent on 2026-04-30T23:25:43+03:00
+#
+# See https://fly.io/docs/reference/configuration/ for information about how to use this file.
+#
+
+app = 'testa-agent'
+primary_region = 'fra'
+
+[build]
+  # Context is the repo root: fly deploy -c apps/agent/fly.toml --dockerfile apps/agent/Dockerfile --ignorefile apps/agent/Dockerfile.dockerignore .
+  dockerfile = 'Dockerfile'
+
+[env]
+  LOG_FILE = '/app/storage/logs/testa-agent.log'
+  LOG_LEVEL = 'info'
+  NODE_ENV = 'production'
+  SCREENSHOT_ROOT = '/app/storage/screenshots'
+  UI_DIST_DIR = '/app/frontend/cro/dist'
+  VARIATION_ROOT = '/app/storage/variations'
+
+[[mounts]]
+  source = 'testa_agent_storage'
+  destination = '/app/storage'
+  initial_size = '10gb'
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  # Unused for now (Nov 2026), so it sleeps until someone opens it.
+  auto_stop_machines = 'stop'
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ['app']
+
+  [http_service.concurrency]
+    type = 'requests'
+    hard_limit = 100
+    soft_limit = 50
+
+  [[http_service.checks]]
+    interval = '30s'
+    timeout = '5s'
+    grace_period = '30s'
+    method = 'GET'
+    path = '/health'
+
+[[vm]]
+  # Small while it is unused. Back to performance-2x / 4gb for real crawling
+  # work - Chromium needs the memory.
+  size = 'shared-cpu-1x'
+  memory = '1gb'

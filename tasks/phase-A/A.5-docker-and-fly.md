@@ -13,8 +13,9 @@
   (`testa-agent`), volume (`testa_agent_storage`) and env**. Add
   `apps/agent/fly.staging.toml` for A.6.
 - Deploy command documented in `apps/agent/README.md`:
-  `fly deploy -c apps/agent/fly.toml --dockerfile apps/agent/Dockerfile .`
-  run from the repo root.
+  `fly deploy -c apps/agent/fly.toml --dockerfile apps/agent/Dockerfile --ignorefile apps/agent/Dockerfile.dockerignore .`
+  run from the repo root (`--ignorefile` keeps local secrets out of the
+  remote build context; flyctl otherwise reads only the root `.dockerignore`).
 - Keep `docker-compose.yml` local dev working (port 3005).
 
 ## Done when

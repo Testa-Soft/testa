@@ -1,0 +1,15 @@
+[
+  "landing /",
+  "landing /extension",
+  "landing /flights-from/br/cheap-flights-from-brazil",
+  "landing /flights-from/ca/cheap-flights-from-canada",
+  "landing /flights-from/es/cheap-flights-from-spain",
+  "landing /flights-from/us/cheap-flights-from-united-states",
+  "login /auth/sign-in",
+  "quiz /flights-from/au/cheap-flights-from-australia",
+  "quiz /flights-from/ca/cheap-flights-from-canada",
+  "quiz /flights-from/de/cheap-flights-from-germany",
+  "quiz /flights-from/us/cheap-flights-from-united-states",
+  "signup /auth/sign-up",
+  "unknown /"
+]
