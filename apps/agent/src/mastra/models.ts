@@ -61,8 +61,13 @@ function createClaudeDirect(model: string, fetch?: FetchFn): AnthropicModel {
   return createAnthropic({ apiKey, ...(fetch ? { fetch } : {}) }).languageModel(model);
 }
 
+/** Same rule as `createAnthropicClient`: `??`, so a blank BEDROCK_REGION stays blank. */
+export function bedrockRegion(): string {
+  return process.env['BEDROCK_REGION']?.trim() ?? DEFAULT_BEDROCK_REGION;
+}
+
 function createClaudeBedrock(model: string, fetch?: FetchFn): AnthropicModel {
-  const region = process.env['BEDROCK_REGION']?.trim() || DEFAULT_BEDROCK_REGION;
+  const region = bedrockRegion();
   const bedrock = createAmazonBedrock({ region, ...(fetch ? { fetch } : {}) });
   return bedrock.languageModel(bedrockModelId(model)) as unknown as AnthropicModel;
 }

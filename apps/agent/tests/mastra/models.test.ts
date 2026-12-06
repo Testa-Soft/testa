@@ -7,7 +7,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createLanguageModel, resolveTransport } from '../../src/mastra/models.js';
+import { bedrockRegion, createLanguageModel, resolveTransport } from '../../src/mastra/models.js';
 
 const PROMPT = [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'hi' }] }];
 
@@ -173,5 +173,19 @@ describe('mastra provider factory (condition 2)', () => {
     expect(() => createLanguageModel({ family: 'gemini', model: 'x', op: 't' })).toThrow(
       /GEMINI_API_KEY_NEW/,
     );
+  });
+});
+
+describe('bedrockRegion parity with the existing provider', () => {
+  afterEach(() => {
+    delete process.env['BEDROCK_REGION'];
+  });
+  it('defaults when unset, trims, and keeps a blank value blank (`??`, as anthropic-provider.ts)', () => {
+    delete process.env['BEDROCK_REGION'];
+    expect(bedrockRegion()).toBe('eu-central-1');
+    process.env['BEDROCK_REGION'] = ' eu-west-1 ';
+    expect(bedrockRegion()).toBe('eu-west-1');
+    process.env['BEDROCK_REGION'] = '  ';
+    expect(bedrockRegion()).toBe('');
   });
 });
