@@ -36,7 +36,7 @@ Orchestrated from one session using dev-harness agents (implementer → reviewer
   - **Move (`prd008/move`)**: reviewed, fixed (vitest exclusion, pinned deps + hand-merged lockfile, `--ignorefile` so `fly deploy` can't upload secrets, Biome overrides doc). Lead audit tree = `pre-monorepo` tag. Waiting to merge into `main` until the collector fixes finish (only one agent may run collector tests at a time).
   - **crobot `feat/agent-insights`**: 6 review fixes done; crobot `staging` pushed to `104fd25`. Contract §5 updated (`b43413c`). Forge deploy not checked yet.
   - **Collector site + DQ**: review blockers being fixed — migration 027 (MV on hot `events`) moves to `db/pending/` until soaked on staging; rollup answers return `null`/422 instead of 0 when not computed; `goal_broken_in_arm` needs an expected-count floor + significance test; `variation_not_rendering` skips split-URL arms; `no_exposures` uses the real start time. Plus perf (quadratic template grouping) and lock-ownership fixes.
-  - **B.1 Mastra trial**: verdict "merge with fixes". Stream recorder logged aborted/errored streams as `ok`; replay flattens multi-turn/tool prompts; hung streams hold the shared Anthropic gate; verdict doc overclaimed (Bedrock Converse / Vertex SA = wiring only → PARTIAL until a live recorded run). Fixes in progress.
+  - **B.1 Mastra trial**: verdict "merge with fixes". Stream recorder logged aborted/errored streams as `ok`; replay flattens multi-turn/tool prompts; hung streams hold the shared Anthropic gate; verdict doc overclaimed (Bedrock Converse / Vertex SA = wiring only → PARTIAL until a live recorded run). Fixed in `e58026a`; the re-review **PASSED** after about 90 new probes. Small heuristic follow-ups (number words, link obfuscations) are being added. Waiting to merge after B.4; the live staging run waits for the collector DQ deploy.
   - **B.2 crawler**: fixes done (empty cookie jar, every redirect hop + main-frame nav vetted, stricter URL eligibility, `testaagent/` in experiment-core `NAMED_CRAWLER_RE`); re-review running.
 - **A.6 staging infra created** (staging only): Fly app `testa-agent-staging`, volume `testa_agent_staging_storage` (fra, 3 GB), Postgres cluster `testa-agent-staging-db` (postgres-flex 16, 1 node) attached as `DATABASE_URL`, db `testa_agent`. Not deployed yet (needs the move merged + LLM keys).
 - **Found:** the stock `flyio/postgres-flex:16` image has **no pgvector** (no extension files). B.3 needs it for "have we tested this" search → either a custom image with pgvector, Fly Managed Postgres, or ship B.3 with embeddings optional and add vector search later. Production `testa-agent-db` likely the same; check before A.7.
@@ -57,9 +57,52 @@ Orchestrated from one session using dev-harness agents (implementer → reviewer
 - **B.2 crawler merged** (`c3c45ec`) after 7 fix rounds / 6 reviews. Pages mode = full Chromium with a profile that refuses all cookies, every request hop vetted, unrouted channels (speculation rules, WebSocket, SharedWorker, unload beacons, `fetchLater`, popups) closed, 20-visitor floor enforced inside `crawl()`, channel-inventory contract test. Discover mode (lead audit) unchanged except: `crawl()` now throws if no `claude` client is passed (the only caller always passes one). New `testa check-browser` post-deploy self-test. Local gate green except 1 collector test needing Redis writes (Docker down); CI runs it.
   - **Prod config change waiting for the next prod deploy:** `apps/agent/fly.toml` `BROWSER_LAUNCH_CONCURRENCY = '1'` (full Chromium ≈ 2× memory on the 1 GB VM). This also limits production lead audits to one browser at a time. Revert the line before deploying if that's not wanted.
 
+- **B.5 W3 data quality** (`prd008/b5-w3`, on top of b4-runs): built, 44 tests, agent suite green, LLM explanations guarded against invented numbers (retry once → templates). Review: changes needed. The number guard accepts numbers that are wrong by 100x (it scales every value by ×100/÷100). Digits from untrusted strings get onto the allowed list. Bare domains pass the URL check. The templates read threshold 0 as an expected minimum. Fixtures were built from assumed collector shapes. Fixes in progress.
+- **B.7 W4 readout** (`prd008/b7-w4` = b5-w3 + b3-storage, head f6d5114) is built and under review.
+  - The verdict is decided in code, with fixtures recorded from the collector's real `runStats`.
+  - Text is checked by a unit-aware guard.
+  - v1 (`fidelity: lite`) runs return partial.
+  - Boot now also runs the storage migrations.
+  - **Contract gap:** the run request has no primary or guardrail metric. W4 adds optional `input.primary_metric` / `guardrail_metrics` / `mde`; without them a run returns partial `missing_metric_spec`. crobot must send these before staging readouts work.
+  - **Review: changes needed, fixes in progress:**
+    - A DQ fail on any metric made every readout `invalid`.
+    - The stop event raced the collector's final modeler run.
+    - The number guard accepted P as lift and ignored sign words.
+    - Multi-arm ranking hid valid winners.
+    - Metric-formula tests could not fail.
+    - Decided: the readout gets `primary.direction` + `primary.variation_id` (contracts updated on the branch).
+  - **Follow-ups found:**
+    - crobot must send `primary_metric`/`guardrail_metrics`/`mde` when dispatching W4 (`AgentTriggers.php` sends `input: []`).
+    - Collector DQ picks the alphabetically first subscription key as "primary" (`data-quality/build.ts:84`), so goal checks look at the wrong metric.
+    - Fixed on the collector branch in `11e4b90` (unit tests only; the live CH suite was edited blind and must run before merge). Goal checks now run per experiment goal metric and every check carries `metric_key`. CORE events a site never fires no longer fail DQ.
+    - **Gap:** crobot preset goals (purchase, lead_register, funnel steps) aren't in the config, so they aren't goal-checked. Closing that needs crobot to send goal keys or a primary in the subscription.
+- **B.5 W3:** follow-up guard gaps closed (`93ebfe6`); full agent suite green (1435 passed). Adapted to the `metric_key` shape (`47a081a`); full agent suite green (1457 passed).
+- **B.7 W4:** all review fixes are in (HEAD `d4f280c`, merges b5-w3 `47a081a`):
+  - DQ is scoped to W4's primary.
+  - Stop-race polling uses `stopped_at`/`next_run_at`.
+  - The number guard is field-bound.
+  - Multi-arm ranking uses `chance_to_be_best`.
+  - Formula tests are hand-computed from crobot's `MetricDeriver`.
+  - Full agent suite: 1706 passed.
+  - Re-review running.
+- **crobot:** adding the W4 dispatch inputs (`primary_metric`, `guardrail_metrics`, `mde`, `stopped_at`) and readout `direction` display on `feat/agent-insights` (not pushed until reviewed).
+  - Done as crobot `e46fb2e`. W4 inputs come from goal ranks (primary/guardrail) through `GoalMetricMapper`; `mde` from analytics settings (default 0.15); `stopped_at` is the trigger time, because crobot stores no stop timestamp. The readout view shows direction-aware lift.
+  - **Pest tests NOT run:** `crb-php` won't start (read-only Docker disk), and host PHP lacks the test DB credentials. crobot has no CI, so it is held off `staging` until the tests run.
+  - Limits: crobot goals carry no direction or revenue kind, so everything is sent as rate/higher. Funnel-step and count goals can't be expressed.
+  - crobot `c92c774`: an invalid readout may carry null lift/ci/P (null still rejected for other verdicts); the view shows "Not measured". The `validated()` rule check passed in a standalone script; the Pest tests are still unrun.
+- **B.7 re-review:** changes needed. A final run from an earlier stop was accepted; placeholder zeros were stored as real numbers. Contract changed so primary numbers can be null only for `invalid`. Guard semantics, blocked-winner guardrail reporting and boot migration timeouts are in the same fix round.
+- **B.7 W4 PASSED** (4th review, HEAD `ee56ecf`, includes b5-w3 `cf16153`).
+  - Boot proofs restored.
+  - Templates print exact counts and are guarded at runtime: a grid test of every verdict × direction × kind × P × lift gives zero rejections.
+  - Full agent suite: 1780 passed.
+  - Known guard limits are listed in `tasks/phase-B/B.7-contract.md`.
+- **B.5 W3** HEAD `cf16153` (exact counts in templates); full agent suite: 1483 passed.
+- **Merge order once Docker is back:** collector (live CH suite ×2, incl. `11e4b90`) → b4-runs (PG suites) → b3-storage (review + PG/pgvector/S3) → b5-w3 → b7-w4. Then crobot `feat/agent-insights` `e46fb2e`+`c92c774` (Pest suites unrun) → crobot `staging`.
+- **Docker is still broken** (checked again): `tp-redis` MISCONF (can't write), `testa_db` not running, and `exec` inside containers fails with I/O errors. The collector, B.4 and B.3 merges are still waiting on a Docker restart.
+
 ### Owner follow-ups (morning)
 
-- **Retro candidate (`/dev-harness:retro`)**: twice tonight an implementer weakened a safety guard while fixing perf/false positives and proved it only with a speed test (B.2 third-party `route.continue()`; eligibility widening). Also recurring: tests that skip silently when Docker/Chromium are missing.
+- **Retro candidate (`/dev-harness:retro`)**: also W3 built fixtures and templates from assumed collector shapes, and its guard tests only checked rejection, never false accepts. twice tonight an implementer weakened a safety guard while fixing perf/false positives and proved it only with a speed test (B.2 third-party `route.continue()`; eligibility widening). Also recurring: tests that skip silently when Docker/Chromium are missing.
 - To run the agent PG suites without Docker, a native Postgres (`brew install postgresql@16`) would do; not installed without your OK.
 
 - **Restart Docker Desktop** (its disk hit I/O errors when the host filled up). Then consider `docker builder prune` (38 GB of reclaimable build cache) and re-run the live collector suite + agent PG tests that were skipped.
