@@ -45,7 +45,7 @@ let materialized = false;
  * `GOOGLE_APPLICATION_CREDENTIALS` at it. Idempotent and a no-op when a
  * credentials file is already configured. Keeps the JSON out of the image.
  */
-function materializeVertexServiceAccount(): void {
+export function materializeVertexServiceAccount(): void {
   if (materialized) return;
   materialized = true;
 
@@ -69,7 +69,7 @@ function materializeVertexServiceAccount(): void {
   }
 }
 
-function resolveMode(opts: GeminiClientOptions): GeminiMode {
+export function resolveMode(opts: GeminiClientOptions = {}): GeminiMode {
   if (opts.mode) return opts.mode;
   if (process.env['GOOGLE_VERTEX_PROJECT']?.trim()) return 'vertex-sa';
   if (process.env['GEMINI_VERTEX_API_KEY']?.trim()) return 'vertex';
