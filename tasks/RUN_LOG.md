@@ -108,7 +108,15 @@ Orchestrated from one session using dev-harness agents (implementer → reviewer
   - Re-review: no code blockers. **Still needs `pnpm --filter @testa-platform/agent test:storage-live` against postgres:16 + pgvector + MinIO (0 failed, 0 skipped).**
   - b7-w4 and b6-w2 must re-merge b3 (take b3's `schema.ts` and `units.test.ts`).
 - b7-w4 re-merged b3 `3c313ab` (`1cae451`); full agent suite 1876 passed.
-- **B.6 W2 capture** in progress (`prd008/b6-w2` from b7-w4).
+- **crobot `feat/agent-insights`** (unpushed, Pest tests unrun because `crb-php` is down):
+  - W4 inputs, null numbers on invalid, the agent read route `GET /api/agent/experiments/{id}` (agent key, at least 32 chars, explicit field list, `agent_enabled` only).
+  - Review fixes:
+    - Archiving a started v2 experiment now PUTs `stopped` first, then a DELETE runs 2h later. The delete is guarded by an archive generation counter, so only the newest archive's delete runs.
+    - The PII test now uses real history and asserts exact key sets.
+    - Dispatch notes are visible to staff.
+  - Two new migrations.
+  - Open: one key is used both for crobot calling the agent and for agent reads. A separate inbound read key would be safer (owner decision).
+- **B.6 W2 capture** (`prd008/b6-w2`, head `e633dc0`): built with the crobot agent read route, anti-flicker removal + blank detection, DNS vetting, orphan blob cleanup. Not run against live crobot. Independent review running.
 - **Merge order once Docker is back:** collector (live CH suite ×2, incl. `11e4b90`) → b4-runs (PG suites) → b3-storage (review + PG/pgvector/S3) → b5-w3 → b7-w4. Then crobot `feat/agent-insights` `e46fb2e`+`c92c774` (Pest suites unrun) → crobot `staging`.
 - **Docker is still broken** (checked again): `tp-redis` MISCONF (can't write), `testa_db` not running, and `exec` inside containers fails with I/O errors. The collector, B.4 and B.3 merges are still waiting on a Docker restart.
 
