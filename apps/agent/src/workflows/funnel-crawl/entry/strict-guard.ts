@@ -37,6 +37,7 @@ export interface StrictResponse {
 export interface StrictRoute {
   request(): StrictRequest;
   abort(errorCode?: string): Promise<void>;
+  continue(): Promise<void>;
   fetch(options: {
     url?: string;
     timeout?: number;
@@ -158,6 +159,16 @@ export async function installStrictGuard(
     if (options.isBlocked(request.url(), kind)) {
       if (mainFrame) options.onBlocked?.(request.url(), 'navigation');
       await route.abort('blockedbyclient');
+      return;
+    }
+
+    // Third-party requests carry no agent header and never touch the site's
+    // cookies, so they need no atomic clear/fetch/clear window: let the
+    // browser send them directly instead of queueing them behind the site's
+    // own requests. Their redirect hops are not vetted (main-frame
+    // navigations are never third-party here: those are blocked above).
+    if (!siteHost(request.url())) {
+      await route.continue();
       return;
     }
 

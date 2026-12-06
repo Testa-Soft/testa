@@ -6,7 +6,7 @@ import { promises as fs } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { chromium } from 'playwright';
+import { type Browser, chromium } from 'playwright';
 import { crawl } from '../../../../src/workflows/funnel-crawl/entry/crawl.js';
 import type { Snapshot } from '../../../../src/workflows/funnel-crawl/entry/snapshot.js';
 import { SCREENSHOT_ROOT } from '../../../../src/workflows/funnel-crawl/storage/screenshot-store.js';
@@ -40,7 +40,10 @@ function listen(server: http.Server, host: string): Promise<string> {
 }
 
 /** Main site on 127.0.0.1 and an "off-site" origin on localhost. */
-export async function startFixtureSite(handler: Handler): Promise<FixtureSite> {
+export async function startFixtureSite(
+  handler: Handler,
+  offHandler?: Handler,
+): Promise<FixtureSite> {
   const seen: Seen[] = [];
   const site = { origin: '', offOrigin: '' };
   const wrap =
@@ -52,6 +55,10 @@ export async function startFixtureSite(handler: Handler): Promise<FixtureSite> {
         url: req.url ?? '',
         headers: req.headers,
       });
+      if (name === 'off' && offHandler) {
+        offHandler(req, res, site);
+        return;
+      }
       if (name === 'off') {
         res.setHeader('content-type', 'text/html');
         res.end('<html><body><h1>off-site</h1></body></html>');
@@ -109,6 +116,7 @@ export async function crawlPages(
   runId: string,
   maxPages?: number,
   fetchTimeoutMs?: number,
+  launchBrowser?: () => Promise<Browser>,
 ): Promise<Snapshot> {
   const pages = paths.map((p) => `${origin}${p}`);
   const distinctVisitors = Object.fromEntries(pages.map((p) => [p, 500]));
@@ -125,6 +133,7 @@ export async function crawlPages(
       runId,
       ...(maxPages !== undefined ? { maxPages } : {}),
       ...(fetchTimeoutMs !== undefined ? { fetchTimeoutMs } : {}),
+      ...(launchBrowser ? { launchBrowser } : {}),
       pageEligibility: { distinctVisitors, minDistinctVisitors: 50 },
     },
   );
