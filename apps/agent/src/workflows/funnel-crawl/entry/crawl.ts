@@ -62,7 +62,11 @@ export interface CrawlOptions {
    * means the call is refused (fail closed), never "everything is eligible".
    */
   readonly pageEligibility?: EligibilityOptions;
-  /** Send the agent UA suffix and `X-Testa-Agent` header. Default true. */
+  /**
+   * Send the agent UA suffix and `X-Testa-Agent` header. Default: on for
+   * `pages` (client crawls), off for `discover` (the lead audit must not change
+   * how third-party sites respond).
+   */
   readonly identify?: boolean;
   /** Per-page observations, run after capture. Default: none. */
   readonly observe?: (page: RawPageRecord) => Promise<readonly SnapshotObservation[]>;
@@ -122,7 +126,7 @@ async function runDiscover(
   const context = await browser.newContext(contextOptions);
   try {
     await installRouteGuard(context as unknown as Routable, {
-      identify: opts.identify !== false,
+      identify: opts.identify ?? input.mode === 'pages',
       getOnly: false,
       siteUrl: input.url,
     });
@@ -179,7 +183,7 @@ async function crawlDevice(
     viewportWidth: viewport.width,
     viewportHeight: viewport.height,
   });
-  const identify = opts.identify !== false;
+  const identify = opts.identify ?? input.mode === 'pages';
   if (identify) contextOptions = await withAgentContextOptions(browser, contextOptions);
 
   if (input.mode === 'discover') {

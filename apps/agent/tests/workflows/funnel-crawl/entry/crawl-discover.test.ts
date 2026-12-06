@@ -163,15 +163,14 @@ describe('crawl(): discover mode', () => {
     expect(snapshot.refused).toEqual([]);
 
     // Identity + lifecycle
-    expect((mocks.newContextOptions.at(-1) as { userAgent: string }).userAgent).toBe(
-      'Mozilla/5.0 HeadlessChrome/1 TestaAgent/1.0',
-    );
-    expect(mocks.routes).toEqual(['**/*']);
+    // Audit-style call (no `identify`): browser default UA, no header route.
+    expect((mocks.newContextOptions.at(-1) as { userAgent?: string }).userAgent).toBeUndefined();
+    expect(mocks.routes).toEqual([]);
     expect(context.close).toHaveBeenCalled();
     expect(browser.close).toHaveBeenCalled();
   });
 
-  it('identify:false leaves the browser identity untouched', async () => {
+  it('explicit identify:false also leaves the browser identity untouched', async () => {
     const { browser } = fakeBrowser();
     mocks.runHeuristicCrawl.mockResolvedValue(undefined);
     await crawl(
@@ -186,6 +185,33 @@ describe('crawl(): discover mode', () => {
     );
     expect((mocks.newContextOptions.at(-1) as { userAgent?: string }).userAgent).toBeUndefined();
     expect(mocks.routes).toEqual([]);
+  });
+
+  it('identify:true opts a discover crawl in to the agent identity', async () => {
+    const { browser } = fakeBrowser();
+    mocks.runHeuristicCrawl.mockResolvedValue(undefined);
+    await crawl(
+      { url: 'https://example.com/', mode: 'discover', devices: ['desktop'], subject },
+      {
+        logger,
+        claude,
+        runId: 'run-5',
+        identify: true,
+        launchBrowser: async () => browser as never,
+      },
+    );
+    expect((mocks.newContextOptions.at(-1) as { userAgent: string }).userAgent).toBe(
+      'Mozilla/5.0 HeadlessChrome/1 TestaAgent/1.0',
+    );
+    expect(mocks.routes).toEqual(['**/*']);
+  });
+
+  it('the lead audit call site never passes identify', async () => {
+    const { promises: fsp } = await import('node:fs');
+    const src = await fsp.readFile('src/cro/orchestrator.ts', 'utf8');
+    const call = src.slice(src.indexOf('await crawl('), src.indexOf('await crawl(') + 1200);
+    expect(call).toContain("mode: 'discover'");
+    expect(call).not.toMatch(/identify/);
   });
 
   it('closes the browser even when the loop throws', async () => {
