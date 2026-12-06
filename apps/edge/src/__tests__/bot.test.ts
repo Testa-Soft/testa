@@ -62,6 +62,15 @@ describe('botSignal — Testa agent crawler', () => {
     expect(r.drop).toBe(true);
   });
 
+  it.each(['testaagent/1.0', 'TESTAAGENT/1.0', 'TestaAgent/2.3'])(
+    'the token is matched case-insensitively (%s)',
+    (token) => {
+      const r = botSignal(makeInputs({ userAgent: `${REAL_UAS.macChrome} ${token}` }));
+      expect(r.drop).toBe(true);
+      expect(r.reasons).toEqual(['testa_agent']);
+    },
+  );
+
   it('a UA merely containing "Testa" is not dropped', () => {
     const r = botSignal(makeInputs({ userAgent: `${REAL_UAS.macChrome} TestaFan/1.0` }));
     expect(r.drop).toBe(false);

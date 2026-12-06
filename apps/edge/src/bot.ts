@@ -47,7 +47,7 @@ export const SCORE_THRESHOLD = 30;
  * Its visits must never count as traffic or exposures, so they are DROPPED
  * (not just tagged), even though the UA also looks headless.
  */
-export const TESTA_AGENT_UA_RE = /\bTestaAgent\/\d/;
+export const TESTA_AGENT_UA_RE = /\bTestaAgent\/\d/i;
 
 const HEADLESS_RE = /HeadlessChrome|PhantomJS|Selenium|playwright|puppeteer/i;
 
