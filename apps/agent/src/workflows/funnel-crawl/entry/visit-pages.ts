@@ -191,7 +191,8 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
       const crawled: { page?: Page } = {};
       await installStrictGuard(context as unknown as StrictContext, (u) => sameSite(u, siteHost), {
         identify: args.identify,
-        allowFrame: (frame) => crawled.page === undefined || (frame as Frame).page() === crawled.page,
+        allowFrame: (frame) =>
+          crawled.page === undefined || (frame as Frame).page() === crawled.page,
         isBlocked: (target, kind) => isBlockedUrl(target, kind, url),
         onRedirect: (finalUrl) => {
           redirectedTo = finalUrl;
