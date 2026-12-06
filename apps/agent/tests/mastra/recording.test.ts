@@ -8,7 +8,7 @@
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { getAnthropicGateActive } from '../../src/ai/global-semaphore.js';
-import { OBSERVATION_PROMPT_NAME, createObservationAgent } from '../../src/mastra/agents.js';
+import { createObservationAgent } from '../../src/mastra/agents.js';
 import type { TestaLanguageModel } from '../../src/mastra/models.js';
 import { captureInput, withLlmRecording } from '../../src/mastra/recording.js';
 import { StreamAbortedError } from '../../src/mastra/stream-call.js';
@@ -68,7 +68,11 @@ describe('stream recording outcomes', () => {
           start(c) {
             for (const ch of START) c.enqueue(ch);
             c.enqueue({ type: 'text-end', id: 't1' });
-            c.enqueue({ type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage: USAGE });
+            c.enqueue({
+              type: 'finish',
+              finishReason: { unified: 'stop', raw: 'stop' },
+              usage: USAGE,
+            });
             c.close();
           },
         }),

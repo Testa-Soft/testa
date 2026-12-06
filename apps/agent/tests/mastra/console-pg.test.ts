@@ -11,6 +11,7 @@
 
 import type Anthropic from '@anthropic-ai/sdk';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { getAnthropicGateActive } from '../../src/ai/global-semaphore.js';
 import { installLlmCallRecorder } from '../../src/cro/console/llm-recorder.js';
 import { getCanonicalPrompt, refreshPromptCache } from '../../src/cro/console/prompt-registry.js';
 import { createConsoleRoutes } from '../../src/cro/console/routes.js';
@@ -18,7 +19,6 @@ import { type Db, createCroDatabase, llmCallLogRepo } from '../../src/cro/shared
 import { OBSERVATION_PROMPT_NAME, createObservationAgent } from '../../src/mastra/agents.js';
 import type { TestaLanguageModel } from '../../src/mastra/models.js';
 import { withLlmRecording } from '../../src/mastra/recording.js';
-import { getAnthropicGateActive } from '../../src/ai/global-semaphore.js';
 import { runWithLlmContext } from '../../src/observability/llm-context.js';
 import { setLlmCallRecorder } from '../../src/observability/llm-instrument.js';
 import { PG_URL, assertLocalPgUrl, lastSystemText, makeMockModel } from './helpers.js';
