@@ -234,7 +234,7 @@ export async function dismissPopups(page: Page): Promise<void> {
         const style = window.getComputedStyle(el as Element);
         if (
           (style.position === 'fixed' || style.position === 'absolute') &&
-          parseInt(style.zIndex || '0', 10) > 100
+          Number.parseInt(style.zIndex || '0', 10) > 100
         ) {
           el.remove();
         }

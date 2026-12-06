@@ -168,7 +168,7 @@ async function measureFixedOverlays(page: Page): Promise<FixedOverlayMeasurement
         const style = window.getComputedStyle(el);
         if (style.position !== 'fixed') continue;
         if (style.display === 'none' || style.visibility === 'hidden') continue;
-        if (parseFloat(style.opacity || '1') === 0) continue;
+        if (Number.parseFloat(style.opacity || '1') === 0) continue;
 
         const rect = el.getBoundingClientRect();
         if (rect.width < 1 || rect.height < 1) continue;

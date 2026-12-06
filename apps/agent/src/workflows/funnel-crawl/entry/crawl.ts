@@ -125,11 +125,9 @@ async function runDiscover(
   const session = new CrawlSession(undefined, opts.maxPages ?? 50, opts.sessionOptions);
   const context = await browser.newContext(contextOptions);
   try {
-    await installRouteGuard(context as unknown as Routable, {
-      identify: opts.identify ?? input.mode === 'pages',
-      getOnly: false,
-      siteUrl: input.url,
-    });
+    if (opts.identify === true) {
+      await installRouteGuard(context as unknown as Routable, { siteUrl: input.url });
+    }
     const page = await context.newPage();
     // Polyfill esbuild helpers (see crawler-invariants.md R6)
     await page.addInitScript(`

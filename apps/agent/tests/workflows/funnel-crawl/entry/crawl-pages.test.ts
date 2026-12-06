@@ -168,7 +168,7 @@ describe('crawl(): pages mode against fixture pages', () => {
     expect(seen.every((s) => s.method === 'GET')).toBe(true);
     expect(seen.some((s) => s.url === '/submit')).toBe(false);
     for (const s of seen) {
-      expect(s.headers['cookie']).toBeUndefined();
+      expect(s.headers.cookie).toBeUndefined();
       expect(s.headers['user-agent']).toMatch(/TestaAgent\/1\.0$/);
       expect(s.headers['x-testa-agent']).toBe('1');
     }

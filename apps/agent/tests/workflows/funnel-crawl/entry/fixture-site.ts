@@ -1,0 +1,111 @@
+/**
+ * Local fixture server + `pages`-mode crawl helper for the live (real
+ * Chromium) tests. No network beyond loopback, no LLM.
+ */
+import { promises as fs } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { chromium } from 'playwright';
+import { crawl } from '../../../../src/workflows/funnel-crawl/entry/crawl.js';
+import type { Snapshot } from '../../../../src/workflows/funnel-crawl/entry/snapshot.js';
+import { SCREENSHOT_ROOT } from '../../../../src/workflows/funnel-crawl/storage/screenshot-store.js';
+
+export interface Seen {
+  readonly server: string;
+  readonly method: string;
+  readonly url: string;
+  readonly headers: http.IncomingHttpHeaders;
+}
+
+export interface FixtureSite {
+  readonly origin: string;
+  readonly offOrigin: string;
+  readonly seen: Seen[];
+  close(): Promise<void>;
+}
+
+export type Handler = (
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  site: { origin: string; offOrigin: string },
+) => void;
+
+function listen(server: http.Server, host: string): Promise<string> {
+  return new Promise((resolve) =>
+    server.listen(0, host, () =>
+      resolve(`http://${host}:${(server.address() as AddressInfo).port}`),
+    ),
+  );
+}
+
+/** Main site on 127.0.0.1 and an "off-site" origin on localhost. */
+export async function startFixtureSite(handler: Handler): Promise<FixtureSite> {
+  const seen: Seen[] = [];
+  const site = { origin: '', offOrigin: '' };
+  const wrap =
+    (name: string): http.RequestListener =>
+    (req, res) => {
+      seen.push({
+        server: name,
+        method: req.method ?? '',
+        url: req.url ?? '',
+        headers: req.headers,
+      });
+      if (name === 'off') {
+        res.setHeader('content-type', 'text/html');
+        res.end('<html><body><h1>off-site</h1></body></html>');
+        return;
+      }
+      handler(req, res, site);
+    };
+  const main = http.createServer(wrap('main'));
+  const off = http.createServer(wrap('off'));
+  site.origin = await listen(main, '127.0.0.1');
+  site.offOrigin = await listen(off, 'localhost');
+  return {
+    origin: site.origin,
+    offOrigin: site.offOrigin,
+    seen,
+    close: async () => {
+      await Promise.all(
+        [main, off].map((s) => new Promise<void>((resolve) => s.close(() => resolve()))),
+      );
+    },
+  };
+}
+
+export async function canLaunchChromium(): Promise<boolean> {
+  try {
+    const browser = await chromium.launch({ headless: true });
+    await browser.close();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const logger = { info: () => {}, warning: () => {}, error: () => {} };
+
+export async function crawlPages(
+  origin: string,
+  paths: readonly string[],
+  runId: string,
+): Promise<Snapshot> {
+  const pages = paths.map((p) => `${origin}${p}`);
+  const distinctVisitors = Object.fromEntries(pages.map((p) => [p, 500]));
+  return crawl(
+    {
+      url: origin,
+      mode: 'pages',
+      pages,
+      devices: ['desktop'],
+      subject: { kind: 'project', id: 'proj_1' },
+    },
+    { logger, runId, pageEligibility: { distinctVisitors, minDistinctVisitors: 50 } },
+  );
+}
+
+export async function removeRun(runId: string): Promise<void> {
+  await fs.rm(path.join(SCREENSHOT_ROOT, runId), { recursive: true, force: true });
+}

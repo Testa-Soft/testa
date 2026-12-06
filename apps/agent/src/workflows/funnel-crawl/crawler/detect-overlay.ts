@@ -40,7 +40,7 @@ export async function detectOverlay(page: Page): Promise<OverlayInfo | null> {
           style.display !== 'none' &&
           style.visibility !== 'hidden' &&
           (style.position === 'fixed' || style.position === 'absolute') &&
-          parseInt(style.zIndex || '0', 10) > 50
+          Number.parseInt(style.zIndex || '0', 10) > 50
         ) {
           return {
             type: 'modal' as const,

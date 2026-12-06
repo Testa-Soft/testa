@@ -7,8 +7,9 @@ import { isSameSite } from '../crawler/url-policy.js';
 import type { RawPageRecord } from '../schemas.js';
 import type { ScreenshotStore } from '../storage/screenshot-store.js';
 import type { CrawlerLogger } from '../types.js';
-import { type Routable, installRouteGuard } from './agent-identity.js';
+import { sameSite } from './agent-identity.js';
 import { type FailedUrl, type PageDigest, type RefusedUrl, digestFromText } from './snapshot.js';
+import { NO_COOKIE_SCRIPT, type StrictContext, installStrictGuard } from './strict-guard.js';
 import { checkUrlSafety } from './url-eligibility.js';
 
 const NAV_TIMEOUT_MS = 30_000;
@@ -88,11 +89,9 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
     });
     let blockedUrl: string | undefined;
     try {
-      await installRouteGuard(context as unknown as Routable, {
+      const siteHost = new URL(url).hostname;
+      await installStrictGuard(context as unknown as StrictContext, (u) => sameSite(u, siteHost), {
         identify: args.identify,
-        getOnly: true,
-        stripCookies: true,
-        siteUrl: url,
         blockNavigation: (target) => !isAllowedHop(target, url),
         onBlocked: (target) => {
           blockedUrl = target;
@@ -101,6 +100,7 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
       const page = await context.newPage();
       await page.addInitScript(ESBUILD_POLYFILL);
       await page.addInitScript(NO_SUBMIT_SCRIPT);
+      await page.addInitScript(NO_COOKIE_SCRIPT);
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT_MS });
       await waitForSettle(page).catch(() => {});
 

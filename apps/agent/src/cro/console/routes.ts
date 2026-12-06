@@ -394,8 +394,8 @@ export function createConsoleRoutes(db: Db, appUrl: string, anthropic?: Anthropi
       const tasksWithStatus = tasks.map((t) => {
         const startedIso = toIso(t.started_at);
         const completedIso = toIso(t.completed_at);
-        const startedMs = startedIso ? new Date(startedIso).getTime() : NaN;
-        const completedMs = completedIso ? new Date(completedIso).getTime() : NaN;
+        const startedMs = startedIso ? new Date(startedIso).getTime() : Number.NaN;
+        const completedMs = completedIso ? new Date(completedIso).getTime() : Number.NaN;
         const startedFinite = Number.isFinite(startedMs);
         const completedFinite = Number.isFinite(completedMs);
         const elapsedMs =
@@ -405,7 +405,7 @@ export function createConsoleRoutes(db: Db, appUrl: string, anthropic?: Anthropi
               ? now - startedMs
               : null;
         const lastCallIso = toIso(latestCallByTask[t.name] ?? null);
-        const lastCallMs = lastCallIso ? new Date(lastCallIso).getTime() : NaN;
+        const lastCallMs = lastCallIso ? new Date(lastCallIso).getTime() : Number.NaN;
         const lastCallAgeMs = Number.isFinite(lastCallMs) ? now - lastCallMs : null;
 
         // effectiveStatus widens the persisted status with two derived states:

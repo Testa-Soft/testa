@@ -41,19 +41,19 @@ export function parseRangeToNumber(range: string): number {
 
   if (clean.toLowerCase().includes('over')) {
     const match = clean.match(/\d+/);
-    return match ? parseInt(match[0], 10) : 0;
+    return match ? Number.parseInt(match[0], 10) : 0;
   }
 
   if (clean.toLowerCase().includes('less than')) {
     const match = clean.match(/\d+/);
-    return match ? parseInt(match[0], 10) / 2 : 0;
+    return match ? Number.parseInt(match[0], 10) / 2 : 0;
   }
 
-  const parts = clean.split('-').map((p) => parseInt(p.trim(), 10));
+  const parts = clean.split('-').map((p) => Number.parseInt(p.trim(), 10));
   if (parts.length === 2 && !isNaN(parts[0]!) && !isNaN(parts[1]!)) {
     return (parts[0]! + parts[1]!) / 2;
   }
 
   const singleMatch = clean.match(/\d+/);
-  return singleMatch ? parseInt(singleMatch[0], 10) : 0;
+  return singleMatch ? Number.parseInt(singleMatch[0], 10) : 0;
 }

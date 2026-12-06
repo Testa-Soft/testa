@@ -48,7 +48,7 @@ function verifySlackSignature(
 
   // Reject requests older than 5 minutes
   const fiveMinutesAgo = Math.floor(Date.now() / 1000) - 300;
-  if (parseInt(timestamp, 10) < fiveMinutesAgo) {
+  if (Number.parseInt(timestamp, 10) < fiveMinutesAgo) {
     throw new ValidationError('Slack request too old');
   }
 
