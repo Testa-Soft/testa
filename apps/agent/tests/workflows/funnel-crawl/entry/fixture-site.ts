@@ -7,7 +7,7 @@ import { promises as fs } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { type Browser, chromium } from 'playwright';
+import type { Browser } from 'playwright';
 import { launchCookieFreeBrowser } from '../../../../src/workflows/funnel-crawl/entry/cookie-free-browser.js';
 import { crawl } from '../../../../src/workflows/funnel-crawl/entry/crawl.js';
 import type { Snapshot } from '../../../../src/workflows/funnel-crawl/entry/snapshot.js';
@@ -108,7 +108,8 @@ export async function startFixtureSite(
 
 export async function canLaunchChromium(): Promise<boolean> {
   try {
-    const browser = await chromium.launch({ headless: true });
+    // Pages mode needs the full Chromium (cookie-free profile), not the headless shell.
+    const browser = await launchCookieFreeBrowser();
     await browser.close();
     return true;
   } catch {

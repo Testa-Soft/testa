@@ -11,7 +11,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   type FixtureSite,
   crawlPages,
-  launchAllowingLoopback,
   removeRun,
   requireChromium,
   startFixtureSite,
@@ -257,5 +256,3 @@ describe('individual channels', () => {
     }
   }, 120_000);
 });
-
-export { INVENTORY_PAGE, launchAllowingLoopback };
