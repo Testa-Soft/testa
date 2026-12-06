@@ -26,7 +26,7 @@
 // Names that don't contain "bot": crawlers, previews, SEO tools, headless
 // browsers, uptime monitors, and script HTTP clients.
 const NAMED_CRAWLER_RE =
-  /crawler|spider|crawling|slurp|baiduspider|bingpreview|facebookexternalhit|whatsapp|skypeuripreview|screaming frog|bytespider|headlesschrome|phantomjs|lighthouse|pagespeed|pingdom|uptimerobot|statuscake|site24x7|newrelicpinger|mediapartners-google|apis-google|googleother|google-inspectiontool|chatgpt-user|curl\/|wget\/|python-requests|python-urllib|libwww|httpclient|okhttp|go-http-client|node-fetch|axios\/|java\//i;
+  /crawler|spider|crawling|slurp|baiduspider|bingpreview|facebookexternalhit|whatsapp|skypeuripreview|screaming frog|bytespider|headlesschrome|phantomjs|lighthouse|pagespeed|pingdom|uptimerobot|statuscake|site24x7|newrelicpinger|mediapartners-google|apis-google|googleother|google-inspectiontool|chatgpt-user|curl\/|wget\/|python-requests|python-urllib|libwww|httpclient|okhttp|go-http-client|node-fetch|axios\/|java\/|testaagent\//i;
 
 // Generic "bot" with a boundary AFTER it ("Googlebot/2.1", "Twitterbot",
 // "DuckDuckBot-…") and a lookbehind excluding Cubot phones — the classic
