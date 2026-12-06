@@ -97,6 +97,18 @@ Orchestrated from one session using dev-harness agents (implementer → reviewer
   - Full agent suite: 1780 passed.
   - Known guard limits are listed in `tasks/phase-B/B.7-contract.md`.
 - **B.5 W3** HEAD `cf16153` (exact counts in templates); full agent suite: 1483 passed.
+- **B.3 storage:** first review CHANGES NEEDED. Fixed in `b1acff9..3c313ab`:
+  - Tests now warn loudly when skipped; `test:storage-live` fails on a skip.
+  - Retention takes a `FOR UPDATE` per snapshot and only deletes keys under `leads/{auditId}/`.
+  - `screenshot_keys` has a fixed shape.
+  - Constraint fingerprints mean an unchanged boot runs no DDL.
+  - Upserts check the tenant.
+  - Only image content types are stored.
+  - URLs are scrubbed (vendored `pii.ts` + parity test).
+  - Re-review: no code blockers. **Still needs `pnpm --filter @testa-platform/agent test:storage-live` against postgres:16 + pgvector + MinIO (0 failed, 0 skipped).**
+  - b7-w4 and b6-w2 must re-merge b3 (take b3's `schema.ts` and `units.test.ts`).
+- b7-w4 re-merged b3 `3c313ab` (`1cae451`); full agent suite 1876 passed.
+- **B.6 W2 capture** in progress (`prd008/b6-w2` from b7-w4).
 - **Merge order once Docker is back:** collector (live CH suite ×2, incl. `11e4b90`) → b4-runs (PG suites) → b3-storage (review + PG/pgvector/S3) → b5-w3 → b7-w4. Then crobot `feat/agent-insights` `e46fb2e`+`c92c774` (Pest suites unrun) → crobot `staging`.
 - **Docker is still broken** (checked again): `tp-redis` MISCONF (can't write), `testa_db` not running, and `exec` inside containers fails with I/O errors. The collector, B.4 and B.3 merges are still waiting on a Docker restart.
 
