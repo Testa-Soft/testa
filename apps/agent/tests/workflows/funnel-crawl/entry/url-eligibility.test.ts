@@ -124,3 +124,74 @@ describe('checkUrlSafety (redirect targets)', () => {
     expect(checkUrlSafety('https://shop.example.com/login?next=/pricing').eligible).toBe(false);
   });
 });
+
+describe('checkUrlEligibility: reviewer examples (must be refused)', () => {
+  it.each([
+    'https://shop.com/%6C%6F%67%69%6E',
+    'https://shop.com/%252Flogin',
+    'https://shop.com/%25252Flogin',
+    'https://shop.com/LOGIN',
+    'https://shop.com/myaccount',
+    'https://shop.com/MyAccount',
+    'https://shop.com/forgotpassword',
+    'https://shop.com/resetpassword',
+    'https://shop.com/passwordreset',
+    'https://shop.com/ordersummary',
+    'https://shop.com/orderstatus',
+    'https://shop.com/product;jsessionid=A1B2C3D4E5F6A7B8C9D0',
+    'https://shop.com/product;JSESSIONID=1',
+    'https://shop.com/p?jsessionid=abc',
+    'https://shop.com/p?SID=1',
+    'https://shop.com/p?sessionid=1',
+    'https://shop.com./login',
+    'https://user:pw@shop.com/',
+    'https://shop.com@evil.com/',
+    'https://shop.com/#access_token=abc&type=recovery',
+    'https://shop.com/welcome#token=abcdef',
+    'https://shop.com/welcome#code=1',
+    'https://shop.com/welcome#key=1',
+    'https://shop.com/welcome#type=recovery',
+    'https://shop.com/?reset_token=abc',
+    'https://shop.com/?resetToken=abc',
+    'https://shop.com/?t=Zx8kP2qLm9Rt4Vb7',
+    'https://shop.com/?customer_email=a%40b.c',
+    'https://shop.com/?uid=123',
+    'https://shop.com/?order_id=123',
+    'https://shop.com/?key%3D=1',
+    'https://shop.com/?PHPSESSION=1',
+    'https://shop.com/magic/k3j4h5g6f7d8s9a0',
+    'https://shop.com/signin.aspx',
+    'https://shop.com/thank_you',
+    'https://shop.com/order-received/123?key=wc_order_x',
+    'https://shop.com/confirm',
+    'https://shop.com/confirm-email',
+    'https://shop.com/activate',
+    'https://shop.com/activate-account',
+    'https://shop.com/invite/x',
+    'https://shop.com/en-US/Login',
+    'HTTPS://SHOP.COM/Account',
+    'https://shop.com/wp-admin/',
+    'https://shop.com/profile',
+  ])('%s', (url) => {
+    expect(check(url).eligible).toBe(false);
+  });
+});
+
+describe('checkUrlEligibility: reviewer examples (must stay eligible)', () => {
+  it.each([
+    'https://shop.com:8443/pricing',
+    'https://xn--bcher-kva.de/b%C3%BCcher',
+    'https://shop.com/checkout',
+    'https://shop.com/cart',
+    'https://shop.com/register',
+    'https://shop.com/signup',
+    'https://shop.com/designing-better-pages',
+    'https://shop.com/accounting-software',
+    'https://shop.com/blog/ordering-pizza-online',
+    'https://shop.com/how-to-improve-your-conversion-rate-in-2026',
+    'https://shop.com/?utm_campaign=black-friday-2026&page=2',
+    'https://shop.com/?sort=price&inside=1',
+  ])('%s', (url) => {
+    expect(check(url)).toEqual({ url, eligible: true, reasons: [] });
+  });
+});
