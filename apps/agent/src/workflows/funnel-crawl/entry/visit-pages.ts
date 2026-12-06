@@ -82,6 +82,42 @@ export interface VisitPagesResult {
   readonly refused: readonly RefusedUrl[];
   readonly failed: readonly FailedUrl[];
   readonly skipped: readonly SkippedUrl[];
+  /** Requested URL of each captured page, by `seq` (differs from the record's URL after a redirect). */
+  readonly requested: ReadonlyMap<number, string>;
+}
+
+const MAX_NAV_REDIRECTS = 10;
+
+/**
+ * `page.goto` that follows main-frame redirects by hand: the guard aborts a
+ * redirected navigation and reports the vetted final URL, which is opened
+ * with a fresh `goto`. Loops and long chains fail.
+ */
+async function gotoFollowingRedirects(
+  page: {
+    goto(
+      url: string,
+      options: { waitUntil: 'domcontentloaded'; timeout: number },
+    ): Promise<unknown>;
+  },
+  url: string,
+  takeRedirect: () => string | undefined,
+): Promise<void> {
+  const seen = new Set<string>();
+  let target = url;
+  for (let i = 0; i <= MAX_NAV_REDIRECTS; i++) {
+    seen.add(target);
+    try {
+      await page.goto(target, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT_MS });
+      return;
+    } catch (err) {
+      const next = takeRedirect();
+      if (next === undefined) throw err;
+      if (seen.has(next)) throw new Error(`redirect loop at ${next}`);
+      target = next;
+    }
+  }
+  throw new Error(`more than ${MAX_NAV_REDIRECTS} redirects from ${url}`);
 }
 
 interface Blocked {
@@ -120,6 +156,7 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
   const refused: RefusedUrl[] = [];
   const failed: FailedUrl[] = [];
   const skipped: SkippedUrl[] = [];
+  const requested = new Map<number, string>();
 
   for (const url of args.urls) {
     const context = await args.browser.newContext({
@@ -128,12 +165,16 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
       serviceWorkers: 'block',
     });
     let blocked: Blocked | undefined;
+    let redirectedTo: string | undefined;
     let closing = false;
     try {
       const siteHost = new URL(url).hostname;
       await installStrictGuard(context as unknown as StrictContext, (u) => sameSite(u, siteHost), {
         identify: args.identify,
         isBlocked: (target, kind) => isBlockedUrl(target, kind, url),
+        onRedirect: (finalUrl) => {
+          redirectedTo = finalUrl;
+        },
         onBlocked: (target, via) => {
           blocked ??= { url: target, via };
         },
@@ -149,7 +190,11 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
       await page.addInitScript(ESBUILD_POLYFILL);
       await page.addInitScript(NO_SUBMIT_SCRIPT);
       await page.addInitScript(NO_COOKIE_SCRIPT);
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT_MS });
+      await gotoFollowingRedirects(page, url, () => {
+        const next = redirectedTo;
+        redirectedTo = undefined;
+        return next;
+      });
       await waitForSettle(page).catch(() => {});
       if (blocked) {
         refused.push({ url, reasons: [refusalReason(blocked, url)] });
@@ -183,6 +228,7 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
       const record = args.session.getPages().find((p) => p.seq === result.pageSeq);
       if (record) {
         records.push(record);
+        requested.set(record.seq, url);
         digests.set(record.seq, digestFromText(snapshot.bodyText, snapshot.headings));
       }
     } catch (err) {
@@ -202,5 +248,5 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
     }
   }
 
-  return { records, digests, refused, failed, skipped };
+  return { records, digests, refused, failed, skipped, requested };
 }

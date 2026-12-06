@@ -250,6 +250,9 @@ async function crawlDevice(
         runId: store.runId,
         digest,
         observations: await observe(opts, record),
+        ...(visited.requested.has(record.seq)
+          ? { requestedUrl: visited.requested.get(record.seq) as string }
+          : {}),
       }),
     );
   }

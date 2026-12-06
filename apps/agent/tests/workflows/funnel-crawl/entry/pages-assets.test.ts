@@ -38,8 +38,12 @@ beforeAll(async () => {
     }
     res.setHeader('content-type', 'text/html');
     res.end(
-      `<html><head><title>Assets</title>${ASSETS.filter((a) => a.includes('.css')).map((a) => `<link rel="stylesheet" href="${a}">`).join('')}
-        ${ASSETS.filter((a) => a.includes('.js')).map((a) => `<script src="${a}"></script>`).join('')}
+      `<html><head><title>Assets</title>${ASSETS.filter((a) => a.includes('.css'))
+        .map((a) => `<link rel="stylesheet" href="${a}">`)
+        .join('')}
+        ${ASSETS.filter((a) => a.includes('.js'))
+          .map((a) => `<script src="${a}"></script>`)
+          .join('')}
         </head><body><h1>Assets</h1><p>text</p>
         <img src="/account/avatar.png"><img src="/logout"></body></html>`,
     );

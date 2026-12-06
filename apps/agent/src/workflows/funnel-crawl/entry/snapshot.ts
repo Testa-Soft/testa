@@ -39,7 +39,10 @@ export interface PageDigest {
 
 export interface SnapshotPage {
   readonly seq: number;
+  /** The URL the page was captured at: the final URL after any redirect. */
   readonly url: string;
+  /** The URL that was requested (equals `url` unless it redirected). */
+  readonly requested_url: string;
   readonly page_type: string;
   readonly device: CrawlDevice;
   readonly title: string;
@@ -140,11 +143,13 @@ export function toSnapshotPage(args: {
   readonly runId: string;
   readonly digest: PageDigest;
   readonly observations: readonly SnapshotObservation[];
+  readonly requestedUrl?: string;
 }): SnapshotPage {
   const { record, device, runId, digest, observations } = args;
   return {
     seq: record.seq,
     url: record.url,
+    requested_url: args.requestedUrl ?? record.url,
     page_type: record.pageType,
     device,
     title: record.title,

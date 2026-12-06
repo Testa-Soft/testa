@@ -31,6 +31,24 @@ beforeAll(async () => {
     if (url === '/ok1') return redirect('/ok2');
     if (url === '/ok2') return redirect('/final-page');
     if (url === '/leave') return redirect(`${s.offOrigin}/landing`);
+    if (url === '/shop') {
+      res.writeHead(301, { location: '/shop/' });
+      res.end();
+      return;
+    }
+    if (url === '/en') return redirect('/en/shop/');
+    if (url === '/loop-a') return redirect('/loop-b');
+    if (url === '/loop-b') return redirect('/loop-a');
+    if (url.endsWith('/style.css')) {
+      res.setHeader('content-type', 'text/css');
+      res.end('h1{color:blue}');
+      return;
+    }
+    if (url === '/shop/' || url === '/en/shop/') {
+      res.setHeader('content-type', 'text/html');
+      res.end(page(url, '<link rel="stylesheet" href="style.css">'));
+      return;
+    }
     res.setHeader('content-type', 'text/html');
     if (url === '/js-block') {
       res.end(page('js-block', '<script>setTimeout(()=>{location.href="/login"},50)</script>'));
@@ -120,5 +138,33 @@ describe('pages mode vets every hop and navigation', () => {
     expect(snap.skipped).toEqual([{ url: `${site.origin}/two`, reason: 'page_cap' }]);
     expect(snap.refused).toEqual([]);
     await removeRun(`${runId}-g`);
+  }, 120_000);
+
+  it.each([
+    ['/shop', '/shop/'],
+    ['/en', '/en/shop/'],
+  ])(
+    'redirect %s -> %s: relative assets resolve against the final URL',
+    async (from, to, ctx) => {
+      if (!canLaunch) ctx.skip();
+      const id = `${runId}-r${from.replace('/', '')}`;
+      const snap = await crawlPages(site.origin, [from], id);
+      expect(snap.refused).toEqual([]);
+      expect(snap.pages).toHaveLength(1);
+      expect(snap.pages[0]?.url).toBe(`${site.origin}${to}`);
+      expect(snap.pages[0]?.requested_url).toBe(`${site.origin}${from}`);
+      expect(paths()).toContain(`main:${to}style.css`);
+      expect(paths()).not.toContain('main:/style.css');
+      await removeRun(id);
+    },
+    120_000,
+  );
+
+  it('a redirect loop fails the page instead of hanging', async (ctx) => {
+    if (!canLaunch) ctx.skip();
+    const snap = await crawlPages(site.origin, ['/loop-a'], `${runId}-loop`);
+    expect(snap.pages).toEqual([]);
+    expect(snap.failed.map((f) => f.url)).toEqual([`${site.origin}/loop-a`]);
+    await removeRun(`${runId}-loop`);
   }, 120_000);
 });

@@ -71,6 +71,13 @@ export interface StrictGuardOptions {
    * Blocked subresources and iframes are aborted silently.
    */
   readonly onBlocked?: (url: string, via: 'navigation' | 'redirect') => void;
+  /**
+   * A main-frame navigation ended in a redirect. The navigation is aborted
+   * (fulfilling it would leave the page on the requested URL, so relative
+   * assets would resolve against the wrong base) and the vetted final URL is
+   * reported; the caller opens it with a fresh `goto`.
+   */
+  readonly onRedirect?: (finalUrl: string) => void;
   /** Per `route.fetch` timeout. Default {@link DEFAULT_FETCH_TIMEOUT_MS}. */
   readonly fetchTimeoutMs?: number;
   /**
@@ -110,8 +117,9 @@ function outgoingHeaders(
 /**
  * Chromium follows redirects of an intercepted request itself, without
  * calling the handler again, so each hop is followed here by hand
- * (`maxRedirects: 0`), vetted, and only the final non-3xx response is
- * fulfilled. The page therefore keeps the originally requested URL.
+ * (`maxRedirects: 0`) and vetted. A subresource gets the final non-3xx
+ * response fulfilled; a redirected main-frame navigation is aborted and the
+ * final URL handed to `onRedirect`, so the page's base URL is the final one.
  */
 export async function installStrictGuard(
   context: StrictContext,
@@ -155,6 +163,7 @@ export async function installStrictGuard(
 
     const baseHeaders = await request.allHeaders();
     let current = request.url();
+    const visited = new Set<string>([current]);
     for (let hop = 0; hop <= MAX_HOPS; hop++) {
       // clear -> fetch -> clear must be atomic: a parallel fetch's Set-Cookie
       // would otherwise sit in the jar while this one is sent.
@@ -178,8 +187,18 @@ export async function installStrictGuard(
           await route.abort('blockedbyclient');
           return;
         }
+        if (visited.has(target)) {
+          await route.abort('failed');
+          return;
+        }
+        visited.add(target);
         current = target;
         continue;
+      }
+      if (mainFrame && current !== request.url() && options.onRedirect) {
+        options.onRedirect(current);
+        await route.abort('aborted');
+        return;
       }
       await route.fulfill({ response, headers: withoutSetCookie(response.headers()) });
       return;
