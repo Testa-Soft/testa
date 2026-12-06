@@ -10,6 +10,7 @@ import type { RawPageRecord } from '../schemas.js';
 import { ScreenshotStore } from '../storage/screenshot-store.js';
 import type { CrawlerLogger } from '../types.js';
 import { type Routable, installRouteGuard, withAgentContextOptions } from './agent-identity.js';
+import { launchCookieFreeBrowser } from './cookie-free-browser.js';
 import {
   type CrawlDevice,
   type CrawlInput,
@@ -281,7 +282,8 @@ export async function crawl(input: CrawlInput, opts: CrawlOptions): Promise<Snap
   const releaseBrowserSlot = await acquireBrowserSlot();
   let browser: Browser;
   try {
-    browser = await (opts.launchBrowser?.() ?? chromium.launch({ headless: true }));
+    browser = await (opts.launchBrowser?.() ??
+      (input.mode === 'pages' ? launchCookieFreeBrowser() : chromium.launch({ headless: true })));
   } catch (err) {
     releaseBrowserSlot();
     throw err;

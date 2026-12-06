@@ -153,6 +153,8 @@ function refusalReason(blocked: Blocked, origin: string): RefusedUrl['reasons'][
  */
 function isBlockedUrl(target: string, kind: HopKind, origin: string): boolean {
   if (kind === 'navigation') return !isAllowedHop(target, origin);
+  // An iframe may load off-site, but a same-site one is a page: strict page rule.
+  if (kind === 'subframe') return !isOffSite(target, origin) && !checkUrlSafety(target).eligible;
   return !isOffSite(target, origin) && isAuthSubresource(target);
 }
 

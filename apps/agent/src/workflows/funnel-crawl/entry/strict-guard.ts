@@ -1,4 +1,5 @@
 import { AGENT_HEADER_NAME, AGENT_HEADER_VALUE } from './agent-identity.js';
+import { sanitizedResponseHeaders } from './response-headers.js';
 
 /**
  * Strict request guard for `pages` mode (client crawls).
@@ -13,12 +14,20 @@ import { AGENT_HEADER_NAME, AGENT_HEADER_VALUE } from './agent-identity.js';
  *     slipped in is ever sent.
  */
 
+/**
+ * Init script: cookies and the side channels that bypass request routing.
+ * `document.cookie` is a no-op, `cookieStore` is gone (it sets cookies that a
+ * WebSocket handshake would carry), and `SharedWorker` is gone (its requests
+ * are not routed, so they carry neither the agent UA nor the agent header).
+ */
 export const NO_COOKIE_SCRIPT = `
   Object.defineProperty(Document.prototype, 'cookie', {
     configurable: true,
     get: function () { return ''; },
     set: function () {},
   });
+  try { Object.defineProperty(window, 'cookieStore', { value: undefined, configurable: true }); } catch (e) {}
+  try { Object.defineProperty(window, 'SharedWorker', { value: undefined, configurable: true }); } catch (e) {}
 `;
 
 export interface StrictRequest {
@@ -49,20 +58,33 @@ export interface StrictRoute {
   }): Promise<void>;
 }
 
+export interface StrictWebSocketRoute {
+  url(): string;
+  close(options?: { code?: number; reason?: string }): Promise<void>;
+}
+
 export interface StrictContext {
   route(url: string, handler: (route: StrictRoute) => Promise<void> | void): Promise<void>;
+  routeWebSocket(
+    url: RegExp,
+    handler: (ws: StrictWebSocketRoute) => Promise<void> | void,
+  ): Promise<void>;
   clearCookies(): Promise<void>;
 }
 
-export type HopKind = 'navigation' | 'subresource';
+/**
+ * `navigation` = main-frame navigation; `subframe` = an iframe's navigation
+ * (may go off-site, but a same-site one is a page and gets the page rule);
+ * `subresource` = everything else.
+ */
+export type HopKind = 'navigation' | 'subframe' | 'subresource';
 
 export interface StrictGuardOptions {
   /** Add `X-Testa-Agent` to same-site requests. */
   readonly identify: boolean;
   /**
    * Return true to block a URL. Called for the request itself and for every
-   * redirect hop. `navigation` = main-frame navigation; `subresource` covers
-   * everything else, including iframes (which may load off-site).
+   * redirect hop, with the {@link HopKind} of the original request.
    */
   readonly isBlocked: (url: string, kind: HopKind) => boolean;
   /**
@@ -79,6 +101,8 @@ export interface StrictGuardOptions {
    * fresh `goto`, which comes back through this guard for the next hop.
    */
   readonly onRedirect?: (finalUrl: string) => void;
+  /** A WebSocket was refused (sockets are never opened in pages mode). */
+  readonly onSocketBlocked?: (url: string) => void;
   /** Per `route.fetch` timeout. Default {@link DEFAULT_FETCH_TIMEOUT_MS}. */
   readonly fetchTimeoutMs?: number;
   /**
@@ -91,14 +115,6 @@ export interface StrictGuardOptions {
 export const DEFAULT_FETCH_TIMEOUT_MS = 10_000;
 
 const MAX_HOPS = 10;
-
-function withoutSetCookie(headers: Record<string, string>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [name, value] of Object.entries(headers)) {
-    if (name.toLowerCase() !== 'set-cookie') out[name] = value;
-  }
-  return out;
-}
 
 function outgoingHeaders(
   all: Record<string, string>,
@@ -135,6 +151,11 @@ export async function installStrictGuard(
     return run;
   };
   const fetchTimeout = options.fetchTimeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
+  // WebSocket handshakes are not seen by `route()`: refuse every socket.
+  await context.routeWebSocket(/.*/, async (ws) => {
+    options.onSocketBlocked?.(ws.url());
+    await ws.close({ code: 1008, reason: 'blocked' }).catch(() => {});
+  });
   await context.route('**/*', async (route) => {
     try {
       await handle(route);
@@ -187,7 +208,7 @@ export async function installStrictGuard(
     }
     const isNav = request.isNavigationRequest();
     const mainFrame = isNav && request.frame().parentFrame() === null;
-    const kind: HopKind = mainFrame ? 'navigation' : 'subresource';
+    const kind: HopKind = mainFrame ? 'navigation' : isNav ? 'subframe' : 'subresource';
 
     if (options.isBlocked(request.url(), kind)) {
       if (mainFrame) options.onBlocked?.(request.url(), 'navigation');
@@ -223,7 +244,7 @@ export async function installStrictGuard(
         current = target;
         continue;
       }
-      await route.fulfill({ response, headers: withoutSetCookie(response.headers()) });
+      await route.fulfill({ response, headers: sanitizedResponseHeaders(response.headers()) });
       return;
     }
     await route.abort('failed');

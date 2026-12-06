@@ -2,11 +2,13 @@
  * Local fixture server + `pages`-mode crawl helper for the live (real
  * Chromium) tests. No network beyond loopback, no LLM.
  */
+import crypto from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { type Browser, chromium } from 'playwright';
+import { launchCookieFreeBrowser } from '../../../../src/workflows/funnel-crawl/entry/cookie-free-browser.js';
 import { crawl } from '../../../../src/workflows/funnel-crawl/entry/crawl.js';
 import type { Snapshot } from '../../../../src/workflows/funnel-crawl/entry/snapshot.js';
 import { SCREENSHOT_ROOT } from '../../../../src/workflows/funnel-crawl/storage/screenshot-store.js';
@@ -45,6 +47,7 @@ export async function startFixtureSite(
   offHandler?: Handler,
 ): Promise<FixtureSite> {
   const seen: Seen[] = [];
+  const upgraded = new Set<import('node:stream').Duplex>();
   const site = { origin: '', offOrigin: '' };
   const wrap =
     (name: string): http.RequestListener =>
@@ -68,6 +71,24 @@ export async function startFixtureSite(
     };
   const main = http.createServer(wrap('main'));
   const off = http.createServer(wrap('off'));
+  // WebSocket handshakes are recorded too (method `WS`) and accepted, with a
+  // Set-Cookie, so a leaked socket shows up as a hit.
+  for (const [name, server] of [
+    ['main', main],
+    ['off', off],
+  ] as const) {
+    server.on('upgrade', (req, socket) => {
+      upgraded.add(socket);
+      seen.push({ server: name, method: 'WS', url: req.url ?? '', headers: req.headers });
+      const accept = crypto
+        .createHash('sha1')
+        .update(`${String(req.headers['sec-websocket-key'])}258EAFA5-E914-47DA-95CA-C5AB0DC65B11`)
+        .digest('base64');
+      socket.write(
+        `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSet-Cookie: wsc=1; Path=/\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+      );
+    });
+  }
   site.origin = await listen(main, '127.0.0.1');
   site.offOrigin = await listen(off, 'localhost');
   return {
@@ -75,6 +96,9 @@ export async function startFixtureSite(
     offOrigin: site.offOrigin,
     seen,
     close: async () => {
+      main.closeAllConnections();
+      off.closeAllConnections();
+      for (const socket of upgraded) socket.destroy();
       await Promise.all(
         [main, off].map((s) => new Promise<void>((resolve) => s.close(() => resolve()))),
       );
@@ -113,10 +137,10 @@ export async function requireChromium(
  * "off-site" fixture host is loopback too; real third parties are not).
  */
 export function launchAllowingLoopback(): Promise<Browser> {
-  return chromium.launch({
-    headless: true,
-    args: ['--disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessPermissionPrompt'],
-  });
+  return launchCookieFreeBrowser([
+    'LocalNetworkAccessChecks',
+    'PrivateNetworkAccessPermissionPrompt',
+  ]);
 }
 
 const logger = { info: () => {}, warning: () => {}, error: () => {} };
