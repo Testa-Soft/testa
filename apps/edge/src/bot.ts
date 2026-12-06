@@ -10,6 +10,9 @@ import { BOT_ASN_BLOCKLIST } from './data/asn-bad-list.ts';
  *   - `verifiedBot`         → DROP the event entirely (don't forward to collector).
  *                              Caller returns 204 anyway so customer-side code
  *                              can't probe whether their traffic is being filtered.
+ *   - `TestaAgent/` UA      → DROP, same as verifiedBot. This is Testa's own
+ *                              crawler (apps/agent); its visits must never count
+ *                              as traffic or exposures.
  *   - heuristic hits        → TAG with `is_bot=1`, still forward.
  *                              Dashboards can include or exclude bots at query time.
  *
@@ -29,7 +32,7 @@ export interface BotResult {
   score: number;
   /** Which heuristics fired, in stable order. */
   reasons: string[];
-  /** When true, the worker MUST NOT forward this event. Currently set only on verifiedBot. */
+  /** When true, the worker MUST NOT forward this event. Set for verifiedBot and for Testa's own agent crawler (`TestaAgent/` UA). */
   drop: boolean;
 }
 
