@@ -270,6 +270,10 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
       });
     } finally {
       closing = true;
+      // Closing tears routing down before the page's unload handlers run, and
+      // inline `onpagehide=` attributes cannot be removed by the init script.
+      // Offline first: whatever such a handler sends goes nowhere.
+      await context.setOffline(true).catch(() => {});
       // Wait for in-flight route handlers before closing, so a pending fetch
       // cannot reject into the void.
       await context.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});

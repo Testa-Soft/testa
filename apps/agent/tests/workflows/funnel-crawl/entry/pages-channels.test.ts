@@ -25,6 +25,20 @@ const DENIED_PATH = /account|logout|login|\/reset|order\/|confirmation/;
 let site: FixtureSite;
 let canLaunch = false;
 
+const UNLOAD_SCRIPT = `
+const hit = (tag) => {
+  try { navigator.sendBeacon('/u-beacon-' + tag, 'x'); } catch (e) {}
+  try { new Image().src = '/u-img-' + tag; } catch (e) {}
+  try { fetch('/u-keepalive-' + tag, { keepalive: true }); } catch (e) {}
+};
+window.addEventListener('pagehide', () => hit('pagehide'));
+window.addEventListener('unload', () => hit('unload'));
+window.addEventListener('beforeunload', () => hit('beforeunload'));
+document.addEventListener('visibilitychange', () => hit('visibility'));
+window.onpagehide = () => hit('onpagehide');
+window.onunload = () => hit('onunload');
+`;
+
 const INVENTORY_PAGE = `<!doctype html><html><head><title>Inventory</title>
 <script type="speculationrules">{"prefetch":[{"source":"list","urls":["/spec-static","/account/spec-static"],"eagerness":"immediate"}]}</script>
 <link rel="prefetch" href="/link-prefetch">
@@ -59,7 +73,9 @@ attempt(() => { const a = document.createElement('a'); a.href = '/popup-link'; a
 attempt(() => window.open('/popup-open'));
 attempt(() => fetch('/account/denied'));
 attempt(() => { new Image().src = '/logout'; });
-</script></body></html>`;
+attempt(() => fetchLater('/fl-inventory', { activateAfter: 0 }));
+</script>
+<script>${UNLOAD_SCRIPT}</script></body></html>`;
 
 beforeAll(async () => {
   site = await startFixtureSite((req, res) => {
@@ -131,6 +147,21 @@ beforeAll(async () => {
         small(
           '',
           "<script>cookieStore.set('cs','1').then(()=>new WebSocket('ws://'+location.host+'/account/ws')).catch(()=>{});new WebSocket('ws://'+location.host+'/ws-plain');</script>",
+        ),
+      );
+      return;
+    }
+    if (url === '/t-unload') {
+      res.end(
+        `<html><head><title>t</title></head><body onpagehide="new Image().src='/u-inline'" onunload="new Image().src='/u-inline-unload'"><h1>t</h1><p>text</p><script>${UNLOAD_SCRIPT}</script></body></html>`,
+      );
+      return;
+    }
+    if (url === '/t-fetchlater') {
+      res.end(
+        small(
+          '',
+          "<script>try{fetchLater('/fl-zero',{activateAfter:0})}catch(e){};try{fetchLater('/account/fl-account')}catch(e){}</script>",
         ),
       );
       return;
@@ -254,5 +285,31 @@ describe('individual channels', () => {
     for (const u of ['/lh-prefetch', '/lh-prerender', '/lh-preload']) {
       expect(urls, u).not.toContain(u);
     }
+  }, 120_000);
+});
+
+describe('requests at unload time and fetchLater', () => {
+  it('pagehide, unload and visibilitychange handlers never get to send anything', async (ctx) => {
+    if (!canLaunch) ctx.skip();
+    const before = site.seen.length;
+    const snap = await crawlOne('/t-unload', 'unload');
+    expect(snap.pages).toHaveLength(1);
+    const urls = site.seen
+      .slice(before)
+      .filter((s) => s.server === 'main')
+      .map((h) => h.url);
+    expect(urls.filter((u) => u.startsWith('/u-'))).toEqual([]);
+  }, 120_000);
+
+  it('fetchLater is not available, so a deferred request is never sent', async (ctx) => {
+    if (!canLaunch) ctx.skip();
+    const before = site.seen.length;
+    const snap = await crawlOne('/t-fetchlater', 'fetchlater');
+    expect(snap.pages).toHaveLength(1);
+    const urls = site.seen
+      .slice(before)
+      .filter((s) => s.server === 'main')
+      .map((h) => h.url);
+    expect(urls.filter((u) => u.startsWith('/fl-') || u.includes('fl-account'))).toEqual([]);
   }, 120_000);
 });

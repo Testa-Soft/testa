@@ -19,6 +19,10 @@ import { sanitizedResponseHeaders } from './response-headers.js';
  * `document.cookie` is a no-op, `cookieStore` is gone (it sets cookies that a
  * WebSocket handshake would carry), and `SharedWorker` is gone (its requests
  * are not routed, so they carry neither the agent UA nor the agent header).
+ * Unload-time senders are gone too: pagehide/unload/beforeunload/
+ * visibilitychange listeners are dropped and `sendBeacon` returns false,
+ * because closing the context tears routing down before those handlers run;
+ * `fetchLater` is removed because its requests are not routed.
  */
 export const NO_COOKIE_SCRIPT = `
   Object.defineProperty(Document.prototype, 'cookie', {
@@ -28,6 +32,21 @@ export const NO_COOKIE_SCRIPT = `
   });
   try { Object.defineProperty(window, 'cookieStore', { value: undefined, configurable: true }); } catch (e) {}
   try { Object.defineProperty(window, 'SharedWorker', { value: undefined, configurable: true }); } catch (e) {}
+  try { Object.defineProperty(window, 'fetchLater', { value: undefined, configurable: true }); } catch (e) {}
+  try { navigator.sendBeacon = function () { return false; }; } catch (e) {}
+  (function () {
+    var gone = { pagehide: 1, unload: 1, beforeunload: 1, visibilitychange: 1, freeze: 1, pageswap: 1 };
+    var add = EventTarget.prototype.addEventListener;
+    EventTarget.prototype.addEventListener = function (type) {
+      if (gone[String(type)]) return;
+      return add.apply(this, arguments);
+    };
+    Object.keys(gone).forEach(function (t) {
+      var d = { configurable: true, get: function () { return null; }, set: function () {} };
+      try { Object.defineProperty(window, 'on' + t, d); } catch (e) {}
+      try { Object.defineProperty(Document.prototype, 'on' + t, d); } catch (e) {}
+    });
+  })();
 `;
 
 export interface StrictRequest {
