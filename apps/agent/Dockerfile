@@ -63,8 +63,9 @@ COPY --from=builder /repo/apps/agent/dist/ dist/
 COPY --from=frontend-builder /repo/apps/agent/frontend/cro/dist/ frontend/cro/dist/
 COPY --from=console-builder /repo/apps/agent/frontend/console/dist/ frontend/console/dist/
 
-# Install Playwright Chromium binary
-RUN node_modules/.bin/playwright install chromium
+# Install Playwright Chromium (full build, which pages mode needs for its
+# cookie-free profile, plus the headless shell) and its system libraries.
+RUN node_modules/.bin/playwright install --with-deps chromium
 
 # Screenshot storage — mount a volume here for persistence
 RUN mkdir -p /app/storage/screenshots
