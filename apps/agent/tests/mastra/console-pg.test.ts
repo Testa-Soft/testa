@@ -136,6 +136,22 @@ describe.skipIf(!PG_URL)('console override + llm_call_log (conditions 1 and 3, r
     expect(rows[0]?.output).toContain('streamed reply');
   });
 
+  it('cancelled streams release the gate and still write a row', async () => {
+    const { model } = makeMockModel('partial');
+    const wrapped = recorded(model);
+    await runWithLlmContext({ auditId: 'b1-audit-4' }, async () => {
+      const { stream } = await wrapped.doStream({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'abort me' }] }],
+      });
+      const reader = stream.getReader();
+      await reader.read();
+      await reader.cancel('client went away');
+    });
+    await vi.waitFor(async () => {
+      expect(await llmCallLogRepo.listByAuditId(db, 'b1-audit-4')).toHaveLength(1);
+    });
+  });
+
   it('records failures as rows too (outcome, error)', async () => {
     const { MockLanguageModelV4 } = await import('ai/test');
     const failing = new MockLanguageModelV4({

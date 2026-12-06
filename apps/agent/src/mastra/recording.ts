@@ -144,7 +144,8 @@ export function withLlmRecording(
         });
         const result = await started;
         const text: string[] = [];
-        const transform = new TransformStream({
+        // `cancel` is in Node 22 but missing from the ES2022 lib typings.
+        const transformer: Transformer<unknown, unknown> & { cancel?: () => void } = {
           transform(chunk, controller) {
             const c = chunk as {
               type: string;
@@ -168,8 +169,13 @@ export function withLlmRecording(
           flush() {
             resolveDone();
           },
-        });
-        return { ...result, stream: result.stream.pipeThrough(transform) };
+          // Consumer abort: release the global gate slot and record what we have.
+          cancel() {
+            resolveDone();
+          },
+        };
+        const transform = new TransformStream(transformer);
+        return { ...result, stream: result.stream.pipeThrough(transform) as typeof result.stream };
       },
     },
   }) as TestaLanguageModel;

@@ -55,12 +55,27 @@ without the CRO JSON-only suffix (the old behaviour is unchanged for existing ro
   screenshot calls are not replayable (pre-existing console limits).
 - **Tests needing Postgres** are skipped unless `MASTRA_TRIAL_PG_URL` is set (CI stays
   green and makes no LLM calls). They ran locally against a throwaway `postgres:16`
-  container: 819 of 819 tests passed with it, 814 passed and 5 skipped without it.
+  container: 820 of 820 tests passed with it, 814 passed and 6 skipped without it.
 - **Not evaluated:** Mastra memory/RAG/evals, Mastra's own tracing exporters (the recording
   middleware was chosen because replay needs the full input, which a tracing exporter does
   not guarantee), and real-model structured output through Mastra.
 
+- **Workflow-level proof of condition 3.** `restart.test.ts` also asserts that the real
+  workflow (run in a separate process) wrote exactly two `llm_call_log` rows for its
+  audit id: the existing `VisualAnalyst` call (`cro.generate`) and the Mastra agent call
+  (`mastra.observation`). So `runWithLlmContext` inside a step body does propagate.
+- **Streams.** The stream wrapper holds the global Anthropic gate until `finish`, an
+  error chunk, stream end, or consumer cancel (covered by a test), so an aborted stream
+  cannot leak a gate slot.
+- **Implicit env vars the AI SDK providers read that the old engine did not:**
+  `GOOGLE_VERTEX_API_KEY` (if set, it silently turns vertex-sa into Express mode) and
+  `AWS_BEARER_TOKEN_BEDROCK` (overrides SigV4). Keep both unset in deployed environments.
+
 ## Lockfile
+
+Helper scripts: `scripts/lockfile/merge-additions.mjs` (add only new entries from a
+pnpm-resolved lockfile onto the original) and `scripts/lockfile/check-drift.mjs` (the
+drift check below). Use them again when B.4+ add dependencies.
 
 `pnpm add` re-resolved unrelated packages in the hand-built lockfile (transitive version
 and peer-suffix drift in other importers), so the lockfile was assembled as a pure

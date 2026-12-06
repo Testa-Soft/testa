@@ -11,6 +11,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import path from 'node:path';
 import { Pool } from 'pg';
 import { afterAll, describe, expect, it } from 'vitest';
+import { createCroDatabase, llmCallLogRepo } from '../../src/cro/shared/db.js';
 import { PG_URL } from './helpers.js';
 
 const AGENT_ROOT = path.resolve(import.meta.dirname, '../..');
@@ -85,6 +86,14 @@ describe.skipIf(!PG_URL)('suspend/resume across a process restart (condition 4, 
     ) as { status: string; context: Record<string, { status: string }> };
     expect(snapshot.status).toBe('suspended');
     expect(snapshot.context['approve']?.status).toBe('suspended');
+
+    // Audit-id propagation through Mastra steps: both step calls were recorded.
+    process.env.DATABASE_URL = PG_URL;
+    const croDb = createCroDatabase();
+    const rows = await llmCallLogRepo.listByAuditId(croDb, 'b1-restart');
+    expect(rows.map((r) => r.op).sort()).toEqual(['cro.generate', 'mastra.observation']);
+    expect(rows.every((r) => r.audit_id === 'b1-restart' && r.outcome === 'ok')).toBe(true);
+    await croDb.end();
 
     // Process B (new PID)
     const b = spawnScript('tests/mastra/restart/phase-b.ts');
