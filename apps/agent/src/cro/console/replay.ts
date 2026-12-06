@@ -50,6 +50,9 @@ interface CapturedInput {
   readonly imageCount?: number;
   /** Mastra/AI-SDK calls: `prompt` is already the exact user text; no JSON scaffolding. */
   readonly rawPrompt?: boolean;
+  /** Mastra captures: false when the prompt was multi-turn or had tool parts. */
+  readonly replayable?: boolean;
+  readonly replayReason?: string;
 }
 
 function parseInput(raw: string | null): CapturedInput {
@@ -88,6 +91,11 @@ export async function replayCall(
     throw new Error(`replay is only supported for Claude calls (this one is ${original.provider})`);
   }
   const input = parseInput(original.input);
+  if (input.replayable === false) {
+    throw new Error(
+      `cannot replay this call: ${input.replayReason ?? 'the captured prompt is not a single user turn'}`,
+    );
+  }
   if (!input.prompt) {
     throw new Error(
       "captured input has no prompt — the original call site doesn't pass a serializable input yet",
@@ -132,6 +140,7 @@ export async function replayCall(
             prompt: input.prompt,
             schemaHint: input.schemaHint,
             maxTokens: input.maxTokens,
+            ...(input.rawPrompt ? { rawPrompt: true } : {}),
             replayOf: callId,
           },
         },

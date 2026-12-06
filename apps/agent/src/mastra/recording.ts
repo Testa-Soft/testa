@@ -12,6 +12,7 @@
 import { wrapLanguageModel } from 'ai';
 import { type LlmProvider, withLlmCall } from '../observability/llm-instrument.js';
 import type { TestaLanguageModel } from './models.js';
+import { recordView, wrapStreamCall } from './stream-call.js';
 
 export interface RecordingOptions {
   readonly provider: LlmProvider;
@@ -36,6 +37,24 @@ export interface CapturedCall {
   readonly maxTokens: number | null;
   readonly imageCount: number;
   readonly rawPrompt: true;
+  /** False when the flattened `prompt` cannot faithfully re-run (multi-turn, tools). */
+  readonly replayable: boolean;
+  readonly replayReason?: string;
+}
+
+/** Why a prompt cannot be replayed as one user string, or undefined when it can. */
+function replayBlocker(prompt: readonly PromptMessage[]): string | undefined {
+  const userTurns = prompt.filter((m) => m.role === 'user').length;
+  if (prompt.some((m) => m.role === 'assistant')) return 'prompt has an assistant turn';
+  const parts = prompt.flatMap((m) => (typeof m.content === 'string' ? [] : [...m.content]));
+  if (
+    prompt.some((m) => m.role === 'tool') ||
+    parts.some((p) => p.type === 'tool-call' || p.type === 'tool-result')
+  ) {
+    return 'prompt has tool calls or tool results';
+  }
+  if (userTurns > 1) return `prompt has ${userTurns} user turns (replay supports one)`;
+  return undefined;
 }
 
 /** Flatten an AI SDK prompt into the replay-friendly shape. */
@@ -60,38 +79,15 @@ export function captureInput(
       else if (part.type === 'file' && part.mediaType?.startsWith('image/')) imageCount += 1;
     }
   }
+  const blocker = replayBlocker(prompt);
   return {
     system: system.join('\n\n'),
     prompt: user.join('\n\n'),
     maxTokens: maxOutputTokens ?? null,
     imageCount,
     rawPrompt: true,
-  };
-}
-
-interface SpecUsage {
-  readonly inputTokens?: { readonly total?: number | undefined } | number;
-  readonly outputTokens?: { readonly total?: number | undefined } | number;
-}
-
-function total(v: SpecUsage['inputTokens']): number | undefined {
-  return typeof v === 'number' ? v : v?.total;
-}
-
-/**
- * `withLlmCall` reads `usage.input_tokens`; AI SDK v7 nests tokens as
- * `{ inputTokens: { total } }`. Hand it a flat view so DB columns get integers.
- */
-function recordView(content: unknown, usage: SpecUsage | undefined, finishReason: unknown) {
-  const input = total(usage?.inputTokens);
-  const output = total(usage?.outputTokens);
-  return {
-    content,
-    finishReason,
-    usage: {
-      ...(input !== undefined ? { input_tokens: input } : {}),
-      ...(output !== undefined ? { output_tokens: output } : {}),
-    },
+    replayable: blocker === undefined,
+    ...(blocker ? { replayReason: blocker } : {}),
   };
 }
 
@@ -120,63 +116,7 @@ export function withLlmRecording(
         if (!result) throw new Error('doGenerate returned no result');
         return result;
       },
-      wrapStream: async ({ doStream, params }) => {
-        // Hold the gate + record when the model emits `finish` (or the stream ends).
-        type StreamResult = Awaited<ReturnType<typeof doStream>>;
-        let resolveDone: () => void = () => {};
-        let rejectDone: (e: unknown) => void = () => {};
-        const done = new Promise<void>((res, rej) => {
-          resolveDone = res;
-          rejectDone = rej;
-        });
-        let finalView = recordView([], undefined, undefined);
-        const started = new Promise<StreamResult>((resolveStart, rejectStart) => {
-          void withLlmCall(ctx(params), async () => {
-            try {
-              resolveStart(await doStream());
-            } catch (err) {
-              rejectStart(err);
-              throw err;
-            }
-            await done;
-            return finalView;
-          }).catch(() => {});
-        });
-        const result = await started;
-        const text: string[] = [];
-        // `cancel` is in Node 22 but missing from the ES2022 lib typings.
-        const transformer: Transformer<unknown, unknown> & { cancel?: () => void } = {
-          transform(chunk, controller) {
-            const c = chunk as {
-              type: string;
-              delta?: string;
-              usage?: SpecUsage;
-              finishReason?: unknown;
-              error?: unknown;
-            };
-            if (c.type === 'text-delta' && c.delta) text.push(c.delta);
-            if (c.type === 'finish') {
-              finalView = recordView(
-                [{ type: 'text', text: text.join('') }],
-                c.usage,
-                c.finishReason,
-              );
-              resolveDone();
-            }
-            if (c.type === 'error') rejectDone(c.error);
-            controller.enqueue(chunk);
-          },
-          flush() {
-            resolveDone();
-          },
-          // Consumer abort: release the global gate slot and record what we have.
-          cancel() {
-            resolveDone();
-          },
-        };
-        const transform = new TransformStream(transformer);
-        return { ...result, stream: result.stream.pipeThrough(transform) as typeof result.stream };
-      },
+      wrapStream: ({ doStream, params }) => wrapStreamCall(ctx(params), doStream, params),
     },
   }) as TestaLanguageModel;
 }
