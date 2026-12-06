@@ -78,9 +78,13 @@ export interface SkippedUrl {
   readonly reason: 'duplicate_state' | 'page_cap';
 }
 
+export type FailureReason = 'redirect_loop' | 'too_many_redirects';
+
 export interface FailedUrl {
   readonly url: string;
   readonly error: string;
+  /** Set when the failure has a known cause (redirect loops); absent for generic fetch errors. */
+  readonly reason?: FailureReason;
 }
 
 export interface Snapshot {

@@ -10,6 +10,7 @@ import type { CrawlerLogger } from '../types.js';
 import { sameSite } from './agent-identity.js';
 import {
   type FailedUrl,
+  type FailureReason,
   type PageDigest,
   type RefusedUrl,
   type SkippedUrl,
@@ -88,6 +89,15 @@ export interface VisitPagesResult {
 
 const MAX_NAV_REDIRECTS = 10;
 
+class RedirectError extends Error {
+  constructor(
+    readonly reason: FailureReason,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 /**
  * `page.goto` that follows main-frame redirects by hand: the guard aborts a
  * redirected navigation and reports the vetted final URL, which is opened
@@ -113,11 +123,14 @@ async function gotoFollowingRedirects(
     } catch (err) {
       const next = takeRedirect();
       if (next === undefined) throw err;
-      if (seen.has(next)) throw new Error(`redirect loop at ${next}`);
+      if (seen.has(next)) throw new RedirectError('redirect_loop', `redirect loop at ${next}`);
       target = next;
     }
   }
-  throw new Error(`more than ${MAX_NAV_REDIRECTS} redirects from ${url}`);
+  throw new RedirectError(
+    'too_many_redirects',
+    `more than ${MAX_NAV_REDIRECTS} redirects from ${url}`,
+  );
 }
 
 interface Blocked {
@@ -238,7 +251,11 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
       }
       const msg = err instanceof Error ? err.message : String(err);
       args.logger.warning(`pages-mode: fetching ${url} failed: ${msg}`);
-      failed.push({ url, error: msg });
+      failed.push({
+        url,
+        error: msg,
+        ...(err instanceof RedirectError ? { reason: err.reason } : {}),
+      });
     } finally {
       closing = true;
       // Wait for in-flight route handlers before closing, so a pending fetch

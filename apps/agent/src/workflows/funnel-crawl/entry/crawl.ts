@@ -13,6 +13,7 @@ import { type Routable, installRouteGuard, withAgentContextOptions } from './age
 import {
   type CrawlDevice,
   type CrawlInput,
+  type FailedUrl,
   type RefusedUrl,
   type SkippedUrl,
   type Snapshot,
@@ -177,7 +178,7 @@ async function crawlDevice(
   device: CrawlDevice,
   index: number,
   refused: RefusedUrl[],
-  failed: { url: string; error: string }[],
+  failed: FailedUrl[],
   skipped: SkippedUrl[],
 ): Promise<{ pages: SnapshotPage[]; records: readonly RawPageRecord[] }> {
   const viewport = (index === 0 ? opts.viewport : undefined) ?? DEVICE_VIEWPORTS[device];
@@ -269,7 +270,7 @@ export async function crawl(input: CrawlInput, opts: CrawlOptions): Promise<Snap
   validate(input, opts);
   const startedAt = new Date();
   const refused: RefusedUrl[] = [];
-  const failed: { url: string; error: string }[] = [];
+  const failed: FailedUrl[] = [];
   const skipped: SkippedUrl[] = [];
   const pages: SnapshotPage[] = [];
   const rawPages: RawPageRecord[] = [];

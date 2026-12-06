@@ -49,6 +49,19 @@ beforeAll(async () => {
       res.end(page(url));
       return;
     }
+    if (url === '/self') {
+      res.writeHead(302, { location: '/self', 'set-cookie': 'n=1; Path=/' });
+      res.end();
+      return;
+    }
+    if (url.startsWith('/chain/')) return redirect(`/chain/${Number(url.slice(7)) + 1}`);
+    if (url === '/img-loop-a') return redirect('/img-loop-b');
+    if (url === '/img-loop-b') return redirect('/img-loop-a');
+    if (url === '/with-img-loop') {
+      res.setHeader('content-type', 'text/html');
+      res.end(page('with-img-loop', '<img src="/img-loop-a">'));
+      return;
+    }
     if (url === '/loop-a') return redirect('/loop-b');
     if (url === '/loop-b') return redirect('/loop-a');
     if (url.endsWith('/style.css')) {
@@ -177,6 +190,7 @@ describe('pages mode vets every hop and navigation', () => {
     const snap = await crawlPages(site.origin, ['/loop-a'], `${runId}-loop`);
     expect(snap.pages).toEqual([]);
     expect(snap.failed.map((f) => f.url)).toEqual([`${site.origin}/loop-a`]);
+    expect(snap.failed[0]?.reason).toBe('redirect_loop');
     await removeRun(`${runId}-loop`);
   }, 120_000);
 
@@ -187,5 +201,34 @@ describe('pages mode vets every hop and navigation', () => {
     expect(snap.pages[0]?.title).toBe('/r/1');
     expect(site.seen.filter((s) => s.url === '/r/1')).toHaveLength(1);
     await removeRun(`${runId}-once`);
+  }, 120_000);
+
+  it('a same-URL Set-Cookie redirect loop is reported as redirect_loop', async (ctx) => {
+    if (!canLaunch) ctx.skip();
+    const snap = await crawlPages(site.origin, ['/self'], `${runId}-self`);
+    expect(snap.pages).toEqual([]);
+    expect(snap.failed.map((f) => [f.url, f.reason])).toEqual([
+      [`${site.origin}/self`, 'redirect_loop'],
+    ]);
+    await removeRun(`${runId}-self`);
+  }, 120_000);
+
+  it('an endless chain of fresh URLs hits the hop limit', async (ctx) => {
+    if (!canLaunch) ctx.skip();
+    const snap = await crawlPages(site.origin, ['/chain/1'], `${runId}-chain`);
+    expect(snap.pages).toEqual([]);
+    expect(snap.failed[0]?.reason).toBe('too_many_redirects');
+    expect(site.seen.filter((s) => s.url.startsWith('/chain/')).length).toBeLessThanOrEqual(12);
+    await removeRun(`${runId}-chain`);
+  }, 120_000);
+
+  it('a subresource redirect loop is cut after one pass, and the page still loads', async (ctx) => {
+    if (!canLaunch) ctx.skip();
+    const snap = await crawlPages(site.origin, ['/with-img-loop'], `${runId}-imgloop`);
+    expect(snap.pages).toHaveLength(1);
+    const hits = site.seen.filter((s) => s.url.startsWith('/img-loop-')).length;
+    // visited-set guard: a, b, then a is recognised. Without it: ~11 hops.
+    expect(hits).toBeLessThanOrEqual(3);
+    await removeRun(`${runId}-imgloop`);
   }, 120_000);
 });
