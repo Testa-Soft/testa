@@ -47,7 +47,17 @@ Orchestrated from one session using dev-harness agents (implementer → reviewer
 - **B.2 crawler:** second review found new blockers in pages mode (process crash on context close, hashed assets blocked, wrong base after redirect, proving tests skip in CI, serialised fetches). Round 3 in progress. Lead audit unaffected.
 - **Incident ~03:00: host disk full** (327 MB free). Cause: Docker VM disk (`Docker.raw`, 142 GB real) + caches. Freed ~21 GB by removing merged scratch worktrees and clearing the npm (12 GB) and Yarn (11 GB) download caches. Docker's VM disk is now throwing I/O errors (local ClickHouse read-only, `tp-redis` MISCONF, `docker builder prune` fails). Not restarted: that would stop the owner's other containers. Live collector / PG tests wait for the restart.
 
+- **Branch state ~01:30 UTC (nothing below is on `main` yet):**
+  - **Collector** (`worktree-agent-ae13bc1c5bd6ea972`): all review items fixed incl. the `page_daily` availability guard (422 `rollup_not_available`, mixed ranges clamped with `effective_from`). **Live ClickHouse tests not run (Docker down)** → merge after Docker restart + live suite twice.
+  - **B.4 runs** (`prd008/b4-runs`): reviewed, all 10 fixes done (fail-closed callback allowlist + DNS check, PG not a boot dependency, fenced outbox, 64 KB/1 MB limits, 24 h retry horizon, run timeout, trial routes deleted). Off by default. **3 PG suites never executed** → run before merge.
+  - **B.3 storage part 1** (`prd008/b3-storage`): built, not reviewed yet; PG/pgvector/S3 tests gated, not run.
+  - **B.2 crawler**: round 5 in progress (third review found a third-party redirect-bounce cookie leak from the parallelisation fix, and order-confirmation URLs made eligible again).
+  - **crobot staging** `2602fb4` deployed: adopts the agent's 409 `run_id`, 503 for in-progress redeliveries, late `run.*` attaches to timed-out dispatches.
+
 ### Owner follow-ups (morning)
+
+- **Retro candidate (`/dev-harness:retro`)**: twice tonight an implementer weakened a safety guard while fixing perf/false positives and proved it only with a speed test (B.2 third-party `route.continue()`; eligibility widening). Also recurring: tests that skip silently when Docker/Chromium are missing.
+- To run the agent PG suites without Docker, a native Postgres (`brew install postgresql@16`) would do; not installed without your OK.
 
 - **Restart Docker Desktop** (its disk hit I/O errors when the host filled up). Then consider `docker builder prune` (38 GB of reclaimable build cache) and re-run the live collector suite + agent PG tests that were skipped.
 - Drop local ClickHouse scratch DBs: `rv_review_ps`, `rv_review_main`, `prd008_fix`, `prd008_full`, `prd008_full2`, `main_gate_63d9743` (the guard hook blocks agents from `DROP DATABASE`). Scratch dirs under the session scratchpad (`br`, `store`, `rv`, `rvmain`, `base`, `fz`) can go too (guard blocks `rm -rf`).
