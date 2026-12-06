@@ -1,59 +1,94 @@
+// Usage: node check-drift.mjs OLD_LOCK NEW_LOCK
+//
+// Exit 0 only if NEW_LOCK is OLD_LOCK plus pure additions: every importer, direct
+// dependency, `packages` entry and `snapshots` entry of OLD_LOCK exists in NEW_LOCK with
+// identical contents (specifier/version, resolution/integrity, deps, peer-suffixed keys).
+// Exit 1 and print each difference otherwise. Peer suffixes are NOT stripped: a changed
+// peer resolution is drift.
 import { readFileSync } from 'node:fs';
-// Usage: node check-drift.mjs OLD_LOCK NEW_LOCK REPO_ROOT (needs yaml in node_modules/.pnpm)
 import { createRequire } from 'node:module';
-const require = createRequire(
-  process.argv[4] + '/node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/',
-);
-const YAML = require('./dist/index.js');
-const a = YAML.parse(readFileSync(process.argv[2], 'utf8'));
-const b = YAML.parse(readFileSync(process.argv[3], 'utf8'));
-const base = (v) => String(v).replace(/\(.*$/, '');
-const drift = [];
-for (const [imp, ia] of Object.entries(a.importers)) {
-  const ib = b.importers[imp];
-  if (!ib) {
-    drift.push(['importer removed', imp]);
-    continue;
-  }
-  for (const sec of ['dependencies', 'devDependencies', 'optionalDependencies']) {
-    for (const [n, d] of Object.entries(ia[sec] ?? {})) {
-      const nb = (ib[sec] ?? {})[n];
-      if (!nb) {
-        drift.push([imp, n, 'removed']);
-        continue;
-      }
-      if (base(d.version) !== base(nb.version)) drift.push([imp, n, d.version, nb.version]);
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+/** Resolve `yaml` normally; fall back to pnpm's hoisted copy (not a direct dependency). */
+async function loadYaml() {
+  try {
+    return (await import('yaml')).default;
+  } catch {
+    const hoisted = path.resolve(HERE, '../../../../node_modules/.pnpm/node_modules/');
+    try {
+      return createRequire(`${hoisted}/`)('yaml');
+    } catch {
+      throw new Error(
+        "cannot resolve 'yaml'. Run from a pnpm workspace after `pnpm install`, or `pnpm dlx` a shell with yaml available.",
+      );
     }
   }
 }
-console.log('importer direct dep drift:', JSON.stringify(drift));
-const pa = new Set(Object.keys(a.packages));
-const pb = new Set(Object.keys(b.packages));
-console.log('packages removed:', JSON.stringify([...pa].filter((k) => !pb.has(k))));
-console.log('packages added:', [...pb].filter((k) => !pa.has(k)).length);
-// per-importer transitive closure comparison of base versions
-function closure(lock, imp) {
-  const seen = new Set();
-  const stack = [];
-  const i = lock.importers[imp];
-  for (const sec of ['dependencies', 'devDependencies', 'optionalDependencies'])
-    for (const [n, d] of Object.entries(i[sec] ?? {})) stack.push(`${n}@${d.version}`);
-  while (stack.length) {
-    const k = stack.pop();
-    if (seen.has(k)) continue;
-    seen.add(k);
-    const s = lock.snapshots[k];
-    if (!s) continue;
-    for (const sec of ['dependencies', 'optionalDependencies'])
-      for (const [n, v] of Object.entries(s[sec] ?? {})) stack.push(`${n}@${v}`);
+
+const SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies'];
+
+function stable(v) {
+  if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`;
+  if (v && typeof v === 'object') {
+    return `{${Object.keys(v)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stable(v[k])}`)
+      .join(',')}}`;
   }
-  return new Set([...seen].map((k) => k.replace(/\(.*?\)(?=\(|$)/g, '').replace(/\(.*$/, '')));
+  return JSON.stringify(v);
 }
-const out = {};
-for (const imp of Object.keys(a.importers)) {
-  const ca = closure(a, imp);
-  const cb = closure(b, imp);
-  const removed = [...ca].filter((x) => !cb.has(x));
-  if (removed.length) out[imp] = removed;
+
+/** Pure: list every way `b` differs from `a` other than additions. */
+export function diffLockfiles(a, b) {
+  const drift = [];
+  for (const [imp, ia] of Object.entries(a.importers ?? {})) {
+    const ib = b.importers?.[imp];
+    if (!ib) {
+      drift.push(`importer removed: ${imp}`);
+      continue;
+    }
+    for (const sec of SECTIONS) {
+      for (const [name, da] of Object.entries(ia[sec] ?? {})) {
+        const db = ib[sec]?.[name];
+        if (!db) drift.push(`${imp} ${sec}.${name}: removed`);
+        else if (stable(da) !== stable(db)) {
+          drift.push(
+            `${imp} ${sec}.${name}: ${da.specifier}@${da.version} -> ${db.specifier}@${db.version}`,
+          );
+        }
+      }
+    }
+  }
+  for (const section of ['packages', 'snapshots']) {
+    const sa = a[section] ?? {};
+    const sb = b[section] ?? {};
+    for (const [key, ea] of Object.entries(sa)) {
+      if (!(key in sb)) drift.push(`${section} removed: ${key}`);
+      else if (stable(ea) !== stable(sb[key])) drift.push(`${section} changed: ${key}`);
+    }
+  }
+  return drift;
 }
-console.log('per-importer transitive base versions lost:', JSON.stringify(out, null, 1));
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [oldPath, newPath] = process.argv.slice(2);
+  if (!oldPath || !newPath) {
+    console.error('usage: node check-drift.mjs OLD_LOCK NEW_LOCK');
+    process.exit(2);
+  }
+  const YAML = await loadYaml();
+  const a = YAML.parse(readFileSync(oldPath, 'utf8'));
+  const b = YAML.parse(readFileSync(newPath, 'utf8'));
+  const drift = diffLockfiles(a, b);
+  const added = Object.keys(b.packages ?? {}).filter((k) => !(k in (a.packages ?? {}))).length;
+  console.log(`packages added: ${added}`);
+  if (drift.length > 0) {
+    console.log(`DRIFT (${drift.length}):`);
+    for (const d of drift) console.log(`  ${d}`);
+    process.exit(1);
+  }
+  console.log('no drift');
+}
