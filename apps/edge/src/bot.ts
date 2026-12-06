@@ -39,6 +39,13 @@ export interface BotResult {
  */
 export const SCORE_THRESHOLD = 30;
 
+/**
+ * Testa's own crawler (apps/agent) appends `TestaAgent/<version>` to its UA.
+ * Its visits must never count as traffic or exposures, so they are DROPPED
+ * (not just tagged), even though the UA also looks headless.
+ */
+export const TESTA_AGENT_UA_RE = /\bTestaAgent\/\d/;
+
 const HEADLESS_RE = /HeadlessChrome|PhantomJS|Selenium|playwright|puppeteer/i;
 
 const WEIGHT = {
@@ -52,6 +59,10 @@ export function botSignal(inputs: BotInputs): BotResult {
   // CF's verifiedBot signal is high-confidence and authoritative — drop unconditionally.
   if (inputs.cfVerifiedBot) {
     return { is_bot: 1, score: 100, reasons: ['verifiedBot'], drop: true };
+  }
+
+  if (TESTA_AGENT_UA_RE.test(inputs.userAgent)) {
+    return { is_bot: 1, score: 100, reasons: ['testa_agent'], drop: true };
   }
 
   const reasons: string[] = [];

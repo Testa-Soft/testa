@@ -47,6 +47,28 @@ describe('botSignal — verifiedBot drop path', () => {
   });
 });
 
+describe('botSignal — Testa agent crawler', () => {
+  const agentUa = `${REAL_UAS.headlessChrome} TestaAgent/1.0`;
+
+  it('TestaAgent UA is dropped, not just tagged', () => {
+    const r = botSignal(makeInputs({ userAgent: agentUa }));
+    expect(r.drop).toBe(true);
+    expect(r.is_bot).toBe(1);
+    expect(r.reasons).toEqual(['testa_agent']);
+  });
+
+  it('is dropped even with a normal-looking UA, language and ASN', () => {
+    const r = botSignal(makeInputs({ userAgent: `${REAL_UAS.macChrome} TestaAgent/1.0` }));
+    expect(r.drop).toBe(true);
+  });
+
+  it('a UA merely containing "Testa" is not dropped', () => {
+    const r = botSignal(makeInputs({ userAgent: `${REAL_UAS.macChrome} TestaFan/1.0` }));
+    expect(r.drop).toBe(false);
+    expect(r.is_bot).toBe(0);
+  });
+});
+
 describe('botSignal — heuristic hits', () => {
   it('empty UA alone → is_bot=1, score≥80, drop=false', () => {
     const r = botSignal(makeInputs({ userAgent: '' }));
