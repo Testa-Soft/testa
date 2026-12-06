@@ -41,6 +41,24 @@ export const NO_COOKIE_SCRIPT = `
       if (gone[String(type)]) return;
       return add.apply(this, arguments);
     };
+    // Inline attributes (<body onpagehide="...">) set the handler without
+    // going through the setters above: strip them as the parser adds them.
+    var attrs = Object.keys(gone).map(function (t) { return 'on' + t; });
+    var strip = function (el) {
+      if (!el || el.nodeType !== 1) return;
+      attrs.forEach(function (a) { if (el.hasAttribute(a)) el.removeAttribute(a); });
+      if (el.querySelectorAll) {
+        el.querySelectorAll(attrs.map(function (a) { return '[' + a + ']'; }).join(',')).forEach(strip);
+      }
+    };
+    try {
+      new MutationObserver(function (records) {
+        records.forEach(function (r) {
+          if (r.type === 'attributes') strip(r.target);
+          else r.addedNodes.forEach(strip);
+        });
+      }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: attrs });
+    } catch (e) {}
     Object.keys(gone).forEach(function (t) {
       var d = { configurable: true, get: function () { return null; }, set: function () {} };
       try { Object.defineProperty(window, 'on' + t, d); } catch (e) {}

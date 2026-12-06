@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   PROFILE_DIR_PREFIX,
   launchCookieFreeBrowser,
@@ -68,6 +68,7 @@ describe('launchCookieFreeBrowser profile lifecycle', () => {
     await page.goto('about:blank');
     await context.close();
     await browser.close();
-    expect(profiles()).toEqual([]);
+    // 'disconnected' can land a tick after close() resolves on a loaded machine.
+    await vi.waitFor(() => expect(profiles()).toEqual([]), { timeout: 5_000 });
   }, 120_000);
 });

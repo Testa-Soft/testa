@@ -28,6 +28,12 @@ beforeAll(async () => {
       return;
     }
     res.setHeader('content-type', 'text/html');
+    if (url === '/inline-attr') {
+      res.end(
+        '<html><body onpagehide="1" onunload="1"><h1>t</h1><div onvisibilitychange="1"></div></body></html>',
+      );
+      return;
+    }
     res.end('<html><head><title>t</title></head><body><h1>t</h1></body></html>');
   });
   canLaunch = await requireChromium();
@@ -105,6 +111,11 @@ describe('init script: unload-time and deferred senders', () => {
           fired,
         };
       });
+      await page.goto(`${site.origin}/inline-attr`);
+      const attrs = await page.evaluate(() =>
+        ['onpagehide', 'onunload'].map((a) => document.body.getAttribute(a)),
+      );
+      expect(attrs).toEqual([null, null]);
       expect(state).toEqual({
         beacon: false,
         fetchLater: 'undefined',
