@@ -55,13 +55,24 @@ export interface SnapshotPage {
   readonly observations: readonly SnapshotObservation[];
 }
 
+export type RefusalReason =
+  | IneligibleReason
+  /** An HTTP redirect hop led off the site / to an auth or account URL. */
+  | 'redirected_off_site'
+  | 'redirected_to_ineligible'
+  /** The page itself (JS, link, meta refresh) tried to navigate off the site / to an auth or account URL. */
+  | 'navigation_off_site'
+  | 'navigation_to_ineligible';
+
 export interface RefusedUrl {
   readonly url: string;
-  readonly reasons: readonly (
-    | IneligibleReason
-    | 'redirected_off_site'
-    | 'redirected_to_ineligible'
-  )[];
+  readonly reasons: readonly RefusalReason[];
+}
+
+/** An eligible URL that was opened but produced no new capture. */
+export interface SkippedUrl {
+  readonly url: string;
+  readonly reason: 'duplicate_state' | 'page_cap';
 }
 
 export interface FailedUrl {
@@ -81,6 +92,8 @@ export interface Snapshot {
   readonly refused: readonly RefusedUrl[];
   /** `pages` mode: eligible URLs that could not be fetched. */
   readonly failed: readonly FailedUrl[];
+  /** `pages` mode: eligible URLs opened but not captured (duplicate state, page cap). */
+  readonly skipped: readonly SkippedUrl[];
   /**
    * The crawler's own page records, in capture order (all devices). The lead
    * audit's dedup / classify / manifest stages consume these unchanged.

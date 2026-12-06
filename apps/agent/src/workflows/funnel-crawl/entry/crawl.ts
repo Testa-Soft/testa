@@ -14,6 +14,7 @@ import {
   type CrawlDevice,
   type CrawlInput,
   type RefusedUrl,
+  type SkippedUrl,
   type Snapshot,
   type SnapshotObservation,
   type SnapshotPage,
@@ -175,6 +176,7 @@ async function crawlDevice(
   index: number,
   refused: RefusedUrl[],
   failed: { url: string; error: string }[],
+  skipped: SkippedUrl[],
 ): Promise<{ pages: SnapshotPage[]; records: readonly RawPageRecord[] }> {
   const viewport = (index === 0 ? opts.viewport : undefined) ?? DEVICE_VIEWPORTS[device];
   let contextOptions: BrowserContextOptions = buildBrowserContextOptions({
@@ -234,6 +236,7 @@ async function crawlDevice(
   });
   if (index === 0) refused.push(...visited.refused);
   failed.push(...visited.failed);
+  skipped.push(...visited.skipped);
   const pages: SnapshotPage[] = [];
   for (const record of visited.records) {
     const digest = visited.digests.get(record.seq) ?? digestFromRecord(record);
@@ -261,6 +264,7 @@ export async function crawl(input: CrawlInput, opts: CrawlOptions): Promise<Snap
   const startedAt = new Date();
   const refused: RefusedUrl[] = [];
   const failed: { url: string; error: string }[] = [];
+  const skipped: SkippedUrl[] = [];
   const pages: SnapshotPage[] = [];
   const rawPages: RawPageRecord[] = [];
 
@@ -278,7 +282,16 @@ export async function crawl(input: CrawlInput, opts: CrawlOptions): Promise<Snap
 
   try {
     for (const [index, device] of input.devices.entries()) {
-      const result = await crawlDevice(browser, input, opts, device, index, refused, failed);
+      const result = await crawlDevice(
+        browser,
+        input,
+        opts,
+        device,
+        index,
+        refused,
+        failed,
+        skipped,
+      );
       pages.push(...result.pages);
       rawPages.push(...result.records);
     }
@@ -297,6 +310,7 @@ export async function crawl(input: CrawlInput, opts: CrawlOptions): Promise<Snap
     pages,
     refused,
     failed,
+    skipped,
     rawPages,
   };
 }

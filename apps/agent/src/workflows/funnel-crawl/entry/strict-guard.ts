@@ -25,6 +25,7 @@ export interface StrictRequest {
   url(): string;
   method(): string;
   isNavigationRequest(): boolean;
+  frame(): { parentFrame(): unknown };
   allHeaders(): Promise<Record<string, string>>;
 }
 
@@ -37,6 +38,7 @@ export interface StrictRoute {
   request(): StrictRequest;
   abort(errorCode?: string): Promise<void>;
   fetch(options: {
+    url?: string;
     maxRedirects: number;
     headers?: Record<string, string>;
   }): Promise<StrictResponse>;
@@ -51,13 +53,26 @@ export interface StrictContext {
   clearCookies(): Promise<void>;
 }
 
+export type HopKind = 'navigation' | 'subresource';
+
 export interface StrictGuardOptions {
   /** Add `X-Testa-Agent` to same-site requests. */
   readonly identify: boolean;
-  /** Top-level navigation hops for which this returns true are aborted. */
-  readonly blockNavigation?: (url: string) => boolean;
-  readonly onBlocked?: (url: string) => void;
+  /**
+   * Return true to block a URL. Called for the request itself and for every
+   * redirect hop. `navigation` = main-frame navigation; `subresource` covers
+   * everything else, including iframes (which may load off-site).
+   */
+  readonly isBlocked: (url: string, kind: HopKind) => boolean;
+  /**
+   * A main-frame navigation was blocked. `navigation`: the request itself
+   * (JS, link or meta refresh); `redirect`: a hop of an allowed request.
+   * Blocked subresources and iframes are aborted silently.
+   */
+  readonly onBlocked?: (url: string, via: 'navigation' | 'redirect') => void;
 }
+
+const MAX_HOPS = 10;
 
 function withoutSetCookie(headers: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
@@ -74,17 +89,31 @@ function outgoingHeaders(
 ): Record<string, string> {
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(all)) {
-    if (name.toLowerCase() !== 'cookie') headers[name] = value;
+    const lower = name.toLowerCase();
+    // Cookie: never sent. Host: must match each hop's own URL.
+    if (lower !== 'cookie' && lower !== 'host') headers[name] = value;
   }
   if (identify && sameSite) headers[AGENT_HEADER_NAME] = AGENT_HEADER_VALUE;
   return headers;
 }
 
+/**
+ * Chromium follows redirects of an intercepted request itself, without
+ * calling the handler again, so each hop is followed here by hand
+ * (`maxRedirects: 0`), vetted, and only the final non-3xx response is
+ * fulfilled. The page therefore keeps the originally requested URL.
+ */
 export async function installStrictGuard(
   context: StrictContext,
   siteHost: (url: string) => boolean,
   options: StrictGuardOptions,
 ): Promise<void> {
+  let tail: Promise<unknown> = Promise.resolve();
+  const serialized = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = tail.then(fn, fn);
+    tail = run.catch(() => {});
+    return run;
+  };
   await context.route('**/*', async (route) => {
     const request = route.request();
     const method = request.method().toUpperCase();
@@ -92,42 +121,46 @@ export async function installStrictGuard(
       await route.abort('blockedbyclient');
       return;
     }
-    if (
-      options.blockNavigation &&
-      request.isNavigationRequest() &&
-      options.blockNavigation(request.url())
-    ) {
-      options.onBlocked?.(request.url());
+    const isNav = request.isNavigationRequest();
+    const mainFrame = isNav && request.frame().parentFrame() === null;
+    const kind: HopKind = mainFrame ? 'navigation' : 'subresource';
+
+    if (options.isBlocked(request.url(), kind)) {
+      if (mainFrame) options.onBlocked?.(request.url(), 'navigation');
       await route.abort('blockedbyclient');
       return;
     }
-    await context.clearCookies();
-    const response = await route.fetch({
-      maxRedirects: 0,
-      headers: outgoingHeaders(
-        await request.allHeaders(),
-        options.identify,
-        siteHost(request.url()),
-      ),
-    });
-    // `route.fetch` stores any Set-Cookie in the context jar, and the browser
-    // would send it on the next (unintercepted) redirect hop: clear it again.
-    await context.clearCookies();
-    const location = response.headers().location;
-    if (
-      options.blockNavigation &&
-      request.isNavigationRequest() &&
-      response.status() >= 300 &&
-      response.status() < 400 &&
-      location
-    ) {
-      const target = new URL(location, request.url()).toString();
-      if (options.blockNavigation(target)) {
-        options.onBlocked?.(target);
-        await route.abort('blockedbyclient');
-        return;
+
+    const baseHeaders = await request.allHeaders();
+    let current = request.url();
+    for (let hop = 0; hop <= MAX_HOPS; hop++) {
+      // clear -> fetch -> clear must be atomic: a parallel fetch's Set-Cookie
+      // would otherwise sit in the jar while this one is sent.
+      const response = await serialized(async () => {
+        await context.clearCookies();
+        const res = await route.fetch({
+          url: current,
+          maxRedirects: 0,
+          headers: outgoingHeaders(baseHeaders, options.identify, siteHost(current)),
+        });
+        // `route.fetch` stores Set-Cookie in the context jar; never keep it.
+        await context.clearCookies();
+        return res;
+      });
+      const location = response.headers().location;
+      if (response.status() >= 300 && response.status() < 400 && location) {
+        const target = new URL(location, current).toString();
+        if (options.isBlocked(target, kind)) {
+          if (mainFrame) options.onBlocked?.(target, 'redirect');
+          await route.abort('blockedbyclient');
+          return;
+        }
+        current = target;
+        continue;
       }
+      await route.fulfill({ response, headers: withoutSetCookie(response.headers()) });
+      return;
     }
-    await route.fulfill({ response, headers: withoutSetCookie(response.headers()) });
+    await route.abort('failed');
   });
 }

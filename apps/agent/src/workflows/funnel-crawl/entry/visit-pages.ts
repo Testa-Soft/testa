@@ -8,8 +8,19 @@ import type { RawPageRecord } from '../schemas.js';
 import type { ScreenshotStore } from '../storage/screenshot-store.js';
 import type { CrawlerLogger } from '../types.js';
 import { sameSite } from './agent-identity.js';
-import { type FailedUrl, type PageDigest, type RefusedUrl, digestFromText } from './snapshot.js';
-import { NO_COOKIE_SCRIPT, type StrictContext, installStrictGuard } from './strict-guard.js';
+import {
+  type FailedUrl,
+  type PageDigest,
+  type RefusedUrl,
+  type SkippedUrl,
+  digestFromText,
+} from './snapshot.js';
+import {
+  type HopKind,
+  NO_COOKIE_SCRIPT,
+  type StrictContext,
+  installStrictGuard,
+} from './strict-guard.js';
 import { checkUrlSafety } from './url-eligibility.js';
 
 const NAV_TIMEOUT_MS = 30_000;
@@ -67,19 +78,45 @@ export interface VisitPagesResult {
   readonly digests: ReadonlyMap<number, PageDigest>;
   readonly refused: readonly RefusedUrl[];
   readonly failed: readonly FailedUrl[];
+  readonly skipped: readonly SkippedUrl[];
+}
+
+interface Blocked {
+  readonly url: string;
+  readonly via: 'navigation' | 'redirect';
+}
+
+function refusalReason(blocked: Blocked, origin: string): RefusedUrl['reasons'][number] {
+  const offSite = isOffSite(blocked.url, origin);
+  if (blocked.via === 'redirect') {
+    return offSite ? 'redirected_off_site' : 'redirected_to_ineligible';
+  }
+  return offSite ? 'navigation_off_site' : 'navigation_to_ineligible';
 }
 
 /**
- * Open exactly the given URLs, one fresh browser context each (so no cookie
- * from one page reaches the next), GET only, no clicking, no form filling, no
- * popup dismissal. After navigation the final URL is re-checked: a redirect to
- * an auth/account page or off-site is refused and not captured.
+ * Main-frame navigations (and each redirect hop) must stay on the site and
+ * not be an auth/account URL. Subresources and iframes may be off-site, but a
+ * same-site request to an auth/account URL is still blocked.
+ */
+function isBlockedUrl(target: string, kind: HopKind, origin: string): boolean {
+  if (kind === 'navigation') return !isAllowedHop(target, origin);
+  return !isOffSite(target, origin) && !checkUrlSafety(target).eligible;
+}
+
+/**
+ * Open exactly the given URLs, one fresh browser context each, GET only, no
+ * clicking, no form filling, no popup dismissal, an empty cookie jar (see
+ * `strict-guard.ts`). Every redirect hop and main-frame navigation is vetted
+ * before it is sent; a page whose navigation was blocked is refused, not
+ * captured.
  */
 export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult> {
   const records: RawPageRecord[] = [];
   const digests = new Map<number, PageDigest>();
   const refused: RefusedUrl[] = [];
   const failed: FailedUrl[] = [];
+  const skipped: SkippedUrl[] = [];
 
   for (const url of args.urls) {
     const context = await args.browser.newContext({
@@ -87,14 +124,14 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
       acceptDownloads: false,
       serviceWorkers: 'block',
     });
-    let blockedUrl: string | undefined;
+    let blocked: Blocked | undefined;
     try {
       const siteHost = new URL(url).hostname;
       await installStrictGuard(context as unknown as StrictContext, (u) => sameSite(u, siteHost), {
         identify: args.identify,
-        blockNavigation: (target) => !isAllowedHop(target, url),
-        onBlocked: (target) => {
-          blockedUrl = target;
+        isBlocked: (target, kind) => isBlockedUrl(target, kind, url),
+        onBlocked: (target, via) => {
+          blocked ??= { url: target, via };
         },
       });
       const page = await context.newPage();
@@ -103,17 +140,12 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
       await page.addInitScript(NO_COOKIE_SCRIPT);
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT_MS });
       await waitForSettle(page).catch(() => {});
+      if (blocked) {
+        refused.push({ url, reasons: [refusalReason(blocked, url)] });
+        continue;
+      }
 
       const finalUrl = page.url();
-      if (!isSameSite(new URL(finalUrl).hostname, new URL(url).hostname)) {
-        refused.push({ url, reasons: ['redirected_off_site'] });
-        continue;
-      }
-      if (!checkUrlSafety(finalUrl).eligible) {
-        refused.push({ url, reasons: ['redirected_to_ineligible'] });
-        continue;
-      }
-
       const snapshot = await extractPageSnapshot(page);
       const classification = classifyPage(snapshot, finalUrl);
       const result = await capturePage({
@@ -126,8 +158,15 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
         isTerminal: false,
         reasoning: `pages-mode fetch of ${url}`,
       });
+      // A navigation can be blocked while the screenshot is being taken.
+      if (blocked) {
+        refused.push({ url, reasons: [refusalReason(blocked, url)] });
+        continue;
+      }
       if (!result.captured || result.pageSeq === undefined) {
-        args.logger.warning(`pages-mode: ${url} not captured (duplicate state or page cap)`);
+        const reason = result.capReached ? 'page_cap' : 'duplicate_state';
+        args.logger.warning(`pages-mode: ${url} not captured (${reason})`);
+        skipped.push({ url, reason });
         continue;
       }
       const record = args.session.getPages().find((p) => p.seq === result.pageSeq);
@@ -136,13 +175,8 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
         digests.set(record.seq, digestFromText(snapshot.bodyText, snapshot.headings));
       }
     } catch (err) {
-      if (blockedUrl !== undefined) {
-        refused.push({
-          url,
-          reasons: [
-            isOffSite(blockedUrl, url) ? 'redirected_off_site' : 'redirected_to_ineligible',
-          ],
-        });
+      if (blocked) {
+        refused.push({ url, reasons: [refusalReason(blocked, url)] });
         continue;
       }
       const msg = err instanceof Error ? err.message : String(err);
@@ -153,5 +187,5 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
     }
   }
 
-  return { records, digests, refused, failed };
+  return { records, digests, refused, failed, skipped };
 }

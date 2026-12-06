@@ -1,0 +1,124 @@
+/**
+ * `pages` mode must vet every redirect hop and every main-frame navigation,
+ * and the ineligible request must never reach the server. Real Chromium,
+ * local fixture server (127.0.0.1 is the site, localhost is "off-site").
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  type FixtureSite,
+  canLaunchChromium,
+  crawlPages,
+  removeRun,
+  startFixtureSite,
+} from './fixture-site.js';
+
+const runId = `b2-redirects-${process.pid}-${Date.now()}`;
+let site: FixtureSite;
+let canLaunch = false;
+
+const page = (title: string, extra = '') =>
+  `<html><head><title>${title}</title></head><body><h1>${title}</h1><p>text ${title}</p>${extra}</body></html>`;
+
+beforeAll(async () => {
+  site = await startFixtureSite((req, res, s) => {
+    const url = req.url ?? '/';
+    const redirect = (to: string) => {
+      res.writeHead(302, { location: to });
+      res.end();
+    };
+    if (url === '/hop1') return redirect('/hop2');
+    if (url === '/hop2') return redirect('/account/settings');
+    if (url === '/ok1') return redirect('/ok2');
+    if (url === '/ok2') return redirect('/final-page');
+    if (url === '/leave') return redirect(`${s.offOrigin}/landing`);
+    res.setHeader('content-type', 'text/html');
+    if (url === '/js-block') {
+      res.end(page('js-block', '<script>setTimeout(()=>{location.href="/login"},50)</script>'));
+      return;
+    }
+    if (url === '/js-off') {
+      res.end(
+        page('js-off', `<script>setTimeout(()=>{location.href="${s.offOrigin}/x"},50)</script>`),
+      );
+      return;
+    }
+    if (url === '/frames') {
+      res.end(page('frames', `<iframe src="${s.offOrigin}/frame"></iframe>`));
+      return;
+    }
+    res.end(page(url));
+  });
+  canLaunch = await canLaunchChromium();
+});
+
+afterAll(async () => {
+  await site.close();
+  await removeRun(runId);
+});
+
+const paths = () => site.seen.map((s) => `${s.server}:${s.url}`);
+const refusedReasons = (snap: Awaited<ReturnType<typeof crawlPages>>, p: string) =>
+  snap.refused.find((r) => r.url === `${site.origin}${p}`)?.reasons;
+
+describe('pages mode vets every hop and navigation', () => {
+  it('a two-hop redirect to /account never reaches the server', async (ctx) => {
+    if (!canLaunch) ctx.skip();
+    const snap = await crawlPages(site.origin, ['/hop1'], `${runId}-a`);
+    expect(paths()).toContain('main:/hop1');
+    expect(paths()).not.toContain('main:/account/settings');
+    expect(snap.pages).toEqual([]);
+    expect(refusedReasons(snap, '/hop1')).toEqual(['redirected_to_ineligible']);
+    await removeRun(`${runId}-a`);
+  }, 120_000);
+
+  it('an off-site redirect is refused and never fetched', async (ctx) => {
+    if (!canLaunch) ctx.skip();
+    const snap = await crawlPages(site.origin, ['/leave'], `${runId}-b`);
+    expect(paths()).not.toContain('off:/landing');
+    expect(refusedReasons(snap, '/leave')).toEqual(['redirected_off_site']);
+    await removeRun(`${runId}-b`);
+  }, 120_000);
+
+  it('a multi-hop redirect to an eligible page is followed and captured', async (ctx) => {
+    if (!canLaunch) ctx.skip();
+    const snap = await crawlPages(site.origin, ['/ok1'], `${runId}-c`);
+    expect(snap.refused).toEqual([]);
+    expect(snap.pages).toHaveLength(1);
+    expect(snap.pages[0]?.title).toBe('/final-page');
+    await removeRun(`${runId}-c`);
+  }, 120_000);
+
+  it('a JS navigation to an ineligible URL is blocked and labelled as a navigation', async (ctx) => {
+    if (!canLaunch) ctx.skip();
+    const snap = await crawlPages(site.origin, ['/js-block'], `${runId}-d`);
+    expect(paths()).not.toContain('main:/login');
+    expect(snap.pages).toEqual([]);
+    expect(refusedReasons(snap, '/js-block')).toEqual(['navigation_to_ineligible']);
+    await removeRun(`${runId}-d`);
+  }, 120_000);
+
+  it('a JS navigation off-site is blocked and labelled off-site', async (ctx) => {
+    if (!canLaunch) ctx.skip();
+    const snap = await crawlPages(site.origin, ['/js-off'], `${runId}-e`);
+    expect(paths()).not.toContain('off:/x');
+    expect(refusedReasons(snap, '/js-off')).toEqual(['navigation_off_site']);
+    await removeRun(`${runId}-e`);
+  }, 120_000);
+
+  it('an off-site iframe loads and does not refuse the page', async (ctx) => {
+    if (!canLaunch) ctx.skip();
+    const snap = await crawlPages(site.origin, ['/frames'], `${runId}-f`);
+    expect(snap.refused).toEqual([]);
+    expect(snap.pages.map((p) => p.title)).toEqual(['frames']);
+    await removeRun(`${runId}-f`);
+  }, 120_000);
+
+  it('pages dropped for the page cap are reported in skipped[], not refused', async (ctx) => {
+    if (!canLaunch) ctx.skip();
+    const snap = await crawlPages(site.origin, ['/one', '/two'], `${runId}-g`, 1);
+    expect(snap.pages.map((p) => p.title)).toEqual(['/one']);
+    expect(snap.skipped).toEqual([{ url: `${site.origin}/two`, reason: 'page_cap' }]);
+    expect(snap.refused).toEqual([]);
+    await removeRun(`${runId}-g`);
+  }, 120_000);
+});

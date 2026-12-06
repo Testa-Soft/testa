@@ -91,6 +91,7 @@ export async function crawlPages(
   origin: string,
   paths: readonly string[],
   runId: string,
+  maxPages?: number,
 ): Promise<Snapshot> {
   const pages = paths.map((p) => `${origin}${p}`);
   const distinctVisitors = Object.fromEntries(pages.map((p) => [p, 500]));
@@ -102,7 +103,12 @@ export async function crawlPages(
       devices: ['desktop'],
       subject: { kind: 'project', id: 'proj_1' },
     },
-    { logger, runId, pageEligibility: { distinctVisitors, minDistinctVisitors: 50 } },
+    {
+      logger,
+      runId,
+      ...(maxPages !== undefined ? { maxPages } : {}),
+      pageEligibility: { distinctVisitors, minDistinctVisitors: 50 },
+    },
   );
 }
 
