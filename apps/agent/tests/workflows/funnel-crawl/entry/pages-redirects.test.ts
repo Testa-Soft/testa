@@ -15,6 +15,7 @@ import {
 const runId = `b2-redirects-${process.pid}-${Date.now()}`;
 let site: FixtureSite;
 let canLaunch = false;
+const rHits = new Map<string, number>();
 
 const page = (title: string, extra = '') =>
   `<html><head><title>${title}</title></head><body><h1>${title}</h1><p>text ${title}</p>${extra}</body></html>`;
@@ -37,6 +38,17 @@ beforeAll(async () => {
       return;
     }
     if (url === '/en') return redirect('/en/shop/');
+    if (url === '/start') return redirect('/r/1');
+    if (url.startsWith('/r/')) {
+      // First hit answers, every later hit redirects on: a second fetch of the
+      // same URL (the old "fetch the final URL, then goto it again") shows up.
+      const hits = (rHits.get(url) ?? 0) + 1;
+      rHits.set(url, hits);
+      if (hits > 1) return redirect(`/r/${Number(url.slice(3)) + 1}`);
+      res.setHeader('content-type', 'text/html');
+      res.end(page(url));
+      return;
+    }
     if (url === '/loop-a') return redirect('/loop-b');
     if (url === '/loop-b') return redirect('/loop-a');
     if (url.endsWith('/style.css')) {
@@ -166,5 +178,14 @@ describe('pages mode vets every hop and navigation', () => {
     expect(snap.pages).toEqual([]);
     expect(snap.failed.map((f) => f.url)).toEqual([`${site.origin}/loop-a`]);
     await removeRun(`${runId}-loop`);
+  }, 120_000);
+
+  it('the final URL of a redirect is fetched once, not once by the guard and once by goto', async (ctx) => {
+    if (!canLaunch) ctx.skip();
+    const snap = await crawlPages(site.origin, ['/start'], `${runId}-once`);
+    expect(snap.pages.map((p) => p.url)).toEqual([`${site.origin}/r/1`]);
+    expect(snap.pages[0]?.title).toBe('/r/1');
+    expect(site.seen.filter((s) => s.url === '/r/1')).toHaveLength(1);
+    await removeRun(`${runId}-once`);
   }, 120_000);
 });

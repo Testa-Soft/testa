@@ -72,10 +72,11 @@ export interface StrictGuardOptions {
    */
   readonly onBlocked?: (url: string, via: 'navigation' | 'redirect') => void;
   /**
-   * A main-frame navigation ended in a redirect. The navigation is aborted
-   * (fulfilling it would leave the page on the requested URL, so relative
-   * assets would resolve against the wrong base) and the vetted final URL is
-   * reported; the caller opens it with a fresh `goto`.
+   * A main-frame navigation answered with a redirect. The navigation is
+   * aborted (fulfilling the final response would leave the page on the
+   * requested URL, so relative assets would resolve against the wrong base)
+   * and the vetted `Location` target is reported; the caller opens it with a
+   * fresh `goto`, which comes back through this guard for the next hop.
    */
   readonly onRedirect?: (finalUrl: string) => void;
   /** Per `route.fetch` timeout. Default {@link DEFAULT_FETCH_TIMEOUT_MS}. */
@@ -118,8 +119,9 @@ function outgoingHeaders(
  * Chromium follows redirects of an intercepted request itself, without
  * calling the handler again, so each hop is followed here by hand
  * (`maxRedirects: 0`) and vetted. A subresource gets the final non-3xx
- * response fulfilled; a redirected main-frame navigation is aborted and the
- * final URL handed to `onRedirect`, so the page's base URL is the final one.
+ * response fulfilled; a redirected main-frame navigation is aborted after its
+ * first vetted hop and that target handed to `onRedirect`, so the page's base
+ * URL is the final one and no URL is fetched twice.
  */
 export async function installStrictGuard(
   context: StrictContext,
@@ -206,6 +208,13 @@ export async function installStrictGuard(
           await route.abort('blockedbyclient');
           return;
         }
+        if (mainFrame && options.onRedirect) {
+          // Hand the vetted target to the caller's `goto` instead of
+          // following it here: the final URL is then fetched exactly once.
+          options.onRedirect(target);
+          await route.abort('aborted');
+          return;
+        }
         if (visited.has(target)) {
           await route.abort('failed');
           return;
@@ -213,11 +222,6 @@ export async function installStrictGuard(
         visited.add(target);
         current = target;
         continue;
-      }
-      if (mainFrame && current !== request.url() && options.onRedirect) {
-        options.onRedirect(current);
-        await route.abort('aborted');
-        return;
       }
       await route.fulfill({ response, headers: withoutSetCookie(response.headers()) });
       return;
