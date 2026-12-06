@@ -18,9 +18,10 @@ import { type Db, createCroDatabase, llmCallLogRepo } from '../../src/cro/shared
 import { OBSERVATION_PROMPT_NAME, createObservationAgent } from '../../src/mastra/agents.js';
 import type { TestaLanguageModel } from '../../src/mastra/models.js';
 import { withLlmRecording } from '../../src/mastra/recording.js';
+import { getAnthropicGateActive } from '../../src/ai/global-semaphore.js';
 import { runWithLlmContext } from '../../src/observability/llm-context.js';
 import { setLlmCallRecorder } from '../../src/observability/llm-instrument.js';
-import { PG_URL, lastSystemText, makeMockModel } from './helpers.js';
+import { PG_URL, assertLocalPgUrl, lastSystemText, makeMockModel } from './helpers.js';
 
 describe.skipIf(!PG_URL)('console override + llm_call_log (conditions 1 and 3, real PG)', () => {
   let db: Db;
@@ -35,17 +36,18 @@ describe.skipIf(!PG_URL)('console override + llm_call_log (conditions 1 and 3, r
   } as unknown as Anthropic;
 
   beforeAll(async () => {
+    assertLocalPgUrl(PG_URL);
     process.env['DATABASE_URL'] = PG_URL;
     db = createCroDatabase();
     await llmCallLogRepo.listByAuditId(db, 'b1-init'); // barrier: waits for CRO migrations
     await db.query("DELETE FROM llm_call_log WHERE audit_id LIKE 'b1-%'");
-    await db.query('DELETE FROM prompt_overrides');
+    await db.query('DELETE FROM prompt_overrides WHERE name = $1', [OBSERVATION_PROMPT_NAME]);
     await refreshPromptCache(db);
     installLlmCallRecorder(db);
   });
 
   afterAll(async () => {
-    await db.query('DELETE FROM prompt_overrides');
+    await db.query('DELETE FROM prompt_overrides WHERE name = $1', [OBSERVATION_PROMPT_NAME]);
     await refreshPromptCache(db);
     setLlmCallRecorder(null);
     await db.end();
@@ -139,6 +141,7 @@ describe.skipIf(!PG_URL)('console override + llm_call_log (conditions 1 and 3, r
   it('cancelled streams release the gate and still write a row', async () => {
     const { model } = makeMockModel('partial');
     const wrapped = recorded(model);
+    const gateAtStart = getAnthropicGateActive();
     await runWithLlmContext({ auditId: 'b1-audit-4' }, async () => {
       const { stream } = await wrapped.doStream({
         prompt: [{ role: 'user', content: [{ type: 'text', text: 'abort me' }] }],
@@ -150,6 +153,11 @@ describe.skipIf(!PG_URL)('console override + llm_call_log (conditions 1 and 3, r
     await vi.waitFor(async () => {
       expect(await llmCallLogRepo.listByAuditId(db, 'b1-audit-4')).toHaveLength(1);
     });
+    const [row] = await llmCallLogRepo.listByAuditId(db, 'b1-audit-4');
+    // Not `ok`: a consumer abort is a cancelled call. (`aborted` once llm-instrument knows it.)
+    expect(row?.outcome).not.toBe('ok');
+    expect(row?.error).toMatch(/cancel|abort/i);
+    expect(getAnthropicGateActive()).toBe(gateAtStart);
   });
 
   it('records failures as rows too (outcome, error)', async () => {
@@ -167,7 +175,7 @@ describe.skipIf(!PG_URL)('console override + llm_call_log (conditions 1 and 3, r
       await agent.generate('x').catch(() => undefined);
     });
     const rows = await llmCallLogRepo.listByAuditId(db, 'b1-audit-2');
-    expect(rows.length).toBeGreaterThan(0);
+    expect(rows).toHaveLength(1);
     expect(rows[0]?.outcome).toBe('rate_limit');
   });
 });

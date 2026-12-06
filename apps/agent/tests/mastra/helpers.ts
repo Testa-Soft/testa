@@ -3,6 +3,21 @@ import { MockLanguageModelV4 } from 'ai/test';
 
 export const PG_URL = process.env['MASTRA_TRIAL_PG_URL'];
 
+/** The PG suites delete rows and drop a schema, so they only run against a local database. */
+export function assertLocalPgUrl(url: string | undefined): void {
+  let host = '';
+  try {
+    host = new URL(url ?? '').hostname;
+  } catch {
+    throw new Error('MASTRA_TRIAL_PG_URL is not a valid postgres URL');
+  }
+  if (host !== 'localhost' && host !== '127.0.0.1') {
+    throw new Error(
+      `MASTRA_TRIAL_PG_URL host must be localhost or 127.0.0.1 (got ${host}); refusing to run destructive tests`,
+    );
+  }
+}
+
 const USAGE = {
   inputTokens: { total: 11, noCache: 11, cacheRead: 0, cacheWrite: 0 },
   outputTokens: { total: 7, text: 7, reasoning: 0 },

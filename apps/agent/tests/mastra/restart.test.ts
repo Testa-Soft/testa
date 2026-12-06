@@ -12,7 +12,7 @@ import path from 'node:path';
 import { Pool } from 'pg';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createCroDatabase, llmCallLogRepo } from '../../src/cro/shared/db.js';
-import { PG_URL } from './helpers.js';
+import { PG_URL, assertLocalPgUrl } from './helpers.js';
 
 const AGENT_ROOT = path.resolve(import.meta.dirname, '../..');
 const SCHEMA = 'mastra_b1';
@@ -62,6 +62,7 @@ afterAll(() => {
 
 describe.skipIf(!PG_URL)('suspend/resume across a process restart (condition 4, real PG)', () => {
   it('suspends in process A, resumes via HTTP in process B', async () => {
+    assertLocalPgUrl(PG_URL);
     const pool = new Pool({ connectionString: PG_URL });
     await pool.query(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`);
 
