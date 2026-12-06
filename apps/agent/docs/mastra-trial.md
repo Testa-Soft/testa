@@ -1,8 +1,9 @@
 # Mastra trial (B.1): verdict
 
-**Decision: Mastra.** All four pass conditions hold. One caveat is stated plainly
-under condition 2: no live LLM call was made (no keys in the trial), so provider
-wiring is proven at the request level, not against the real APIs.
+**Decision: Mastra, conditionally.** Conditions 1, 3 and 4 pass within the limits stated
+below; condition 2 is PARTIAL (wiring only). No live LLM call was made in the trial. Before
+any deploy, a live recorded Bedrock Converse run and a live Vertex service-account run are
+required.
 
 Versions (all pinned exactly): `@mastra/core` 1.87.0, `@mastra/pg` 1.39.0, `ai` 7.1.1,
 `@ai-sdk/anthropic` 4.0.115, `@ai-sdk/amazon-bedrock` 5.0.155, `@ai-sdk/google` 4.0.133,
@@ -13,9 +14,9 @@ Versions (all pinned exactly): `@mastra/core` 1.87.0, `@mastra/pg` 1.39.0, `ai` 
 
 | # | Condition | Verdict | Evidence |
 |---|-----------|---------|----------|
-| 1 | Console prompt edit changes agent instructions at runtime | PASS | `tests/mastra/console-pg.test.ts` "condition 1": same `Agent` instance; `PUT /api/console/prompts/observation.system` on the real console router against Postgres; the system message the model receives changes from canonical to the override, and back after `DELETE`. Agent uses `instructions: () => getPrompt('observation.system')` (`src/mastra/agents.ts`). |
-| 2 | Claude direct, Claude via Bedrock, Gemini via AI SDK with existing env vars | PASS (wiring only, no live calls) | `tests/mastra/models.test.ts`, one test per route. Each provider gets a capturing `fetch` and we assert URL, model id and auth header: direct -> `api.anthropic.com/v1/messages` + `x-api-key` from `ANTHROPIC_API_KEY`; Bedrock (`LLM_PROVIDER=bedrock`, `BEDROCK_REGION`, `AWS_*`) -> `bedrock-runtime.eu-central-1...` `/converse`, model `eu.anthropic.<id>-v1:0` via the existing `bedrockModelId()`, SigV4 `AWS4-HMAC-SHA256`; Gemini direct (`GEMINI_API_KEY_NEW`) -> `x-goog-api-key`; Vertex Express (`GEMINI_VERTEX_API_KEY`) -> `aiplatform.googleapis.com`. Precedence reuses `resolveMode()` from `gemini.ts` (vertex-sa > express > direct). **Vertex service-account mode is wiring-only**: google-auth-library fetches its token outside our `fetch`, so the test asserts selection, model id and provider, not the request. Real-API behaviour (quotas, Converse vs InvokeModel, prompt caching) is unverified. |
-| 3 | Every LLM call lands in `llm_call_log`, replayable from the console | PASS for text-only calls; image calls are recorded but not replayable (existing limitation) | `console-pg.test.ts` "condition 3": agent call -> row with `provider=claude`, `op`, `prompt_name`, numeric `input_tokens`/`output_tokens`, `audit_id`; `POST /api/console/calls/:id/replay` produces a `replay.mastra.observation` row and sends exactly the original user text. Streaming (`agent.stream`) and failure rows (`outcome=rate_limit`) are covered too. |
+| 1 | Console prompt edit changes agent instructions at runtime, without restart on the instance that handled the edit (no cross-machine invalidation, no TTL) | PASS (single instance) | `tests/mastra/console-pg.test.ts` "condition 1": same `Agent` instance; `PUT /api/console/prompts/observation.system` on the real console router against Postgres; the system message the model receives changes from canonical to the override, and back after `DELETE`. Agent uses `instructions: () => getPrompt('observation.system')` (`src/mastra/agents.ts`). |
+| 2 | Claude direct, Claude via Bedrock, Gemini via AI SDK with existing env vars | PARTIAL (wiring only, no live calls) | `tests/mastra/models.test.ts`, one test per route. Each provider gets a capturing `fetch` and we assert URL, model id and auth header: direct -> `api.anthropic.com/v1/messages` + `x-api-key` from `ANTHROPIC_API_KEY`; Bedrock (`LLM_PROVIDER=bedrock`, `BEDROCK_REGION`, `AWS_*`) -> `bedrock-runtime.eu-central-1...` `/converse`, model `eu.anthropic.<id>-v1:0` via the existing `bedrockModelId()`, SigV4 `AWS4-HMAC-SHA256`; Gemini direct (`GEMINI_API_KEY_NEW`) -> `x-goog-api-key`; Vertex Express (`GEMINI_VERTEX_API_KEY`) -> `aiplatform.googleapis.com`. Precedence reuses `resolveMode()` from `gemini.ts` (vertex-sa > express > direct). **Vertex service-account mode is wiring-only**: google-auth-library fetches its token outside our `fetch`, so the test asserts selection, model id and provider, not the request. Real-API behaviour (quotas, Converse vs InvokeModel, prompt caching) is unverified. |
+| 3 | Every LLM call lands in `llm_call_log`, replayable from the console | PASS for single-turn, tool-free calls. Multi-turn and tool-call prompts are recorded but marked `replayable: false` and refused by replay; image calls are recorded but not replayable (existing limitation) | `console-pg.test.ts` "condition 3": agent call -> row with `provider=claude`, `op`, `prompt_name`, numeric `input_tokens`/`output_tokens`, `audit_id`; `POST /api/console/calls/:id/replay` produces a `replay.mastra.observation` row and sends exactly the original user text. Streaming (`agent.stream`) and failure rows (`outcome=rate_limit`) are covered too. |
 | 4 | Suspend for approval, resume from a later HTTP call, survive restart | PASS | `tests/mastra/restart.test.ts` spawns two separate `tsx` processes. A starts the run, it suspends at `approve`, A exits; the test reads the Postgres snapshot (`mastra_b1.mastra_workflow_snapshot`, status `suspended`); B (new PID, fresh Mastra) serves `POST /mastra/trial/runs/:runId/resume`; the workflow finishes `success` with `approved by mantas`. |
 
 ## What was built (`apps/agent/src/mastra/`)
@@ -64,12 +65,28 @@ without the CRO JSON-only suffix (the old behaviour is unchanged for existing ro
   workflow (run in a separate process) wrote exactly two `llm_call_log` rows for its
   audit id: the existing `VisualAnalyst` call (`cro.generate`) and the Mastra agent call
   (`mastra.observation`). So `runWithLlmContext` inside a step body does propagate.
-- **Streams.** The stream wrapper holds the global Anthropic gate until `finish`, an
-  error chunk, stream end, or consumer cancel (covered by a test), so an aborted stream
-  cannot leak a gate slot.
-- **Implicit env vars the AI SDK providers read that the old engine did not:**
-  `GOOGLE_VERTEX_API_KEY` (if set, it silently turns vertex-sa into Express mode) and
-  `AWS_BEARER_TOKEN_BEDROCK` (overrides SigV4). Keep both unset in deployed environments.
+- **Streams.** See rule 4 under "Rules for B.4+"; covered by `tests/mastra/recording.test.ts`.
+
+## Rules for B.4+
+
+1. **Every model goes through `createLanguageModel` / `withLlmRecording`.** Mastra string
+   model ids (`'anthropic/...'`), memory, scorers/evals and structured-output side models
+   build their own clients and bypass the gate, metrics and `llm_call_log`. Do not use them
+   unless wrapped.
+2. **Trial routes (`src/mastra/trial/routes.ts`) must never be mounted without
+   service-token auth.** They have none. Delete them in B.4 or put them behind the service
+   token first.
+3. **Implicit provider env vars.** The AI SDK providers read these on their own; keep them
+   unset in deployed environments unless intended:
+   `AWS_REGION`, `AWS_ENDPOINT_URL` (can redirect Bedrock traffic to another host),
+   `AWS_BEARER_TOKEN_BEDROCK` (overrides SigV4), `GOOGLE_CLIENT_EMAIL`,
+   `GOOGLE_PRIVATE_KEY`, `GOOGLE_PRIVATE_KEY_ID`, `GOOGLE_VERTEX_API_KEY` (silently turns
+   vertex-sa into Express mode), `ANTHROPIC_BASE_URL` (redirects the Anthropic provider).
+4. **Streams are bounded.** A streamed call holds the global gate slot until finish, source
+   error (recorded as an error outcome), consumer cancel/abortSignal, or the total ceiling
+   `MASTRA_LLM_STREAM_TIMEOUT_MS` (default 600000, recorded `timeout`). Consumer aborts are
+   currently recorded with outcome `error` and error `StreamAbortedError`; they become
+   `aborted` once `LlmOutcome` in `src/observability/llm-instrument.ts` gains that value.
 
 ## Lockfile
 
@@ -83,3 +100,5 @@ addition: the original lockfile text is unchanged and only the new importer entr
 new package/snapshot blocks were added. Checked with a script comparing old and new:
 no direct dependency changed for any importer, zero packages removed, no transitive
 version lost for any importer, 110 packages added, and `pnpm install --frozen-lockfile` passes.
+The gate is documented in `scripts/lockfile/README.md`: `pnpm install --lockfile-only` yields
+an empty diff AND `check-drift.mjs` exits 0.
