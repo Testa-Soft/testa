@@ -21,6 +21,7 @@ import {
   type StrictContext,
   installStrictGuard,
 } from './strict-guard.js';
+import { isAuthSubresource } from './subresource-safety.js';
 import { checkUrlSafety } from './url-eligibility.js';
 
 const NAV_TIMEOUT_MS = 30_000;
@@ -103,7 +104,7 @@ function refusalReason(blocked: Blocked, origin: string): RefusedUrl['reasons'][
  */
 function isBlockedUrl(target: string, kind: HopKind, origin: string): boolean {
   if (kind === 'navigation') return !isAllowedHop(target, origin);
-  return !isOffSite(target, origin) && !checkUrlSafety(target).eligible;
+  return !isOffSite(target, origin) && isAuthSubresource(target);
 }
 
 /**
