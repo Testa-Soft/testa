@@ -23,7 +23,11 @@ import {
   digestFromRecord,
   toSnapshotPage,
 } from './snapshot.js';
-import { type EligibilityOptions, checkUrlEligibility } from './url-eligibility.js';
+import {
+  type EligibilityOptions,
+  checkUrlEligibility,
+  withVisitorFloor,
+} from './url-eligibility.js';
 import { visitPages } from './visit-pages.js';
 
 export const DEVICE_VIEWPORTS: Readonly<Record<CrawlDevice, { width: number; height: number }>> = {
@@ -215,7 +219,7 @@ async function crawlDevice(
     return { pages, records };
   }
 
-  const eligibility = opts.pageEligibility as EligibilityOptions;
+  const eligibility = withVisitorFloor(opts.pageEligibility as EligibilityOptions);
   const eligibleUrls: string[] = [];
   const seen = new Set<string>();
   for (const url of input.pages ?? []) {

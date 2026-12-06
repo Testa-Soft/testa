@@ -21,6 +21,22 @@ export type IneligibleReason =
   | 'unknown_visitors'
   | 'too_few_visitors';
 
+/**
+ * Least number of distinct visitors a page must have had before the agent may
+ * open it (PRD 008 section 5a). Enforced by `crawl()` whatever the caller asks
+ * for: a smaller or non-finite `minDistinctVisitors` is raised to this.
+ */
+export const MIN_DISTINCT_VISITORS_FLOOR = 20;
+
+/** `options` with `minDistinctVisitors` raised to the floor (NaN and below-floor values included). */
+export function withVisitorFloor(options: EligibilityOptions): EligibilityOptions {
+  const requested = options.minDistinctVisitors;
+  const effective = Number.isFinite(requested)
+    ? Math.max(MIN_DISTINCT_VISITORS_FLOOR, requested)
+    : MIN_DISTINCT_VISITORS_FLOOR;
+  return { ...options, minDistinctVisitors: effective };
+}
+
 export interface EligibilityOptions {
   /** Distinct visitors seen on each URL (key: the URL as passed to the check). */
   readonly distinctVisitors: Readonly<Record<string, number>>;
