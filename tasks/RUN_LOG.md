@@ -32,6 +32,21 @@ Orchestrated from one session using dev-harness agents (implementer → reviewer
   - crobot Insights domain C.1–C.3 in worktree `~/projects/crobot-agent-insights` (branch `feat/agent-insights` from `staging`).
 - Specs added: `docs/prds/008-contracts.md`, `docs/prds/008-taxonomy-and-scoring.md`, task files `tasks/phase-B/*` (agent workflows) and `tasks/phase-C/*` (crobot).
 - **Next:** review + merge each track (full checks, one at a time) → deploy collector staging → A.6 staging agent (create app/DB; keys need the owner) → wave 2 (B.1 Mastra trial, B.2 crawler entry point) → B.3–B.9.
+- **Wave 1 + 2 reviews (all came back "changes needed", fixes in progress or done):**
+  - **Move (`prd008/move`)**: reviewed, fixed (vitest exclusion, pinned deps + hand-merged lockfile, `--ignorefile` so `fly deploy` can't upload secrets, Biome overrides doc). Lead audit tree = `pre-monorepo` tag. Waiting to merge into `main` until the collector fixes finish (only one agent may run collector tests at a time).
+  - **crobot `feat/agent-insights`**: 6 review fixes done; crobot `staging` pushed to `104fd25`. Contract §5 updated (`b43413c`). Forge deploy not checked yet.
+  - **Collector site + DQ**: review blockers being fixed — migration 027 (MV on hot `events`) moves to `db/pending/` until soaked on staging; rollup answers return `null`/422 instead of 0 when not computed; `goal_broken_in_arm` needs an expected-count floor + significance test; `variation_not_rendering` skips split-URL arms; `no_exposures` uses the real start time. Plus perf (quadratic template grouping) and lock-ownership fixes.
+  - **B.1 Mastra trial**: verdict "merge with fixes". Stream recorder logged aborted/errored streams as `ok`; replay flattens multi-turn/tool prompts; hung streams hold the shared Anthropic gate; verdict doc overclaimed (Bedrock Converse / Vertex SA = wiring only → PARTIAL until a live recorded run). Fixes in progress.
+  - **B.2 crawler**: fixes done (empty cookie jar, every redirect hop + main-frame nav vetted, stricter URL eligibility, `testaagent/` in experiment-core `NAMED_CRAWLER_RE`); re-review running.
+- **A.6 staging infra created** (staging only): Fly app `testa-agent-staging`, volume `testa_agent_staging_storage` (fra, 3 GB), Postgres cluster `testa-agent-staging-db` (postgres-flex 16, 1 node) attached as `DATABASE_URL`, db `testa_agent`. Not deployed yet (needs the move merged + LLM keys).
+- **Found:** the stock `flyio/postgres-flex:16` image has **no pgvector** (no extension files). B.3 needs it for "have we tested this" search → either a custom image with pgvector, Fly Managed Postgres, or ship B.3 with embeddings optional and add vector search later. Production `testa-agent-db` likely the same; check before A.7.
+
+### Owner follow-ups (morning)
+
+- LLM keys for `testa-agent-staging` (`ANTHROPIC_API_KEY` and/or Bedrock/Vertex), `CRO_AGENT_API_KEY` + `AGENT_WEBHOOK_SECRET` shared with crobot staging Forge env; then A.6 lead-audit e2e and the lead-audit baseline (couldn't run without keys).
+- pgvector choice for the agent DB (see above).
+- Pre-existing: public CRO frontend has a hardcoded `CRO_API_KEY` fallback `'cro-secret-123'`; consider `BROWSER_LAUNCH_CONCURRENCY=1` on prod `testa-agent` (1 GB VM).
+- Staging ClickHouse has no `metric_daily` table.
 
 ---
 
