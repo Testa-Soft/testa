@@ -69,6 +69,8 @@ export interface CrawlOptions {
    * how third-party sites respond).
    */
   readonly identify?: boolean;
+  /** `pages` mode: timeout of each request the guard fetches. Default 10 s. */
+  readonly fetchTimeoutMs?: number;
   /** Per-page observations, run after capture. Default: none. */
   readonly observe?: (page: RawPageRecord) => Promise<readonly SnapshotObservation[]>;
   /** Test seam: replace the browser launch. */
@@ -233,6 +235,7 @@ async function crawlDevice(
     session,
     logger: opts.logger,
     viewport,
+    ...(opts.fetchTimeoutMs !== undefined ? { fetchTimeoutMs: opts.fetchTimeoutMs } : {}),
   });
   if (index === 0) refused.push(...visited.refused);
   failed.push(...visited.failed);

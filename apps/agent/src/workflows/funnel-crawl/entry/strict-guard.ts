@@ -39,6 +39,7 @@ export interface StrictRoute {
   abort(errorCode?: string): Promise<void>;
   fetch(options: {
     url?: string;
+    timeout?: number;
     maxRedirects: number;
     headers?: Record<string, string>;
   }): Promise<StrictResponse>;
@@ -70,7 +71,16 @@ export interface StrictGuardOptions {
    * Blocked subresources and iframes are aborted silently.
    */
   readonly onBlocked?: (url: string, via: 'navigation' | 'redirect') => void;
+  /** Per `route.fetch` timeout. Default {@link DEFAULT_FETCH_TIMEOUT_MS}. */
+  readonly fetchTimeoutMs?: number;
+  /**
+   * A route handler failed (fetch timeout, network error, context closed).
+   * The request is aborted; the error never escapes the handler.
+   */
+  readonly onError?: (url: string, error: unknown) => void;
 }
+
+export const DEFAULT_FETCH_TIMEOUT_MS = 10_000;
 
 const MAX_HOPS = 10;
 
@@ -114,7 +124,19 @@ export async function installStrictGuard(
     tail = run.catch(() => {});
     return run;
   };
+  const fetchTimeout = options.fetchTimeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
   await context.route('**/*', async (route) => {
+    try {
+      await handle(route);
+    } catch (error) {
+      // A pending or queued fetch rejects once the context closes; an
+      // uncaught rejection here would exit the whole process.
+      options.onError?.(route.request().url(), error);
+      await route.abort('failed').catch(() => {});
+    }
+  });
+
+  async function handle(route: StrictRoute): Promise<void> {
     const request = route.request();
     const method = request.method().toUpperCase();
     if (method !== 'GET' && method !== 'HEAD') {
@@ -140,6 +162,7 @@ export async function installStrictGuard(
         await context.clearCookies();
         const res = await route.fetch({
           url: current,
+          timeout: fetchTimeout,
           maxRedirects: 0,
           headers: outgoingHeaders(baseHeaders, options.identify, siteHost(current)),
         });
@@ -162,5 +185,5 @@ export async function installStrictGuard(
       return;
     }
     await route.abort('failed');
-  });
+  }
 }

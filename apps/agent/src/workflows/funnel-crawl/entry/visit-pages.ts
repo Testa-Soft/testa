@@ -71,6 +71,8 @@ export interface VisitPagesArgs {
   readonly session: CrawlSession;
   readonly logger: CrawlerLogger;
   readonly viewport: { readonly width: number; readonly height: number };
+  /** Timeout of each fetch made by the request guard. */
+  readonly fetchTimeoutMs?: number;
 }
 
 export interface VisitPagesResult {
@@ -125,6 +127,7 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
       serviceWorkers: 'block',
     });
     let blocked: Blocked | undefined;
+    let closing = false;
     try {
       const siteHost = new URL(url).hostname;
       await installStrictGuard(context as unknown as StrictContext, (u) => sameSite(u, siteHost), {
@@ -132,6 +135,13 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
         isBlocked: (target, kind) => isBlockedUrl(target, kind, url),
         onBlocked: (target, via) => {
           blocked ??= { url: target, via };
+        },
+        ...(args.fetchTimeoutMs !== undefined ? { fetchTimeoutMs: args.fetchTimeoutMs } : {}),
+        onError: (failedUrl, error) => {
+          if (closing) return;
+          args.logger.warning(
+            `pages-mode: request ${failedUrl} aborted: ${error instanceof Error ? error.message : String(error)}`,
+          );
         },
       });
       const page = await context.newPage();
@@ -183,6 +193,10 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
       args.logger.warning(`pages-mode: fetching ${url} failed: ${msg}`);
       failed.push({ url, error: msg });
     } finally {
+      closing = true;
+      // Wait for in-flight route handlers before closing, so a pending fetch
+      // cannot reject into the void.
+      await context.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
       await context.close().catch(() => {});
     }
   }
