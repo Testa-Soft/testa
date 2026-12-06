@@ -16,15 +16,52 @@
  * ignores profile preferences. `playwright install chromium` installs both.
  * Fails closed: there is no fallback to a browser that would accept cookies.
  */
+import { readdirSync, rmSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { type Browser, chromium } from 'playwright';
 
+export const PROFILE_DIR_PREFIX = 'testa-crawl-profile-';
+/** A profile this old belongs to a crashed run (a crawl lasts minutes). */
+export const STALE_PROFILE_AGE_MS = 60 * 60 * 1000;
+
 /** Profile default content setting value for "block". */
 const COOKIES_BLOCKED = 2;
 /** `net.network_prediction_options` value for "never predict network actions". */
 const NETWORK_PREDICTION_NEVER = 2;
+
+/**
+ * Remove profile dirs left behind by crashed or killed runs. Best effort:
+ * never throws. Returns how many it removed.
+ */
+export function sweepStaleProfiles(
+  root: string = tmpdir(),
+  maxAgeMs: number = STALE_PROFILE_AGE_MS,
+): number {
+  let removed = 0;
+  try {
+    for (const name of readdirSync(root)) {
+      if (!name.startsWith(PROFILE_DIR_PREFIX)) continue;
+      const dir = path.join(root, name);
+      try {
+        if (Date.now() - statSync(dir).mtimeMs <= maxAgeMs) continue;
+        rmSync(dir, { recursive: true, force: true });
+        removed += 1;
+      } catch {
+        // Gone already or not ours to remove: leave it.
+      }
+    }
+  } catch {
+    // Unreadable root: nothing to sweep.
+  }
+  return removed;
+}
+
+export interface CookieFreeLaunchOptions {
+  /** Where profile dirs are created. Test seam; default the OS temp dir. */
+  readonly profileRoot?: string;
+}
 
 /**
  * `extraDisabledFeatures` is a test seam (for example to let one loopback
@@ -35,8 +72,11 @@ const NETWORK_PREDICTION_NEVER = 2;
  */
 export async function launchCookieFreeBrowser(
   extraDisabledFeatures: readonly string[] = [],
+  options: CookieFreeLaunchOptions = {},
 ): Promise<Browser> {
-  const dir = await mkdtemp(path.join(tmpdir(), 'testa-crawl-profile-'));
+  const profileRoot = options.profileRoot ?? tmpdir();
+  sweepStaleProfiles(profileRoot);
+  const dir = await mkdtemp(path.join(profileRoot, PROFILE_DIR_PREFIX));
   try {
     await mkdir(path.join(dir, 'Default'), { recursive: true });
     await writeFile(
@@ -65,11 +105,18 @@ export async function launchCookieFreeBrowser(
       await context.close().catch(() => {});
       throw new Error('cookie-free launch: persistent context has no browser handle');
     }
+    // Synchronous, so the dir is gone when close() resolves and a process
+    // that exits right after never leaves it behind.
     browser.on('disconnected', () => {
-      void rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(
-        () => {},
-      );
+      try {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      } catch {
+        // The next launch's sweep removes it.
+      }
     });
+    // The persistent context opens an about:blank page: close it so no
+    // renderer sits idle for the whole crawl. The browser stays up.
+    await Promise.all(context.pages().map((p) => p.close().catch(() => {})));
     return browser;
   } catch (error) {
     await rm(dir, { recursive: true, force: true });
