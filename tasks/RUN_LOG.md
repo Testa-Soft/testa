@@ -41,7 +41,16 @@ Orchestrated from one session using dev-harness agents (implementer → reviewer
 - **A.6 staging infra created** (staging only): Fly app `testa-agent-staging`, volume `testa_agent_staging_storage` (fra, 3 GB), Postgres cluster `testa-agent-staging-db` (postgres-flex 16, 1 node) attached as `DATABASE_URL`, db `testa_agent`. Not deployed yet (needs the move merged + LLM keys).
 - **Found:** the stock `flyio/postgres-flex:16` image has **no pgvector** (no extension files). B.3 needs it for "have we tested this" search → either a custom image with pgvector, Fly Managed Postgres, or ship B.3 with embeddings optional and add vector search later. Production `testa-agent-db` likely the same; check before A.7.
 
+- **Merged to `main`:** `63d9743` (phase A move) and `339381d` (B.1 Mastra trial, conditional pass after 2 review rounds). Gate green: typecheck, all tests (collector clean on second run of a fresh DB), lint (only errors were in the untracked `scripts/seed/bioma/`).
+- **Wave 3 started:** B.4 runs API + webhook client (`prd008/b4-runs`), B.3 storage part 1 (`prd008/b3-storage`: tables, R2/local driver, retention; vectors optional; lead-audit wiring after B.2 merges).
+- **Collector:** second review cleared 12/13 fixes; remaining blocker = coverage guard reads the empty `page_daily` while 027 is pending (silent empty answers, and crobot staging already calls `/pages` for 30 days). Fix in progress.
+- **B.2 crawler:** second review found new blockers in pages mode (process crash on context close, hashed assets blocked, wrong base after redirect, proving tests skip in CI, serialised fetches). Round 3 in progress. Lead audit unaffected.
+- **Incident ~03:00: host disk full** (327 MB free). Cause: Docker VM disk (`Docker.raw`, 142 GB real) + caches. Freed ~21 GB by removing merged scratch worktrees and clearing the npm (12 GB) and Yarn (11 GB) download caches. Docker's VM disk is now throwing I/O errors (local ClickHouse read-only, `tp-redis` MISCONF, `docker builder prune` fails). Not restarted: that would stop the owner's other containers. Live collector / PG tests wait for the restart.
+
 ### Owner follow-ups (morning)
+
+- **Restart Docker Desktop** (its disk hit I/O errors when the host filled up). Then consider `docker builder prune` (38 GB of reclaimable build cache) and re-run the live collector suite + agent PG tests that were skipped.
+- Drop local ClickHouse scratch DBs: `rv_review_ps`, `rv_review_main`, `prd008_fix`, `prd008_full`, `prd008_full2`, `main_gate_63d9743` (the guard hook blocks agents from `DROP DATABASE`). Scratch dirs under the session scratchpad (`br`, `store`, `rv`, `rvmain`, `base`, `fz`) can go too (guard blocks `rm -rf`).
 
 - LLM keys for `testa-agent-staging` (`ANTHROPIC_API_KEY` and/or Bedrock/Vertex), `CRO_AGENT_API_KEY` + `AGENT_WEBHOOK_SECRET` shared with crobot staging Forge env; then A.6 lead-audit e2e and the lead-audit baseline (couldn't run without keys).
 - pgvector choice for the agent DB (see above).
