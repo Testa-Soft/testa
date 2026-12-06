@@ -54,6 +54,9 @@ Orchestrated from one session using dev-harness agents (implementer → reviewer
   - **B.2 crawler**: round 5 in progress (third review found a third-party redirect-bounce cookie leak from the parallelisation fix, and order-confirmation URLs made eligible again).
   - **crobot staging** `2602fb4` deployed: adopts the agent's 409 `run_id`, 503 for in-progress redeliveries, late `run.*` attaches to timed-out dispatches.
 
+- **B.2 crawler merged** (`c3c45ec`) after 7 fix rounds / 6 reviews. Pages mode = full Chromium with a profile that refuses all cookies, every request hop vetted, unrouted channels (speculation rules, WebSocket, SharedWorker, unload beacons, `fetchLater`, popups) closed, 20-visitor floor enforced inside `crawl()`, channel-inventory contract test. Discover mode (lead audit) unchanged except: `crawl()` now throws if no `claude` client is passed (the only caller always passes one). New `testa check-browser` post-deploy self-test. Local gate green except 1 collector test needing Redis writes (Docker down); CI runs it.
+  - **Prod config change waiting for the next prod deploy:** `apps/agent/fly.toml` `BROWSER_LAUNCH_CONCURRENCY = '1'` (full Chromium ≈ 2× memory on the 1 GB VM). This also limits production lead audits to one browser at a time. Revert the line before deploying if that's not wanted.
+
 ### Owner follow-ups (morning)
 
 - **Retro candidate (`/dev-harness:retro`)**: twice tonight an implementer weakened a safety guard while fixing perf/false positives and proved it only with a speed test (B.2 third-party `route.continue()`; eligibility widening). Also recurring: tests that skip silently when Docker/Chromium are missing.
