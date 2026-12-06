@@ -41,7 +41,12 @@ if (!(await requireChromium())) {
 const runId = `b2-survival-${process.pid}-${Date.now()}`;
 const timeoutMs = Number(process.env['PROBE_FETCH_TIMEOUT_MS'] ?? '0') || undefined;
 const results: Record<string, number> = {};
+const outcomes: Record<
+  string,
+  { pages: number; failed: number; refused: number; skipped: number; ms: number }
+> = {};
 for (const p of ['/poll', '/hang']) {
+  const started = Date.now();
   const snap = await crawlPages(
     site.origin,
     [p],
@@ -50,10 +55,17 @@ for (const p of ['/poll', '/hang']) {
     timeoutMs,
   );
   results[p] = snap.pages.length;
+  outcomes[p] = {
+    pages: snap.pages.length,
+    failed: snap.failed.length,
+    refused: snap.refused.length,
+    skipped: snap.skipped.length,
+    ms: Date.now() - started,
+  };
 }
 // Give any late rejection from a closed context time to surface.
 await new Promise((r) => setTimeout(r, 3000));
-console.log(JSON.stringify({ done: true, results }));
+console.log(JSON.stringify({ done: true, results, outcomes }));
 await site.close();
 await removeRun(`${runId}-poll`);
 await removeRun(`${runId}-hang`);
