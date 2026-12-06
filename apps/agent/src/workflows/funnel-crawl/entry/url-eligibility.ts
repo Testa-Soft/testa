@@ -44,6 +44,7 @@ const DENY_TOKENS: ReadonlySet<string> = new Set([
   'receipts',
   'thankyou',
   'invoices',
+  'onepage',
 ]);
 
 /**
@@ -94,6 +95,13 @@ const DENY_COMPOUNDS: readonly string[] = [
   'adminlogin',
   'wplogin',
   'orderhistory',
+  'orderreceived',
+  'vieworder',
+  'ordercomplete',
+  'ordersuccess',
+  'orderplaced',
+  'invitefriend',
+  'inviteafriend',
   'myprofile',
   'editprofile',
   'userprofile',
@@ -133,6 +141,8 @@ const SENSITIVE_PARAM_PARTS: ReadonlySet<string> = new Set([
 ]);
 /** Parts that are also denied as the suffix of one word (`apikey`-style compounds are listed exactly). */
 const SUFFIX_DENIED_PARTS: readonly string[] = ['token', 'email', 'password', 'session'];
+/** Ad-platform click ids: long random-looking values that are not secrets. */
+const AD_CLICK_PARAMS: ReadonlySet<string> = new Set(['gclid', 'fbclid']);
 /** Whole-name matches: short names and run-together compounds. */
 const SENSITIVE_PARAM_EXACT: ReadonlySet<string> = new Set([
   'sid',
@@ -205,6 +215,8 @@ function segmentDenied(segment: string): boolean {
   const joined = tokens.join('');
   if (DENY_COMPOUNDS.some((c) => joined.includes(c))) return true;
   if (tokens.some(tokenDenied)) return true;
+  // Invite flows (`invite-friends`) start with the verb; `how-to-invite-guests` does not.
+  if (tokens[0] === 'invite') return true;
   if (isWholeSegmentWord(segment)) return true;
   return DENY_PAIRS.some(([a, b]) => tokens.some((t, i) => t === a && tokens[i + 1] === b));
 }
@@ -258,8 +270,9 @@ function sensitiveParamName(name: string): boolean {
 function sensitiveQuery(parsed: URL): boolean {
   for (const [rawName, rawValue] of parsed.searchParams) {
     const name = decodeUntilStable(rawName);
-    // Campaign tags are public marketing labels whatever their value looks like.
-    if (name.toLowerCase().startsWith('utm_')) continue;
+    // Campaign and ad-click ids are public marketing labels whatever their value looks like.
+    const lowered = name.toLowerCase();
+    if (lowered.startsWith('utm_') || AD_CLICK_PARAMS.has(lowered)) continue;
     if (sensitiveParamName(name)) return true;
     if (looksLikeTokenValue(decodeUntilStable(rawValue))) return true;
   }

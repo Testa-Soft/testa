@@ -241,3 +241,44 @@ describe('checkUrlEligibility: round-4 whole-word matching keeps real hits refus
     expect(check(url).eligible).toBe(false);
   });
 });
+
+describe('checkUrlEligibility: order and invite flows stay refused (PRD 5a)', () => {
+  it.each([
+    // WooCommerce
+    'https://shop.com/checkout/order-received/4821/',
+    'https://shop.com/checkout/order-received/4821/?key=wc_order_abc',
+    'https://shop.com/order-received/4821',
+    'https://shop.com/my-account/view-order/12345/',
+    'https://shop.com/view-order/12345',
+    // Magento
+    'https://shop.com/sales/order/view/order_id/123/',
+    'https://shop.com/sales/order/history/',
+    'https://shop.com/checkout/onepage/success/',
+    // Shopify
+    'https://shop.com/account/orders',
+    'https://shop.com/account/orders/8f3a1c9e0b7d4e2a9c1d5f6a7b8c9d0e',
+    'https://shop.com/orders/8f3a1c9e0b7d4e2a9c1d5f6a7b8c9d0e',
+    'https://shop.com/12345/orders/8f3a1c9e0b7d4e2a9c1d5f6a7b8c9d0e/authenticate',
+    // generic
+    'https://shop.com/order-confirmation/99',
+    'https://shop.com/order-status',
+    'https://shop.com/order-details/99',
+    'https://shop.com/orders/4821',
+    'https://shop.com/thank-you/4821',
+    'https://shop.com/thankyou?order=4821',
+    'https://shop.com/invite-friends',
+    'https://shop.com/invite-a-friend',
+  ])('%s is refused', (url) => {
+    expect(check(url).eligible).toBe(false);
+  });
+
+  it.each([
+    'https://shop.com/pages/how-to-order',
+    'https://shop.com/collections/all?orderby=price',
+    'https://shop.com/collections/all?gclid=Cj0KCQiAx9a8BhCeARIsAIXsZpYkQ7mT1n2o3p4q5r6s',
+    'https://shop.com/?fbclid=IwAR2fE5gH7jK9mN2pQ4rS6tU8vW0xY1zA3bC5dE7fG9hI1jK3lM5nO7pQ9',
+    'https://shop.com/blog/how-to-invite-guests',
+  ])('%s stays eligible', (url) => {
+    expect(check(url)).toEqual({ url, eligible: true, reasons: [] });
+  });
+});
