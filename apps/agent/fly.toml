@@ -7,7 +7,7 @@ app = 'testa-agent'
 primary_region = 'fra'
 
 [build]
-  # Context is the repo root: fly deploy -c apps/agent/fly.toml --dockerfile apps/agent/Dockerfile .
+  # Context is the repo root: fly deploy -c apps/agent/fly.toml --dockerfile apps/agent/Dockerfile --ignorefile apps/agent/Dockerfile.dockerignore .
   dockerfile = 'Dockerfile'
 
 [env]

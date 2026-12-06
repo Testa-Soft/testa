@@ -1,6 +1,6 @@
 # Staging twin of fly.toml (PRD 008 A.6). Separate app and volume from production.
 #
-#   fly deploy -c apps/agent/fly.staging.toml --dockerfile apps/agent/Dockerfile .
+#   fly deploy -c apps/agent/fly.staging.toml --dockerfile apps/agent/Dockerfile --ignorefile apps/agent/Dockerfile.dockerignore .
 #
 # Run from the repo root. The app and volume must be created by a human first:
 #   fly apps create testa-agent-staging

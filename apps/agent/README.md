@@ -192,13 +192,17 @@ Custom metrics under `testa_agent.*`: `audit.duration_ms`,
 
 The app runs on Fly.io as a single machine with a volume (`testa_agent_storage`)
 and a Postgres `DATABASE_URL` secret. The Docker build context is the **repo
-root** (the app lives in a pnpm workspace). Always deploy from the repo root:
+root** (the app lives in a pnpm workspace). Always deploy from the repo root,
+and always pass `--ignorefile`: flyctl otherwise reads only the root
+`.dockerignore`, and the agent's local `.env`, `secrets/` and `storage/` must
+never be uploaded (the root `.dockerignore` also excludes them as a second
+line of defence):
 
 ```bash
 # production (app: testa-agent): needs owner approval
-fly deploy -c apps/agent/fly.toml --dockerfile apps/agent/Dockerfile .
+fly deploy -c apps/agent/fly.toml --dockerfile apps/agent/Dockerfile --ignorefile apps/agent/Dockerfile.dockerignore .
 # staging (app: testa-agent-staging)
-fly deploy -c apps/agent/fly.staging.toml --dockerfile apps/agent/Dockerfile .
+fly deploy -c apps/agent/fly.staging.toml --dockerfile apps/agent/Dockerfile --ignorefile apps/agent/Dockerfile.dockerignore .
 
 fly logs -a testa-agent
 fly secrets set -a testa-agent DD_API_KEY=... DD_SITE=datadoghq.eu DD_VERSION=$(git rev-parse --short HEAD)

@@ -1,7 +1,7 @@
 # Build with the REPO ROOT as context (the agent lives in a pnpm workspace):
 #
 #   docker build -f apps/agent/Dockerfile -t testa-agent .
-#   fly deploy -c apps/agent/fly.toml --dockerfile apps/agent/Dockerfile .
+#   fly deploy -c apps/agent/fly.toml --dockerfile apps/agent/Dockerfile --ignorefile apps/agent/Dockerfile.dockerignore .
 #
 # Stages: deps -> backend / CRO frontend / console frontend builders -> runtime.
 
