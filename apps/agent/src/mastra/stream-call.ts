@@ -81,9 +81,11 @@ export async function wrapStreamCall<R extends StreamLike<unknown>>(
     settle = res;
   });
   let settled = false;
+  let settledError: unknown;
   const finish = (outcome: { ok: true } | { ok: false; error: unknown }) => {
     if (settled) return;
     settled = true;
+    if (!outcome.ok) settledError = outcome.error;
     settle(outcome);
   };
 
@@ -97,14 +99,24 @@ export async function wrapStreamCall<R extends StreamLike<unknown>>(
       const onAbort = () => finish({ ok: false, error: new StreamAbortedError() });
       try {
         params.abortSignal?.addEventListener('abort', onAbort, { once: true });
-        if (params.abortSignal?.aborted) onAbort();
+        // Also covers aborts that happened while this call waited in the gate queue.
+        if (params.abortSignal?.aborted) throw new StreamAbortedError();
         // A hung `doStream()` must not hold the slot either: race it with the ceiling.
-        const result = await Promise.race([
-          doStream(),
-          done.then((o) => {
-            throw o.ok ? new Error('stream finished before start') : o.error;
-          }),
-        ]);
+        const pending = Promise.resolve(doStream());
+        const lost = done.then((o) => {
+          throw o.ok ? new Error('stream finished before start') : o.error;
+        });
+        let result: R;
+        try {
+          result = await Promise.race([pending, lost]);
+        } catch (err) {
+          // The ceiling/abort won: a stream that resolves later has no consumer, so cancel it.
+          void pending.then(
+            (late) => late.stream.cancel().catch(() => {}),
+            () => {},
+          );
+          throw err;
+        }
         resolveStart(result);
         const outcome = await done;
         if (!outcome.ok) throw outcome.error;
@@ -121,9 +133,9 @@ export async function wrapStreamCall<R extends StreamLike<unknown>>(
 
   const result = await started;
   if (settled) {
-    // Settled (timeout/abort) while `doStream()` was still resolving: drop the late stream.
+    // Settled (timeout/abort) in the same tick the stream arrived: nobody will read it.
     void result.stream.cancel().catch(() => {});
-    return result;
+    throw settledError ?? new StreamAbortedError();
   }
   const reader = result.stream.getReader();
   const text: string[] = [];

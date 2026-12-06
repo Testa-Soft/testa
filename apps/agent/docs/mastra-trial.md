@@ -87,6 +87,12 @@ without the CRO JSON-only suffix (the old behaviour is unchanged for existing ro
    `MASTRA_LLM_STREAM_TIMEOUT_MS` (default 600000, recorded `timeout`). Consumer aborts are
    currently recorded with outcome `error` and error `StreamAbortedError`; they become
    `aborted` once `LlmOutcome` in `src/observability/llm-instrument.ts` gains that value.
+   They log as `LLM_CALL_FAILED` and count in `llm.calls{outcome:error}` with the cancel
+   reason's message, so a reason like 'fetch failed' may classify as `timeout`. Filter
+   dashboards and alerts on `op:mastra.*` so consumer aborts are not read as provider failures.
+5. **PG suites.** `MASTRA_TRIAL_PG_URL` must be local (`localhost`/`127.0.0.1`) and needs
+   `?sslmode=disable` for a throwaway container, e.g.
+   `postgres://postgres:pg@127.0.0.1:55492/postgres?sslmode=disable`.
 
 ## Lockfile
 

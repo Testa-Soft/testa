@@ -206,8 +206,99 @@ describe('stream recording outcomes', () => {
   });
 });
 
-it.skipIf(!ABORTED_OUTCOME_SUPPORTED)('aborted outcome string is `aborted`', () => {
-  expect(abortedOutcome).toBe('aborted');
+// TODO: when LlmOutcome gains 'aborted' (src/observability/llm-instrument.ts), set
+// ABORTED_OUTCOME_SUPPORTED = true and delete the flag.
+
+describe('stream edge cases', () => {
+  it('cancels a provider stream that resolves after the ceiling fired', async () => {
+    process.env['MASTRA_LLM_STREAM_TIMEOUT_MS'] = '60';
+    let lateCancelled = false;
+    const mock = new MockLanguageModelV4({
+      doStream: () =>
+        new Promise((resolve) =>
+          setTimeout(
+            () =>
+              resolve({
+                stream: new ReadableStream({
+                  cancel() {
+                    lateCancelled = true;
+                  },
+                }) as never,
+              }),
+            150,
+          ),
+        ),
+    });
+    const model = withLlmRecording(mock as unknown as TestaLanguageModel, {
+      provider: 'claude',
+      model: 'm',
+      op: 'mastra.test',
+    });
+    await expect(model.doStream({ prompt: PROMPT })).rejects.toThrow(/timeout/i);
+    await expect.poll(() => lateCancelled).toBe(true);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.outcome).toBe('timeout');
+    expect(getAnthropicGateActive()).toBe(gateAtStart);
+  });
+
+  it('an in-band error part (then finish) records one non-ok row and fails the consumer', async () => {
+    const model = recorded(
+      () =>
+        new ReadableStream<Chunk>({
+          start(c) {
+            c.enqueue({ type: 'stream-start', warnings: [] });
+            c.enqueue({
+              type: 'error',
+              error: Object.assign(new Error('overloaded'), { status: 503 }),
+            });
+            c.enqueue({
+              type: 'finish',
+              finishReason: { unified: 'error', raw: 'e' },
+              usage: USAGE,
+            });
+            c.close();
+          },
+        }),
+    );
+    const { stream } = await model.doStream({ prompt: PROMPT });
+    const reader = stream.getReader();
+    let failed = false;
+    try {
+      for (let i = 0; i < 5; i++) if ((await reader.read()).done) break;
+    } catch {
+      failed = true;
+    }
+    expect(failed).toBe(true);
+    await expect.poll(() => rows.length).toBe(1);
+    expect(rows[0]?.outcome).toBe('overloaded');
+    expect(getAnthropicGateActive()).toBe(gateAtStart);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(rows).toHaveLength(1);
+  });
+
+  it('a pre-aborted signal fails without calling the provider', async () => {
+    let called = 0;
+    const mock = new MockLanguageModelV4({
+      doStream: async () => {
+        called += 1;
+        return { stream: new ReadableStream() as never };
+      },
+    });
+    const model = withLlmRecording(mock as unknown as TestaLanguageModel, {
+      provider: 'claude',
+      model: 'm',
+      op: 'mastra.test',
+    });
+    const ac = new AbortController();
+    ac.abort();
+    await expect(model.doStream({ prompt: PROMPT, abortSignal: ac.signal })).rejects.toBeInstanceOf(
+      StreamAbortedError,
+    );
+    await expect.poll(() => rows.length).toBe(1);
+    expect(rows[0]?.error).toBeInstanceOf(StreamAbortedError);
+    expect(called).toBe(0);
+    expect(getAnthropicGateActive()).toBe(gateAtStart);
+  });
 });
 
 describe('captureInput replayable marker', () => {
