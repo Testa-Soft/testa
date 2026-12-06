@@ -3,12 +3,12 @@
  * window must be atomic for them). Third-party requests go straight through,
  * so a page with many third-party assets is not slowed down by the queue.
  */
-import { chromium } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   type FixtureSite,
   type Handler,
   crawlPages,
+  launchAllowingLoopback,
   removeRun,
   requireChromium,
   startFixtureSite,
@@ -52,21 +52,13 @@ afterAll(async () => {
 describe('third-party requests are not serialised', () => {
   it('100 third-party images at 100 ms load in parallel', async (ctx) => {
     if (!canLaunch) ctx.skip();
-    // The off-site origin is loopback too; Chromium's local-network-access
-    // check would block a browser-direct request from one loopback origin to
-    // another (never an issue for real third-party hosts).
-    const launchBrowser = () =>
-      chromium.launch({
-        headless: true,
-        args: ['--disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessPermissionPrompt'],
-      });
     const snap = await crawlPages(
       site.origin,
       ['/page'],
       runId,
       undefined,
       undefined,
-      launchBrowser,
+      launchAllowingLoopback,
     );
     expect(snap.pages).toHaveLength(1);
     expect(imgTimes.length).toBeGreaterThanOrEqual(IMAGES);

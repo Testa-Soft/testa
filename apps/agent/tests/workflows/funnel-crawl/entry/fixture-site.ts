@@ -108,6 +108,17 @@ export async function requireChromium(
   return ok;
 }
 
+/**
+ * Chromium that allows one loopback origin to request another directly (the
+ * "off-site" fixture host is loopback too; real third parties are not).
+ */
+export function launchAllowingLoopback(): Promise<Browser> {
+  return chromium.launch({
+    headless: true,
+    args: ['--disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessPermissionPrompt'],
+  });
+}
+
 const logger = { info: () => {}, warning: () => {}, error: () => {} };
 
 export async function crawlPages(

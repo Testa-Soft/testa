@@ -37,7 +37,6 @@ export interface StrictResponse {
 export interface StrictRoute {
   request(): StrictRequest;
   abort(errorCode?: string): Promise<void>;
-  continue(): Promise<void>;
   fetch(options: {
     url?: string;
     timeout?: number;
@@ -145,6 +144,38 @@ export async function installStrictGuard(
     }
   });
 
+  /**
+   * Fetch one hop. Same-site hops run in the queue: clear -> fetch -> clear
+   * must be atomic, a parallel fetch's Set-Cookie would otherwise sit in the
+   * jar while this one is sent. Third-party hops (including a bounce back to
+   * the site, which is re-classified per hop) skip the queue so they stay
+   * parallel; the jar is cleared after them, and they only ever see cookies
+   * their own host set earlier in this page visit.
+   */
+  function fetchHop(
+    route: StrictRoute,
+    url: string,
+    baseHeaders: Record<string, string>,
+  ): Promise<StrictResponse> {
+    const sameSiteHop = siteHost(url);
+    const run = async (): Promise<StrictResponse> => {
+      const res = await route.fetch({
+        url,
+        timeout: fetchTimeout,
+        maxRedirects: 0,
+        headers: outgoingHeaders(baseHeaders, options.identify, sameSiteHop),
+      });
+      // `route.fetch` stores Set-Cookie in the context jar; never keep it.
+      await context.clearCookies();
+      return res;
+    };
+    if (!sameSiteHop) return run();
+    return serialized(async () => {
+      await context.clearCookies();
+      return run();
+    });
+  }
+
   async function handle(route: StrictRoute): Promise<void> {
     const request = route.request();
     const method = request.method().toUpperCase();
@@ -162,34 +193,11 @@ export async function installStrictGuard(
       return;
     }
 
-    // Third-party requests carry no agent header and never touch the site's
-    // cookies, so they need no atomic clear/fetch/clear window: let the
-    // browser send them directly instead of queueing them behind the site's
-    // own requests. Their redirect hops are not vetted (main-frame
-    // navigations are never third-party here: those are blocked above).
-    if (!siteHost(request.url())) {
-      await route.continue();
-      return;
-    }
-
     const baseHeaders = await request.allHeaders();
     let current = request.url();
     const visited = new Set<string>([current]);
     for (let hop = 0; hop <= MAX_HOPS; hop++) {
-      // clear -> fetch -> clear must be atomic: a parallel fetch's Set-Cookie
-      // would otherwise sit in the jar while this one is sent.
-      const response = await serialized(async () => {
-        await context.clearCookies();
-        const res = await route.fetch({
-          url: current,
-          timeout: fetchTimeout,
-          maxRedirects: 0,
-          headers: outgoingHeaders(baseHeaders, options.identify, siteHost(current)),
-        });
-        // `route.fetch` stores Set-Cookie in the context jar; never keep it.
-        await context.clearCookies();
-        return res;
-      });
+      const response = await fetchHop(route, current, baseHeaders);
       const location = response.headers().location;
       if (response.status() >= 300 && response.status() < 400 && location) {
         const target = new URL(location, current).toString();
