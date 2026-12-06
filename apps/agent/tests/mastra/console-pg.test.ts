@@ -11,18 +11,15 @@
 
 import type Anthropic from '@anthropic-ai/sdk';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import {
-  getCanonicalPrompt,
-  refreshPromptCache,
-} from '../../src/cro/console/prompt-registry.js';
-import { createConsoleRoutes } from '../../src/cro/console/routes.js';
 import { installLlmCallRecorder } from '../../src/cro/console/llm-recorder.js';
+import { getCanonicalPrompt, refreshPromptCache } from '../../src/cro/console/prompt-registry.js';
+import { createConsoleRoutes } from '../../src/cro/console/routes.js';
 import { type Db, createCroDatabase, llmCallLogRepo } from '../../src/cro/shared/db.js';
-import { runWithLlmContext } from '../../src/observability/llm-context.js';
-import { setLlmCallRecorder } from '../../src/observability/llm-instrument.js';
-import { createObservationAgent, OBSERVATION_PROMPT_NAME } from '../../src/mastra/agents.js';
+import { OBSERVATION_PROMPT_NAME, createObservationAgent } from '../../src/mastra/agents.js';
 import type { TestaLanguageModel } from '../../src/mastra/models.js';
 import { withLlmRecording } from '../../src/mastra/recording.js';
+import { runWithLlmContext } from '../../src/observability/llm-context.js';
+import { setLlmCallRecorder } from '../../src/observability/llm-instrument.js';
 import { PG_URL, lastSystemText, makeMockModel } from './helpers.js';
 
 describe.skipIf(!PG_URL)('console override + llm_call_log (conditions 1 and 3, real PG)', () => {
@@ -120,8 +117,9 @@ describe.skipIf(!PG_URL)('console override + llm_call_log (conditions 1 and 3, r
     const after = await llmCallLogRepo.listByAuditId(db, 'b1-audit-1');
     expect(after.map((r) => r.op)).toContain('replay.mastra.observation');
     // Faithful replay: the user text sent is exactly what the Mastra call sent.
-    const sent = (fakeAnthropic.messages.create as unknown as { mock: { calls: unknown[][] } }).mock
-      .calls.at(-1)?.[0] as { messages: { content: string }[] };
+    const sent = (
+      fakeAnthropic.messages.create as unknown as { mock: { calls: unknown[][] } }
+    ).mock.calls.at(-1)?.[0] as { messages: { content: string }[] };
     expect(sent.messages[0]?.content).toBe(input.prompt);
   });
 

@@ -123,7 +123,12 @@ describe('mastra provider factory (condition 2)', () => {
     clearRoutingEnv();
     vi.stubEnv('GEMINI_API_KEY_NEW', 'gem-fake');
     const { fetch, calls } = capturingFetch(GEMINI_OK);
-    const model = createLanguageModel({ family: 'gemini', model: 'gemini-3.5-flash', op: 't', fetch });
+    const model = createLanguageModel({
+      family: 'gemini',
+      model: 'gemini-3.5-flash',
+      op: 't',
+      fetch,
+    });
     expect(resolveTransport({ family: 'gemini' })).toBe('gemini-direct');
     await model.doGenerate({ prompt: PROMPT });
     expect(calls[0]?.url).toContain('generativelanguage.googleapis.com');
@@ -135,7 +140,12 @@ describe('mastra provider factory (condition 2)', () => {
     clearRoutingEnv();
     vi.stubEnv('GEMINI_VERTEX_API_KEY', 'AQ.fake');
     const { fetch, calls } = capturingFetch(GEMINI_OK);
-    const model = createLanguageModel({ family: 'gemini', model: 'gemini-3.5-flash', op: 't', fetch });
+    const model = createLanguageModel({
+      family: 'gemini',
+      model: 'gemini-3.5-flash',
+      op: 't',
+      fetch,
+    });
     expect(resolveTransport({ family: 'gemini' })).toBe('gemini-vertex-express');
     await model.doGenerate({ prompt: PROMPT });
     expect(calls[0]?.url).toContain('aiplatform.googleapis.com');

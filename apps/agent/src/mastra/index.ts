@@ -26,7 +26,6 @@ export interface TestaMastraOptions {
   readonly connectionString: string;
   readonly schemaName?: string;
   readonly agents?: Record<string, Agent>;
-  // biome-ignore lint/suspicious/noExplicitAny: Mastra workflow generics are heterogeneous
   readonly workflows?: Record<string, any>;
 }
 
