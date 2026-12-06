@@ -40,7 +40,6 @@ const DENY_TOKENS: ReadonlySet<string> = new Set([
   'auth',
   'oauth',
   'admin',
-  'profile',
   'receipt',
   'receipts',
   'thankyou',
@@ -62,12 +61,18 @@ const DENY_STEMS: readonly string[] = [
   'verif',
   'confirm',
   'activat',
-  'invit',
   'unsubscri',
   'invoice',
-  'order',
   'token',
 ];
+
+/**
+ * Words that are real, harmless words inside a longer slug (`low-profile-sneakers`,
+ * `wedding-invitations`, `how-to-order`). Denied only when they are the whole
+ * path segment (`/profile`, `/orders`, `/orders.php`, `/invite`) or part of a
+ * known compound (`DENY_COMPOUNDS`).
+ */
+const WHOLE_SEGMENT_STEMS: readonly string[] = ['profile', 'order', 'invit'];
 const NOT_DENIED_PREFIX: readonly string[] = ['accounting', 'accountant', 'ordering'];
 
 /** Compounds denied wherever they appear inside a token (`myaccount`, `forgotpassword`). */
@@ -88,6 +93,12 @@ const DENY_COMPOUNDS: readonly string[] = [
   'yourorder',
   'adminlogin',
   'wplogin',
+  'orderhistory',
+  'myprofile',
+  'editprofile',
+  'userprofile',
+  'yourprofile',
+  'profilesettings',
 ];
 
 /** Two-token phrases whose parts are not denied on their own. */
@@ -100,8 +111,13 @@ const DENY_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ['wp', 'admin'],
 ];
 
-/** Query parameter names denied when they contain any of these (substring, case-insensitive). */
-const SENSITIVE_PARAM_PARTS: readonly string[] = [
+/**
+ * Query parameter names denied when one of their word parts equals one of
+ * these (names are split on separators and camelCase: `reset_token`,
+ * `resetToken`). Whole parts only, so `orderby`, `keyword`, `guide` and
+ * `author` are fine while `order_id`, `key`, `uid` and `auth` are not.
+ */
+const SENSITIVE_PARAM_PARTS: ReadonlySet<string> = new Set([
   'token',
   'email',
   'uid',
@@ -114,9 +130,24 @@ const SENSITIVE_PARAM_PARTS: readonly string[] = [
   'signature',
   'otp',
   'reset',
-];
-/** Short names denied only when they match exactly (a substring would hit `inside`). */
-const SENSITIVE_PARAM_EXACT: ReadonlySet<string> = new Set(['sid', 'sig', 'hash', 'pwd']);
+]);
+/** Parts that are also denied as the suffix of one word (`apikey`-style compounds are listed exactly). */
+const SUFFIX_DENIED_PARTS: readonly string[] = ['token', 'email', 'password', 'session'];
+/** Whole-name matches: short names and run-together compounds. */
+const SENSITIVE_PARAM_EXACT: ReadonlySet<string> = new Set([
+  'sid',
+  'sig',
+  'hash',
+  'pwd',
+  'sessid',
+  'sessionid',
+  'jsessionid',
+  'phpsessid',
+  'apikey',
+  'authcode',
+  'authkey',
+  'secretkey',
+]);
 
 /** Fragment fragments that carry credentials (OAuth implicit flow, recovery links). */
 const SENSITIVE_FRAGMENT_PARTS: readonly string[] = ['token', 'code=', 'key=', 'type=recovery'];
@@ -152,13 +183,29 @@ function segmentTokens(segment: string): string[] {
 
 function tokenDenied(token: string): boolean {
   if (DENY_TOKENS.has(token)) return true;
-  if (DENY_COMPOUNDS.some((c) => token.includes(c))) return true;
   if (NOT_DENIED_PREFIX.some((p) => token.startsWith(p))) return false;
   return DENY_STEMS.some((stem) => token.startsWith(stem));
 }
 
-function hasDeniedWord(tokens: readonly string[]): boolean {
+/** `profile.php` -> `profile`: a file extension does not make a segment a compound slug. */
+function withoutExtension(segment: string): string {
+  return segment.replace(/\.[a-z0-9]{1,5}$/i, '');
+}
+
+function isWholeSegmentWord(segment: string): boolean {
+  const tokens = segmentTokens(withoutExtension(segment));
+  const only = tokens.length === 1 ? tokens[0] : undefined;
+  if (only === undefined) return false;
+  if (NOT_DENIED_PREFIX.some((p) => only.startsWith(p))) return false;
+  return WHOLE_SEGMENT_STEMS.some((stem) => only.startsWith(stem));
+}
+
+function segmentDenied(segment: string): boolean {
+  const tokens = segmentTokens(segment);
+  const joined = tokens.join('');
+  if (DENY_COMPOUNDS.some((c) => joined.includes(c))) return true;
   if (tokens.some(tokenDenied)) return true;
+  if (isWholeSegmentWord(segment)) return true;
   return DENY_PAIRS.some(([a, b]) => tokens.some((t, i) => t === a && tokens[i + 1] === b));
 }
 
@@ -171,13 +218,14 @@ function mixedPiece(piece: string, minLength: number): boolean {
 /**
  * True when a path segment looks like a random token / id rather than a
  * human-readable slug: a UUID, or any word-piece of 16+ characters that mixes
- * digits or letter case, or a long run of digits. Long lowercase slugs made of
+ * digits or letter case, or a very long run of digits (13+; shorter numeric ids such as product and
+ * listing ids are ordinary page URLs). Long lowercase slugs made of
  * real words (`how-to-improve-your-conversion-rate`) are not token-like.
  */
 export function looksLikeToken(segment: string): boolean {
   if (UUID_RE.test(segment)) return true;
   return segment.split(/[-_.]+/).some((piece) => {
-    if (/^\d{9,}$/.test(piece)) return true;
+    if (/^\d{13,}$/.test(piece)) return true;
     if (piece.length < 16 || !/^[A-Za-z0-9]+$/.test(piece)) return false;
     const hasDigit = /\d/.test(piece);
     const mixedCase = /[a-z]/.test(piece) && /[A-Z]/.test(piece);
@@ -190,11 +238,29 @@ export function looksLikeTokenValue(value: string): boolean {
   return value.split(/[-_.\s]+/).some((piece) => mixedPiece(piece, 12));
 }
 
+function paramParts(name: string): string[] {
+  return name
+    .split(/[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])/)
+    .map((p) => p.toLowerCase())
+    .filter((p) => p.length > 0);
+}
+
+function sensitiveParamName(name: string): boolean {
+  if (SENSITIVE_PARAM_EXACT.has(name.toLowerCase())) return true;
+  return paramParts(name).some(
+    (part) =>
+      SENSITIVE_PARAM_PARTS.has(part) ||
+      SENSITIVE_PARAM_EXACT.has(part) ||
+      SUFFIX_DENIED_PARTS.some((s) => part.endsWith(s)),
+  );
+}
+
 function sensitiveQuery(parsed: URL): boolean {
   for (const [rawName, rawValue] of parsed.searchParams) {
-    const name = decodeUntilStable(rawName).toLowerCase();
-    if (SENSITIVE_PARAM_EXACT.has(name)) return true;
-    if (SENSITIVE_PARAM_PARTS.some((part) => name.includes(part))) return true;
+    const name = decodeUntilStable(rawName);
+    // Campaign tags are public marketing labels whatever their value looks like.
+    if (name.toLowerCase().startsWith('utm_')) continue;
+    if (sensitiveParamName(name)) return true;
     if (looksLikeTokenValue(decodeUntilStable(rawValue))) return true;
   }
   return false;
@@ -218,7 +284,7 @@ export function checkUrlEligibility(url: string, options: EligibilityOptions): E
   const decodedPath = decodeUntilStable(parsed.pathname);
   const segments = decodedPath.split(/[/;]/).filter((seg) => seg.length > 0);
   if (SESSION_PATH_RE.test(decodedPath)) reasons.push('session_id_in_path');
-  if (segments.some((seg) => hasDeniedWord(segmentTokens(seg)))) reasons.push('denylisted_segment');
+  if (segments.some(segmentDenied)) reasons.push('denylisted_segment');
   if (segments.some(looksLikeToken)) reasons.push('token_like_segment');
 
   if (sensitiveQuery(parsed)) reasons.push('sensitive_query');

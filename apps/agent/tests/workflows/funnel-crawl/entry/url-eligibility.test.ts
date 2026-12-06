@@ -82,7 +82,7 @@ describe('checkUrlEligibility: token-like segments', () => {
     '/p/3f2504e0-4f89-11d3-9a0c-0305e82c3301',
     '/s/9f86d081884c7d659a2feaa0c55ad015',
     '/share/aB3dE5gH7jK9mN2pQ4',
-    '/r/123456789012',
+    '/r/1234567890123',
     '/x/AbCdEfGhIjKlMnOpQrSt',
   ])('%s is refused', (path) => {
     expect(check(`https://shop.example.com${path}`).reasons).toContain('token_like_segment');
@@ -193,5 +193,51 @@ describe('checkUrlEligibility: reviewer examples (must stay eligible)', () => {
     'https://shop.com/?sort=price&inside=1',
   ])('%s', (url) => {
     expect(check(url)).toEqual({ url, eligible: true, reasons: [] });
+  });
+});
+
+describe('checkUrlEligibility: round-4 false positives (must stay eligible)', () => {
+  it.each([
+    'https://shop.com/low-profile-sneakers',
+    'https://shop.com/wedding-invitations',
+    'https://shop.com/pages/how-to-order',
+    'https://shop.com/p/312345678',
+    'https://shop.com/listing/1234567890/blue-widget',
+    'https://shop.com/p/123456789012',
+    'https://shop.com/?utm_source=email&utm_medium=cpc&utm_campaign=bf',
+    'https://shop.com/?utm_content=Zx8kP2qLm9Rt4Vb7',
+    'https://shop.com/?utm_term=key&utm_id=Ab12Cd34Ef56Gh78',
+    'https://shop.com/?orderby=price',
+    'https://shop.com/?keyword=shoes',
+    'https://shop.com/?guide=1',
+    'https://shop.com/?author=jane',
+  ])('%s', (url) => {
+    expect(check(url)).toEqual({ url, eligible: true, reasons: [] });
+  });
+});
+
+describe('checkUrlEligibility: round-4 whole-word matching keeps real hits refused', () => {
+  it.each([
+    'https://shop.com/profile',
+    'https://shop.com/en/profile',
+    'https://shop.com/profile.php',
+    'https://shop.com/my-profile',
+    'https://shop.com/orders',
+    'https://shop.com/order-history',
+    'https://shop.com/orders.php',
+    'https://shop.com/invite',
+    'https://shop.com/invitations',
+    'https://shop.com/p/1234567890123',
+    'https://shop.com/?order=1',
+    'https://shop.com/?key=1',
+    'https://shop.com/?Key=1',
+    'https://shop.com/?user_email=a%40b.c',
+    'https://shop.com/?apiKey=1',
+    'https://shop.com/?access_token=1',
+    'https://shop.com/?accesstoken=1',
+    'https://shop.com/?authcode=1',
+    'https://shop.com/?jsessionid=1',
+  ])('%s', (url) => {
+    expect(check(url).eligible).toBe(false);
   });
 });
