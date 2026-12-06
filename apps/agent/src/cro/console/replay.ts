@@ -48,6 +48,8 @@ interface CapturedInput {
   readonly schemaHint?: string;
   readonly maxTokens?: number;
   readonly imageCount?: number;
+  /** Mastra/AI-SDK calls: `prompt` is already the exact user text; no JSON scaffolding. */
+  readonly rawPrompt?: boolean;
 }
 
 function parseInput(raw: string | null): CapturedInput {
@@ -65,6 +67,7 @@ function parseInput(raw: string | null): CapturedInput {
  * scaffolding (schema instruction + JSON-only suffix).
  */
 function buildUserText(input: CapturedInput): string {
+  if (input.rawPrompt) return input.prompt ?? '';
   const schemaInstruction = input.schemaHint
     ? `\n\nYou MUST respond with a single JSON object using EXACTLY this structure (no wrapper keys, no renaming):\n${input.schemaHint}`
     : '';
