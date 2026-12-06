@@ -13,6 +13,9 @@ primary_region = 'fra'
 [env]
   LOG_FILE = '/app/storage/logs/testa-agent.log'
   LOG_LEVEL = 'info'
+  # Full Chromium (pages mode) is about 2x the headless shell in memory and the
+  # VM is 1 GB: one browser at a time.
+  BROWSER_LAUNCH_CONCURRENCY = '1'
   NODE_ENV = 'production'
   SCREENSHOT_ROOT = '/app/storage/screenshots'
   UI_DIST_DIR = '/app/frontend/cro/dist'

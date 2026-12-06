@@ -31,7 +31,7 @@ const DEFAULT_ANTHROPIC_CONCURRENCY = 5;
 
 const anthropicConcurrency = (() => {
   const raw = process.env['ANTHROPIC_GLOBAL_CONCURRENCY'];
-  const n = raw ? Number(raw) : NaN;
+  const n = raw ? Number(raw) : Number.NaN;
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_ANTHROPIC_CONCURRENCY;
 })();
 

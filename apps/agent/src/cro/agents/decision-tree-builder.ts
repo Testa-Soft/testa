@@ -37,9 +37,7 @@ const ROADMAP_PROMPT_NAME = 'roadmap.system';
 
 export type DecisionTreeResult = z.infer<typeof decisionTreePartialSchema>;
 
-export interface BuildProgressCallback {
-  (step: string, detail?: string): void;
-}
+export type BuildProgressCallback = (step: string, detail?: string) => void;
 
 export class DecisionTreeBuilder {
   private readonly anthropic: Anthropic;

@@ -115,7 +115,7 @@ broken historically.
 Before opening a PR that touches any source file:
 
 1. `pnpm lint` — must pass (no TypeScript errors)
-2. `pnpm test` — must pass (or only fail on pre-existing `observation-repo.test.ts` DB-fixture failures)
+2. `pnpm test` — must pass
 3. If your change is **prompt-only**, you probably should have done it in the console UI instead — go back and try that first
 4. If your change is in the "Prompt-shaping inputs" table, run a real audit end-to-end and read the synthesis output
 5. If your change is in the "Architectural surface" list, get a code review

@@ -20,7 +20,7 @@ export function registerServeCommand(program: Command, app: Hono): void {
       process.env['HOST'] ?? '0.0.0.0',
     )
     .action((opts: { port: string; host: string }) => {
-      const port = parseInt(opts.port, 10);
+      const port = Number.parseInt(opts.port, 10);
       const host = opts.host;
 
       console.log(`Starting server on ${host}:${port}`);

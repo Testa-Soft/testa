@@ -46,6 +46,17 @@ describe('isCrawlerUserAgent', () => {
     }
   });
 
+  it("catches Testa's own agent crawler, desktop and mobile", () => {
+    for (const ua of [
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 TestaAgent/1.0',
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.0 Mobile/15E148 Safari/604.1 TestaAgent/1.0',
+      'Mozilla/5.0 Chrome/120 testaagent/2.3',
+    ]) {
+      expect(isCrawlerUserAgent(ua), ua).toBe(true);
+    }
+    expect(isCrawlerUserAgent('Mozilla/5.0 Chrome/120 Safari/537.36 TestaFan/1.0')).toBe(false);
+  });
+
   it('treats a missing user agent as human (fail open)', () => {
     expect(isCrawlerUserAgent(null)).toBe(false);
     expect(isCrawlerUserAgent(undefined)).toBe(false);

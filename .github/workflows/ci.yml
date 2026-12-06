@@ -157,9 +157,12 @@ jobs:
           node-version: '22'
           cache: 'pnpm'
       - run: pnpm install --frozen-lockfile
-      # No provider keys, no Postgres, no Chromium: every agent test mocks its
-      # LLM and browser. The stale observation-repo test is excluded in
-      # apps/agent/vitest.config.ts (see the comment there).
+      # No provider keys and no Postgres: agent tests mock the LLM and the
+      # database. The crawler entry tests (tests/workflows/funnel-crawl/entry)
+      # drive real Chromium against local fixture servers; with CI set they
+      # fail, not skip, when Chromium cannot launch (requireChromium()).
+      - name: Install Chromium for the crawler entry tests
+        run: pnpm --filter @testa-platform/agent exec playwright install --with-deps chromium
       - run: pnpm --filter @testa-platform/agent test
       - run: pnpm --filter @testa-platform/agent build
       - run: pnpm --filter testa-cro-frontend build

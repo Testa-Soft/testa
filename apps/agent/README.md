@@ -215,6 +215,22 @@ repo root, or `docker compose -f apps/agent/docker-compose.yml up --build`
 `fly secrets set` automatically rolls a new release. No manual `fly deploy`
 needed for env-only changes.
 
+### Post-deploy check: the crawler's browser
+
+Client crawls (`pages` mode) need the **full** Chromium build with a
+cookie-free profile (the image runs `playwright install --with-deps chromium`).
+It is not a boot dependency, so a broken browser does not stop the lead audit.
+After every deploy run:
+
+```bash
+fly ssh console -a testa-agent -C "node dist/index.js check-browser"
+# ok: cookie-free Chromium <version> launched, cookies refused   (exit 0)
+# FAILED: ...                                                    (exit 1)
+```
+
+It launches the cookie-free browser, loads a page that sets a cookie, and
+fails if the cookie is stored. Locally: `npx tsx src/index.ts check-browser`.
+
 ## Reference
 
 - [CLAUDE.md](./CLAUDE.md) — long-form architecture + how to build new workflows

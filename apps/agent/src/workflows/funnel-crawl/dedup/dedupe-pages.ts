@@ -56,7 +56,7 @@ const DEDUP_TIERS: ReadonlyArray<readonly [number, number]> = [
   [0.5, 4],
   [0.7, 7],
   [0.9, 10],
-  [Infinity, 14],
+  [Number.POSITIVE_INFINITY, 14],
 ];
 
 /**

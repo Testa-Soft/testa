@@ -10,6 +10,9 @@ import { BOT_ASN_BLOCKLIST } from './data/asn-bad-list.ts';
  *   - `verifiedBot`         → DROP the event entirely (don't forward to collector).
  *                              Caller returns 204 anyway so customer-side code
  *                              can't probe whether their traffic is being filtered.
+ *   - `TestaAgent/` UA      → DROP, same as verifiedBot. This is Testa's own
+ *                              crawler (apps/agent); its visits must never count
+ *                              as traffic or exposures.
  *   - heuristic hits        → TAG with `is_bot=1`, still forward.
  *                              Dashboards can include or exclude bots at query time.
  *
@@ -29,7 +32,7 @@ export interface BotResult {
   score: number;
   /** Which heuristics fired, in stable order. */
   reasons: string[];
-  /** When true, the worker MUST NOT forward this event. Currently set only on verifiedBot. */
+  /** When true, the worker MUST NOT forward this event. Set for verifiedBot and for Testa's own agent crawler (`TestaAgent/` UA). */
   drop: boolean;
 }
 
@@ -38,6 +41,13 @@ export interface BotResult {
  * Tuned so that any single weighty signal (≥30) is enough to tag.
  */
 export const SCORE_THRESHOLD = 30;
+
+/**
+ * Testa's own crawler (apps/agent) appends `TestaAgent/<version>` to its UA.
+ * Its visits must never count as traffic or exposures, so they are DROPPED
+ * (not just tagged), even though the UA also looks headless.
+ */
+export const TESTA_AGENT_UA_RE = /\bTestaAgent\/\d/i;
 
 const HEADLESS_RE = /HeadlessChrome|PhantomJS|Selenium|playwright|puppeteer/i;
 
@@ -52,6 +62,10 @@ export function botSignal(inputs: BotInputs): BotResult {
   // CF's verifiedBot signal is high-confidence and authoritative — drop unconditionally.
   if (inputs.cfVerifiedBot) {
     return { is_bot: 1, score: 100, reasons: ['verifiedBot'], drop: true };
+  }
+
+  if (TESTA_AGENT_UA_RE.test(inputs.userAgent)) {
+    return { is_bot: 1, score: 100, reasons: ['testa_agent'], drop: true };
   }
 
   const reasons: string[] = [];

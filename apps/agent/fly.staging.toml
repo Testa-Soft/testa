@@ -13,6 +13,7 @@ primary_region = 'fra'
   dockerfile = 'Dockerfile'
 
 [env]
+  BROWSER_LAUNCH_CONCURRENCY = '1'
   LOG_FILE = '/app/storage/logs/testa-agent.log'
   LOG_LEVEL = 'info'
   NODE_ENV = 'production'

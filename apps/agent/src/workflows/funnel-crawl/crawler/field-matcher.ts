@@ -149,7 +149,7 @@ export function matchField(
   field: Pick<PageSnapshotFormField, 'name' | 'placeholder' | 'type'> & {
     readonly label?: string;
   },
-  occurrence: number = 0,
+  occurrence = 0,
 ): FieldMatch | null {
   const name = field.name ?? '';
   const placeholder = field.placeholder ?? '';

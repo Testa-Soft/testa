@@ -35,7 +35,7 @@ export const DEFAULT_BATCH_SIZE = 30;
  */
 const PHASE1_CONCURRENCY = (() => {
   const raw = process.env['PHASE1_CONCURRENCY'];
-  const n = raw ? Number(raw) : NaN;
+  const n = raw ? Number(raw) : Number.NaN;
   return Number.isFinite(n) && n > 0 ? n : 2;
 })();
 
