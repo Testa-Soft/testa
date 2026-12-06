@@ -78,6 +78,14 @@ export interface SkippedUrl {
   readonly reason: 'duplicate_state' | 'page_cap';
 }
 
+/** A new page (popup, `target=_blank`) the crawled page opened; it was closed at once. */
+export interface BlockedPopup {
+  /** URL of the page that opened it. */
+  readonly opener: string;
+  /** URL of the popup when it was closed (often `about:blank`: it had not navigated yet). */
+  readonly url: string;
+}
+
 export type FailureReason = 'redirect_loop' | 'too_many_redirects';
 
 export interface FailedUrl {
@@ -101,6 +109,8 @@ export interface Snapshot {
   readonly failed: readonly FailedUrl[];
   /** `pages` mode: eligible URLs opened but not captured (duplicate state, page cap). */
   readonly skipped: readonly SkippedUrl[];
+  /** `pages` mode: popups the crawled pages opened (all closed immediately, never navigated further). */
+  readonly blocked_popups: readonly BlockedPopup[];
   /**
    * The crawler's own page records, in capture order (all devices). The lead
    * audit's dedup / classify / manifest stages consume these unchanged.

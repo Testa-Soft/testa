@@ -9,6 +9,7 @@ import type { ScreenshotStore } from '../storage/screenshot-store.js';
 import type { CrawlerLogger } from '../types.js';
 import { sameSite } from './agent-identity.js';
 import {
+  type BlockedPopup,
   type FailedUrl,
   type FailureReason,
   type PageDigest,
@@ -83,6 +84,7 @@ export interface VisitPagesResult {
   readonly refused: readonly RefusedUrl[];
   readonly failed: readonly FailedUrl[];
   readonly skipped: readonly SkippedUrl[];
+  readonly popups: readonly BlockedPopup[];
   /** Requested URL of each captured page, by `seq` (differs from the record's URL after a redirect). */
   readonly requested: ReadonlyMap<number, string>;
 }
@@ -172,6 +174,7 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
   const failed: FailedUrl[] = [];
   const skipped: SkippedUrl[] = [];
   const requested = new Map<number, string>();
+  const popups: BlockedPopup[] = [];
 
   for (const url of args.urls) {
     const context = await args.browser.newContext({
@@ -202,6 +205,13 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
         },
       });
       const page = await context.newPage();
+      // A page this page opens (window.open, target=_blank) is closed at once
+      // and recorded, not crawled and not left to run.
+      context.on('page', (opened) => {
+        if (opened === page) return;
+        popups.push({ opener: page.url(), url: opened.url() });
+        void opened.close().catch(() => {});
+      });
       await page.addInitScript(ESBUILD_POLYFILL);
       await page.addInitScript(NO_SUBMIT_SCRIPT);
       await page.addInitScript(NO_COOKIE_SCRIPT);
@@ -267,5 +277,5 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
     }
   }
 
-  return { records, digests, refused, failed, skipped, requested };
+  return { records, digests, refused, failed, skipped, popups, requested };
 }

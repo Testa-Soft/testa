@@ -12,6 +12,7 @@ import type { CrawlerLogger } from '../types.js';
 import { type Routable, installRouteGuard, withAgentContextOptions } from './agent-identity.js';
 import { launchCookieFreeBrowser } from './cookie-free-browser.js';
 import {
+  type BlockedPopup,
   type CrawlDevice,
   type CrawlInput,
   type FailedUrl,
@@ -185,6 +186,7 @@ async function crawlDevice(
   refused: RefusedUrl[],
   failed: FailedUrl[],
   skipped: SkippedUrl[],
+  popups: BlockedPopup[],
 ): Promise<{ pages: SnapshotPage[]; records: readonly RawPageRecord[] }> {
   const viewport = (index === 0 ? opts.viewport : undefined) ?? DEVICE_VIEWPORTS[device];
   let contextOptions: BrowserContextOptions = buildBrowserContextOptions({
@@ -246,6 +248,7 @@ async function crawlDevice(
   if (index === 0) refused.push(...visited.refused);
   failed.push(...visited.failed);
   skipped.push(...visited.skipped);
+  popups.push(...visited.popups);
   const pages: SnapshotPage[] = [];
   for (const record of visited.records) {
     const digest = visited.digests.get(record.seq) ?? digestFromRecord(record);
@@ -277,6 +280,7 @@ export async function crawl(input: CrawlInput, opts: CrawlOptions): Promise<Snap
   const refused: RefusedUrl[] = [];
   const failed: FailedUrl[] = [];
   const skipped: SkippedUrl[] = [];
+  const popups: BlockedPopup[] = [];
   const pages: SnapshotPage[] = [];
   const rawPages: RawPageRecord[] = [];
 
@@ -304,6 +308,7 @@ export async function crawl(input: CrawlInput, opts: CrawlOptions): Promise<Snap
         refused,
         failed,
         skipped,
+        popups,
       );
       pages.push(...result.pages);
       rawPages.push(...result.records);
@@ -324,6 +329,7 @@ export async function crawl(input: CrawlInput, opts: CrawlOptions): Promise<Snap
     refused,
     failed,
     skipped,
+    blocked_popups: popups,
     rawPages,
   };
 }
