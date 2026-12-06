@@ -7,7 +7,7 @@
  * Crawls a page that polls with fetch() forever and a page whose image never
  * answers, then prints a JSON line and exits 0.
  */
-import { canLaunchChromium, crawlPages, removeRun, startFixtureSite } from '../fixture-site.js';
+import { crawlPages, removeRun, requireChromium, startFixtureSite } from '../fixture-site.js';
 
 const page = (title: string, extra: string) =>
   `<html><head><title>${title}</title></head><body><h1>${title}</h1><p>text</p>${extra}</body></html>`;
@@ -33,7 +33,7 @@ const site = await startFixtureSite((req, res) => {
   res.end(page(url, ''));
 });
 
-if (!(await canLaunchChromium())) {
+if (!(await requireChromium())) {
   console.log(JSON.stringify({ skipped: true }));
   process.exit(0);
 }

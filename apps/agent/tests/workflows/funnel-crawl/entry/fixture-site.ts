@@ -85,6 +85,22 @@ export async function canLaunchChromium(): Promise<boolean> {
   }
 }
 
+/**
+ * Gate for live-Chromium tests. Locally a missing browser skips them; in CI
+ * (`CI` set) it is an error, so a broken Chromium install can never turn the
+ * whole live suite into silent skips.
+ */
+export async function requireChromium(
+  launch: () => Promise<boolean> = canLaunchChromium,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<boolean> {
+  const ok = await launch();
+  if (!ok && env['CI']) {
+    throw new Error('Chromium cannot launch but CI is set: live crawl tests must not be skipped');
+  }
+  return ok;
+}
+
 const logger = { info: () => {}, warning: () => {}, error: () => {} };
 
 export async function crawlPages(

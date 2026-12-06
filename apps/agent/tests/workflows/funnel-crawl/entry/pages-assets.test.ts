@@ -6,9 +6,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   type FixtureSite,
-  canLaunchChromium,
   crawlPages,
   removeRun,
+  requireChromium,
   startFixtureSite,
 } from './fixture-site.js';
 
@@ -48,7 +48,7 @@ beforeAll(async () => {
         <img src="/account/avatar.png"><img src="/logout"></body></html>`,
     );
   });
-  canLaunch = await canLaunchChromium();
+  canLaunch = await requireChromium();
 });
 
 afterAll(async () => {

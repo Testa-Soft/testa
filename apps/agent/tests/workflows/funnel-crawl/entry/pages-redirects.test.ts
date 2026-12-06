@@ -6,9 +6,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   type FixtureSite,
-  canLaunchChromium,
   crawlPages,
   removeRun,
+  requireChromium,
   startFixtureSite,
 } from './fixture-site.js';
 
@@ -66,7 +66,7 @@ beforeAll(async () => {
     }
     res.end(page(url));
   });
-  canLaunch = await canLaunchChromium();
+  canLaunch = await requireChromium();
 });
 
 afterAll(async () => {

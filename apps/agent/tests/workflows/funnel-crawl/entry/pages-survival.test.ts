@@ -7,13 +7,13 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { canLaunchChromium } from './fixture-site.js';
+import { requireChromium } from './fixture-site.js';
 
 const probe = path.resolve(__dirname, 'fixtures/crash-probe.ts');
 
 describe('pages mode survives requests still in flight at close', () => {
   it('polling fetch() and a hung image do not crash the process', async (ctx) => {
-    if (!(await canLaunchChromium())) ctx.skip();
+    if (!(await requireChromium())) ctx.skip();
     const run = spawnSync('npx', ['tsx', probe], {
       cwd: path.resolve(__dirname, '../../../..'),
       encoding: 'utf8',
