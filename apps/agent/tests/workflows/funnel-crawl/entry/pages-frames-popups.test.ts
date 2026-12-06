@@ -50,6 +50,8 @@ beforeAll(async () => {
           `<script>
             const a = document.createElement('a'); a.href = '/popup-link'; a.target = '_blank';
             document.body.append(a); a.click();
+            window.open('/popup-open');
+            window.open('/account/popup-account');
           </script>`,
         ),
       );
@@ -81,12 +83,33 @@ describe('same-site sub-frames use the strict page rule', () => {
 });
 
 describe('popups', () => {
-  it('a new page is closed and recorded, and the crawl still captures the page', async (ctx) => {
+  it('a new page is closed and recorded; it never loads and the crawl still captures the page', async (ctx) => {
     if (!canLaunch) ctx.skip();
-    const snap = await crawlPages(site.origin, ['/popups'], `${runId}-p`);
+    const warnings: string[] = [];
+    const logger = { info: () => {}, warning: (m: string) => warnings.push(m), error: () => {} };
+    const before = site.seen.length;
+    const snap = await crawlPages(
+      site.origin,
+      ['/popups'],
+      `${runId}-p`,
+      undefined,
+      undefined,
+      undefined,
+      logger,
+    );
+    await new Promise((r) => setTimeout(r, 1000));
     expect(snap.pages).toHaveLength(1);
-    expect(snap.blocked_popups).toHaveLength(1);
-    expect(snap.blocked_popups[0]?.opener).toBe(`${site.origin}/popups`);
+    expect(snap.refused).toEqual([]);
+    expect(snap.blocked_popups.length).toBeGreaterThanOrEqual(1);
+    for (const p of snap.blocked_popups) expect(p.opener).toBe(`${site.origin}/popups`);
+    const urls = site.seen
+      .slice(before)
+      .filter((s) => s.server === 'main')
+      .map((s) => s.url);
+    for (const u of ['/popup-link', '/popup-open', '/account/popup-account']) {
+      expect(urls, u).not.toContain(u);
+    }
+    expect(warnings.filter((w) => w.includes('aborted'))).toEqual([]);
     await removeRun(`${runId}-p`);
   }, 120_000);
 });

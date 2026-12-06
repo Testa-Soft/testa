@@ -144,7 +144,7 @@ export function launchAllowingLoopback(): Promise<Browser> {
   ]);
 }
 
-const logger = { info: () => {}, warning: () => {}, error: () => {} };
+const silentLogger = { info: () => {}, warning: () => {}, error: () => {} };
 
 export async function crawlPages(
   origin: string,
@@ -153,6 +153,7 @@ export async function crawlPages(
   maxPages?: number,
   fetchTimeoutMs?: number,
   launchBrowser?: () => Promise<Browser>,
+  logger: typeof silentLogger = silentLogger,
 ): Promise<Snapshot> {
   const pages = paths.map((p) => `${origin}${p}`);
   const distinctVisitors = Object.fromEntries(pages.map((p) => [p, 500]));

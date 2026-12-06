@@ -1,4 +1,4 @@
-import type { Browser, BrowserContextOptions } from 'playwright';
+import type { Browser, BrowserContextOptions, Frame, Page } from 'playwright';
 import { extractPageSnapshot, waitForSettle } from '../browser/page-utils.js';
 import { capturePage } from '../crawler/capture-page.js';
 import type { CrawlSession } from '../crawler/crawl-session.js';
@@ -187,8 +187,10 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
     let closing = false;
     try {
       const siteHost = new URL(url).hostname;
+      let crawled: Page | undefined;
       await installStrictGuard(context as unknown as StrictContext, (u) => sameSite(u, siteHost), {
         identify: args.identify,
+        allowFrame: (frame) => crawled === undefined || (frame as Frame).page() === crawled,
         isBlocked: (target, kind) => isBlockedUrl(target, kind, url),
         onRedirect: (finalUrl) => {
           redirectedTo = finalUrl;
@@ -205,6 +207,7 @@ export async function visitPages(args: VisitPagesArgs): Promise<VisitPagesResult
         },
       });
       const page = await context.newPage();
+      crawled = page;
       // A page this page opens (window.open, target=_blank) is closed at once
       // and recorded, not crawled and not left to run.
       context.on('page', (opened) => {

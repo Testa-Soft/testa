@@ -122,6 +122,11 @@ export interface StrictGuardOptions {
   readonly onRedirect?: (finalUrl: string) => void;
   /** A WebSocket was refused (sockets are never opened in pages mode). */
   readonly onSocketBlocked?: (url: string) => void;
+  /**
+   * Which frames may make requests. A request from any other frame (a popup's
+   * page) is aborted, deliberately and quietly. Default: all frames.
+   */
+  readonly allowFrame?: (frame: unknown) => boolean;
   /** Per `route.fetch` timeout. Default {@link DEFAULT_FETCH_TIMEOUT_MS}. */
   readonly fetchTimeoutMs?: number;
   /**
@@ -226,7 +231,23 @@ export async function installStrictGuard(
       return;
     }
     const isNav = request.isNavigationRequest();
-    const mainFrame = isNav && request.frame().parentFrame() === null;
+    // A navigation whose frame does not exist yet is the first request of a
+    // new page (popup, target=_blank): not ours to load. Abort it on purpose,
+    // not through the error path.
+    let frame: { parentFrame(): unknown } | undefined;
+    if (isNav) {
+      try {
+        frame = request.frame();
+      } catch {
+        await route.abort('blockedbyclient');
+        return;
+      }
+      if (options.allowFrame && !options.allowFrame(frame)) {
+        await route.abort('blockedbyclient');
+        return;
+      }
+    }
+    const mainFrame = frame !== undefined && frame.parentFrame() === null;
     const kind: HopKind = mainFrame ? 'navigation' : isNav ? 'subframe' : 'subresource';
 
     if (options.isBlocked(request.url(), kind)) {

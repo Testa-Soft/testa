@@ -75,6 +75,7 @@ describe('cookie-free fetches under parallel load', () => {
     const main = site.seen.filter((s) => s.server === 'main' && s.url.startsWith('/race/'));
     expect(main.length).toBeGreaterThan(RACE_IMAGES / 2);
     expect(main.filter((s) => s.headers['cookie'] !== undefined).map((s) => s.url)).toEqual([]);
+    expect(main.filter((s) => s.headers['x-testa-agent'] !== '1').map((s) => s.url)).toEqual([]);
     await removeRun(`${runId}-race`);
   }, 120_000);
 
