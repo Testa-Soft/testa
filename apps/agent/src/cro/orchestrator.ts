@@ -17,24 +17,18 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { GoogleGenAI } from '@google/genai';
-import { chromium } from 'playwright';
-import { acquireBrowserSlot } from '../ai/browser-gate.js';
 import type { ClaudeClient } from '../ai/claude-client.js';
-import { buildBrowserContextOptions } from '../workflows/funnel-crawl/browser/context-options.js';
+import { isMobileWidth } from '../workflows/funnel-crawl/browser/context-options.js';
 import { applyClassification } from '../workflows/funnel-crawl/classification/apply-classification.js';
 import {
   classifyPage,
   isClassifyFallback,
 } from '../workflows/funnel-crawl/classification/classify-page.js';
 import { SemanticSlugAllocator } from '../workflows/funnel-crawl/classification/semantic-slug.js';
-import {
-  CrawlSession,
-  type CrawlSessionOptions,
-} from '../workflows/funnel-crawl/crawler/crawl-session.js';
+import type { CrawlSessionOptions } from '../workflows/funnel-crawl/crawler/crawl-session.js';
 import { setTestEmail } from '../workflows/funnel-crawl/crawler/field-matcher.js';
-import { runHeuristicCrawl } from '../workflows/funnel-crawl/crawler/heuristic-crawl-loop.js';
-import { TranscriptCollector } from '../workflows/funnel-crawl/crawler/transcript.js';
 import { dedupePages } from '../workflows/funnel-crawl/dedup/dedupe-pages.js';
+import { crawl } from '../workflows/funnel-crawl/entry/crawl.js';
 import {
   type ClassificationStats,
   type FunnelCrawlOutput,
@@ -410,8 +404,6 @@ export class AuditOrchestrator {
       },
     };
 
-    const session = new CrawlSession(undefined, opts.maxPages ?? 50, sessionOptions);
-
     // Launch browser and crawl
     const crawlTaskId = this.createAndStartTask(opts.jobId, TASK_NAMES.CRAWL);
     const visualTaskId = this.createAndStartTask(opts.jobId, TASK_NAMES.VISUAL_ANALYSIS);
@@ -469,62 +461,35 @@ export class AuditOrchestrator {
           `${existingManifest.pageCount} pages, ${existingManifest.sectionCount} sections`,
       );
     } else {
-      // ── Normal path: launch browser and crawl ────────────────────────────
-      this.logger.info(`Launching browser for ${opts.startUrl}`);
-      // Hold a global browser slot for the whole crawl (launch → close) so
-      // concurrent audits can't spawn unbounded headless Chromium instances.
-      const releaseBrowserSlot = await acquireBrowserSlot();
-      const browser = await chromium.launch({ headless: true }).catch((err) => {
-        releaseBrowserSlot();
-        throw err;
-      });
-
+      // ── Normal path: crawl via the shared crawler entry point ────────────
+      // The browser is launched, held (global slot) and closed inside crawl().
       let manifest: FunnelCrawlOutput;
-      try {
-        const browserContext = await browser.newContext(
-          buildBrowserContextOptions({ viewportWidth, viewportHeight }),
-        );
-        const page = await browserContext.newPage();
-
-        // Polyfill esbuild helpers (see crawler-invariants.md R6)
-        await page.addInitScript(`
-        if (typeof globalThis.__defProp === 'undefined') {
-          globalThis.__defProp = Object.defineProperty;
-        }
-        if (typeof globalThis.__name === 'undefined') {
-          globalThis.__name = function(target, value) {
-            return Object.defineProperty(target, 'name', { value: value, configurable: true });
-          };
-        }
-      `);
-
-        const transcript = new TranscriptCollector();
-
-        await runHeuristicCrawl(opts.startUrl, {
-          page,
-          store,
-          session,
-          logger: this.logger,
-          config: {
-            waitAfterClick: 1000,
-            viewportWidth,
-            viewportHeight,
+      {
+        const snapshot = await crawl(
+          {
+            url: opts.startUrl,
+            mode: 'discover',
+            devices: [isMobileWidth(viewportWidth) ? 'mobile' : 'desktop'],
+            subject: { kind: 'lead', id: auditId },
           },
-          claude: this.claude,
-          maxIterations: 80,
-          maxDurationMs: 10 * 60 * 1000,
-          enoughPages: 12,
-          transcript,
-        });
-
-        // Save transcript
-        const transcriptEntries = transcript.toJSON();
-        if (transcriptEntries.length > 0) {
-          await store.writeTranscript(transcriptEntries);
-        }
+          {
+            logger: this.logger,
+            claude: this.claude,
+            store,
+            viewport: { width: viewportWidth, height: viewportHeight },
+            maxPages: opts.maxPages ?? 50,
+            sessionOptions,
+            discover: {
+              waitAfterClick: 1000,
+              maxIterations: 80,
+              maxDurationMs: 10 * 60 * 1000,
+              enoughPages: 12,
+            },
+          },
+        );
 
         // Phase B: Post-crawl pipeline
-        const rawPages = [...session.getPages()];
+        const rawPages = [...snapshot.rawPages];
         this.logger.info(`Crawl complete: ${rawPages.length} raw pages`);
         this.completeTask(crawlTaskId);
 
@@ -618,9 +583,6 @@ export class AuditOrchestrator {
         // Stash the manifest so post-crawl triggers can load screenshots
         // for the multimodal synthesis call.
         state.manifest = manifest;
-      } finally {
-        await browser.close().catch(() => {});
-        releaseBrowserSlot();
       }
     } // end normal crawl path
 
