@@ -177,3 +177,14 @@ interface RunRequest {
 }
 // 202 { run_id: string }
 ```
+
+## 5. As built in crobot (`feat/agent-insights`, 2026-12-06)
+
+The agent must accept these; they extend, not contradict, §3–4.
+
+- **Run requests** carry both `Authorization: Bearer <key>` and `X-API-Key: <key>` (the audit client uses the latter). `collector_project_id` = crobot `projects.id` (the numeric id analytics uses). `callback_url` = `{AGENT_CALLBACK_BASE_URL | CRO_AUDIT_WEBHOOK_URL | APP_URL}/api/internal/agent/webhook`.
+- **Extra `input` keys** the agent's zod schemas must allow: W1 weekly `{ only_if_changed: true }`; W5 after a v2 switch `{ baseline: true }`; W6 after W4 `{ iteration_of_experiment_id }`; W7 on accept `{ recommendation_id, external_id }`; W8 `{ recommendation_id, external_id, title, hypothesis, page_key }`; any run on a v1 experiment (W2, W4) `{ fidelity: 'lite' }`.
+- **Webhook responses:** 401 bad/missing signature; 500 when `AGENT_WEBHOOK_SECRET` is unset; 422 bad JSON or envelope; otherwise 202 `{ status: 'processed' | 'duplicate' | 'failed' | 'ignored' }`. Idempotency ledger `agent_webhook_events`; a `failed` event is reprocessed on redelivery. No timestamp check.
+- **`agent_runs.status`:** `queued`, `dispatched`, `running`, `ok`, `partial`, `failed`, `dispatch_failed`. `run.*` for an unknown run creates it; `workflow: 'audit'` accepted.
+- **Payload handling:** variations not in the experiment are dropped; tags flattened per experiment, staff edits win (`agent_tags` keeps the agent's copy); DQ stored one row per check per UTC day of `computed_at`; `site.report` one row per project per `week`; recommendations upsert by `(project, external_id)` and never overwrite a staff decision; `roadmap.proposed` replaces the whole roadmap; `snapshot.taken` lands in `agent_runs.result.snapshot`; W8 success (`run.finished` ok/partial) marks the recommendation `drafted`.
+- **Triggers:** "planned runtime reached" is approximated by 56 days (`AGENT_MAX_RUNTIME_DAYS`) because crobot stores no planned runtime; "pixel first seen" doesn't exist in crobot, only "project migrated to v2". The same workflow isn't dispatched twice for one project/experiment while one is in flight (stale after 180 min).
